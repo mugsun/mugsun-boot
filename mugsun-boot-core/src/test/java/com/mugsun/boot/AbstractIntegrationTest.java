@@ -69,7 +69,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 		// 测试上下文没有显式 profile，按生产规则注册默认关闭；存量注册用例需要开放。
 		// 关闭场景见 RegisterOffApiTest；IP 限流放宽，避免同 JVM 多个注册用例互相挤占，账号维度保持默认
 		"mugsun.auth.register.enabled=true",
-		"mugsun.auth.register.rate-limit.per-ip=1000"
+		"mugsun.auth.register.rate-limit.per-ip=1000",
+		// 用例自带 Redis（容器或外部服务），固定不降级。不写这项时，RedisDevFallbackEnvironmentPostProcessor 会在
+		// 下面 @DynamicPropertySource 的地址注入之前先探默认的 localhost:6379，探不到就把会话/验证码/登录锁切到内存，
+		// 用例过不过就取决于本机 6379 上碰巧有没有东西在听（MonitorApiTest、SliderCaptchaApiTest 会挂）
+		"mugsun.redis.mode=redis"
 	})
 public abstract class AbstractIntegrationTest {
 
