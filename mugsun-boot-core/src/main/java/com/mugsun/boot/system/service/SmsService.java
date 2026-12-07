@@ -209,6 +209,10 @@ public class SmsService implements SmsGateway {
 	/** 校验验证码：命中未过期记录则通过并作废 */
 	@Override
 	public boolean verifyCode(String phone, String code) {
+		// 手机号或验证码为空直接不通过：值为 null 的查询条件会被 MyBatis-Flex 丢掉，不先挡住，下面的查询就少了这个条件
+		if (phone == null || phone.isBlank() || code == null || code.isBlank()) {
+			return false;
+		}
 		SysSmsCode rec = smsCodeMapper.selectOneByQuery(QueryWrapper.create()
 			.eq("phone", phone).eq("code", code)
 			.ge("expire_time", LocalDateTime.now())
