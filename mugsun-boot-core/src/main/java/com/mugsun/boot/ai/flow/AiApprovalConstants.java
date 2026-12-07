@@ -25,7 +25,7 @@ public final class AiApprovalConstants {
 
 	/**
 	 * 内嵌硬禁 DSL 节点 type（小写）及同义：命中即 AI_CAPABILITY_DENIED。
-	 * 与 {@link AiFlowExecutor} switch 对齐；notice=出站渠道/Webhook，与 http 同级禁。
+	 * 与 AiFlowExecutor switch 对齐；notice=出站渠道/Webhook，与 http 同级禁。
 	 */
 	public static final Set<String> FORBIDDEN_NODE_TYPES = Set.of(
 		"db", "sql", "jdbc",

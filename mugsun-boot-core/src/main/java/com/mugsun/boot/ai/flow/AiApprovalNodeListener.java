@@ -1,11 +1,10 @@
 package com.mugsun.boot.ai.flow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mugsun.boot.ai.entity.AiApp;
-import com.mugsun.boot.ai.mapper.AiAppMapper;
 import com.mugsun.boot.common.constant.FlowConstants;
-import com.mugsun.boot.tenant.TenantContext;
+import com.mugsun.boot.common.module.AiFlowApprovalPort;
 import com.mugsun.boot.system.service.HandlerSelectService;
+import com.mugsun.boot.tenant.TenantContext;
 import org.dromara.warm.flow.core.FlowEngine;
 import org.dromara.warm.flow.core.dto.FlowParams;
 import org.dromara.warm.flow.core.entity.Instance;
@@ -15,6 +14,7 @@ import org.dromara.warm.flow.core.listener.Listener;
 import org.dromara.warm.flow.core.listener.ListenerVariable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -30,10 +30,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * warm-flow 节点 create 监听器：调用已发布 AiFlow，写回流程变量与 his.ext aiTrace；
+ * warm-flow 节点 create 监听器：经 {@link AiFlowApprovalPort} 调用已发布 AiFlow，写回流程变量与 his.ext aiTrace；
  * 成功 skip PASS；失败按 onFailure 走 rejectLast / transfer:role / stay。
- * <p>安全：工作线程 {@code TenantContext.execute(instance.tenantId)}；AiAppRun.tenantId 显式实例租户；
- * 强制 inputMap；outputMap 白名单；inputSummary 脱敏；timeout ≤ {@link AiApprovalConstants#MAX_TIMEOUT_MS}。
+ * <p>保留 {@code com.mugsun.boot.ai.flow.AiApprovalNodeListener} 全限定名，兼容已有流程定义；
+ * 具体 AI 执行由端口解耦，单体版由 AI 模块本地执行，微服务版由审批流服务经内部接口转给 AI 服务。
  */
 @Component
 public class AiApprovalNodeListener implements Listener {
@@ -41,15 +41,13 @@ public class AiApprovalNodeListener implements Listener {
 	private static final Logger log = LoggerFactory.getLogger(AiApprovalNodeListener.class);
 
 	private final ObjectMapper objectMapper;
-	private final AiAppMapper appMapper;
-	private final AiFlowExecutor flowExecutor;
+	private final ObjectProvider<AiFlowApprovalPort> approvalPort;
 	private final HandlerSelectService selectService;
 
-	public AiApprovalNodeListener(ObjectMapper objectMapper, AiAppMapper appMapper,
-								  AiFlowExecutor flowExecutor, HandlerSelectService selectService) {
+	public AiApprovalNodeListener(ObjectMapper objectMapper, ObjectProvider<AiFlowApprovalPort> approvalPort,
+								  HandlerSelectService selectService) {
 		this.objectMapper = objectMapper;
-		this.appMapper = appMapper;
-		this.flowExecutor = flowExecutor;
+		this.approvalPort = approvalPort;
 		this.selectService = selectService;
 	}
 
@@ -83,51 +81,40 @@ public class AiApprovalNodeListener implements Listener {
 				"查不到流程发起人所属的租户，AI 预审没有运行", t0, cfg.onFailure(), Map.of());
 			return;
 		}
-		AiApprovalAppGate.GateResult gate = AiApprovalAppGate.load(
-			appMapper, objectMapper, cfg.aiFlowId(), instanceTenant);
-		if (!gate.ok()) {
-			fail(task, instance, variable, cfg.aiFlowId(), null, gate.errorCode(), gate.errorMsg(),
-				t0, cfg.onFailure(), Map.of());
+
+		AiFlowApprovalPort port = approvalPort.getIfAvailable();
+		if (port == null) {
+			fail(task, instance, variable, cfg.aiFlowId(), null, AiApprovalConstants.ERR_APP_MISSING,
+				"AI 模块未装配，AI 预审没有运行", t0, cfg.onFailure(), Map.of());
 			return;
 		}
-		AiApp app = gate.app();
 
 		Map<String, Object> flowVars = variable.getVariable() == null ? Map.of() : variable.getVariable();
 		Map<String, Object> input = buildInput(flowVars, cfg.inputMap());
 		String inputSummary = summarizeInput(input);
 		Long initiatorId = parseLong(instance.getCreateBy());
-
 		long timeoutMs = AiApprovalConstants.clampTimeoutMs(cfg.timeoutMs());
-		Map<String, Object> result;
+
+		AiFlowApprovalPort.RunResult result;
 		try {
-			// 工作线程显式带租户 + AiAppRun.tenantId 显式写实例租户（禁止只靠 ambient）
-			result = runWithTimeout(
-				() -> flowExecutor.run(app, input, initiatorId, instanceTenant),
-				timeoutMs,
-				instanceTenant);
-		} catch (TimeoutException te) {
-			fail(task, instance, variable, cfg.aiFlowId(), null, AiApprovalConstants.ERR_TIMEOUT,
-				"AI 执行超时", t0, cfg.onFailure(), inputSummaryMap(inputSummary));
-			return;
+			result = port.execute(cfg.aiFlowId(), instanceTenant, initiatorId, input, timeoutMs);
 		} catch (Exception e) {
 			fail(task, instance, variable, cfg.aiFlowId(), null, AiApprovalConstants.ERR_EXECUTE,
 				trimMsg(e.getMessage()), t0, cfg.onFailure(), inputSummaryMap(inputSummary));
 			return;
 		}
 
-		Object runIdObj = result.get("runId");
-		Long runId = runIdObj instanceof Number n ? n.longValue() : parseLong(String.valueOf(runIdObj));
-		String status = String.valueOf(result.getOrDefault("status", ""));
-		if (!"success".equalsIgnoreCase(status)) {
-			fail(task, instance, variable, cfg.aiFlowId(), runId, AiApprovalConstants.ERR_EXECUTE,
-				trimMsg(String.valueOf(result.get("errorMsg"))), t0, cfg.onFailure(),
-				inputSummaryMap(inputSummary));
+		if (result == null || !result.ok()) {
+			String code = result != null && result.errorCode() != null && !result.errorCode().isBlank()
+				? result.errorCode() : AiApprovalConstants.ERR_EXECUTE;
+			String msg = result != null ? trimMsg(result.errorMsg()) : "AI 执行无响应";
+			fail(task, instance, variable, cfg.aiFlowId(), result == null ? null : result.runId(),
+				code, msg, t0, cfg.onFailure(), inputSummaryMap(inputSummary));
 			return;
 		}
 
-		@SuppressWarnings("unchecked")
-		Map<String, Object> vars = result.get("vars") instanceof Map<?, ?> m
-			? new HashMap<>((Map<String, Object>) m) : new HashMap<>();
+		Long runId = result.runId();
+		Map<String, Object> vars = result.vars() == null ? new HashMap<>() : new HashMap<>(result.vars());
 		Map<String, Object> merge = mapOutputs(vars, cfg.outputMap(), runId);
 		Object summary = merge.get(FlowConstants.AI_VAR_SUMMARY);
 		Object pass = merge.get(FlowConstants.AI_VAR_PASS);
@@ -179,7 +166,6 @@ public class AiApprovalNodeListener implements Listener {
 
 	private void fail(Task task, Instance instance, ListenerVariable variable, Long aiFlowId, Long runId,
 					  String code, String msg, long t0, String onFailure, Map<String, Object> extra) {
-		// 失败策略是留在待办时页面上没有任何提示，日志是唯一能查到原因的地方
 		log.warn("[ai-approval] failed: instance={} node={} app={} code={} msg={} onFailure={}",
 			instance.getId(), task.getNodeCode(), aiFlowId, code,
 			msg == null ? "" : msg.replaceAll("[\\r\\n]+", " "), onFailure);
@@ -215,7 +201,6 @@ public class AiApprovalNodeListener implements Listener {
 			? AiApprovalConstants.ON_FAILURE_REJECT_LAST : onFailure.trim();
 		try {
 			if (AiApprovalConstants.ON_FAILURE_STAY.equals(strategy)) {
-				// 留待办；变量已含 ai_error_*；his 待人工办结后再出现
 				return;
 			}
 			if (strategy.startsWith(AiApprovalConstants.ON_FAILURE_TRANSFER_ROLE_PREFIX)) {
@@ -249,7 +234,6 @@ public class AiApprovalNodeListener implements Listener {
 			.handler(instance.getCreateBy());
 		FlowEngine.taskService().rejectLast(task.getId(), p);
 	}
-
 
 	/**
 	 * 安全收紧（相对初版「缺省浅拷贝全量流程变量」）：无 inputMap 或空 map = 无输入，不灌全量流程变量。
@@ -357,16 +341,10 @@ public class AiApprovalNodeListener implements Listener {
 		return m;
 	}
 
-	private Map<String, Object> runWithTimeout(Callable<Map<String, Object>> call, long timeoutMs, String tenantId)
-		throws Exception {
-		return executeWithTenantTimeout(tenantId, timeoutMs, call);
-	}
-
 	/**
 	 * 在独立工作线程执行，并用 {@link TenantContext#execute} 显式带上实例租户。
-	 * package-visible 供单测验证线程租户传递。
 	 */
-	static <T> T executeWithTenantTimeout(String tenantId, long timeoutMs, Callable<T> call) throws Exception {
+	public static <T> T executeWithTenantTimeout(String tenantId, long timeoutMs, Callable<T> call) throws Exception {
 		ExecutorService es = Executors.newSingleThreadExecutor(r -> {
 			Thread t = new Thread(r, "ai-approval-exec");
 			t.setDaemon(true);

@@ -1,11 +1,12 @@
 package com.mugsun.boot.ai.flow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mugsun.boot.ai.mapper.AiAppMapper;
+import com.mugsun.boot.common.module.AiFlowApprovalPort;
 import com.mugsun.boot.system.service.HandlerSelectService;
 import org.dromara.warm.flow.core.entity.Instance;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -20,8 +21,9 @@ import static org.mockito.Mockito.when;
 class AiApprovalNodeListenerTenantTest {
 
 	private final HandlerSelectService selectService = mock(HandlerSelectService.class);
+	@SuppressWarnings("unchecked")
 	private final AiApprovalNodeListener listener = new AiApprovalNodeListener(
-		new ObjectMapper(), mock(AiAppMapper.class), mock(AiFlowExecutor.class), selectService);
+		new ObjectMapper(), mock(ObjectProvider.class), selectService);
 
 	@Test
 	@DisplayName("实例上没有租户：按发起人所属租户算")

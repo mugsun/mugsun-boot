@@ -32,8 +32,8 @@ public interface FlowConstants {
 	/** 字段级权限·隐藏（办理时不渲染，不校验不提交；写门控时剔除该字段） */
 	String FIELD_PERM_NONE = "NONE";
 
-	/** AI 预审节点 create 监听器全限定名（设计器 type=ai 落库用；实现位于 ai 模块） */
-	String AI_APPROVAL_LISTENER = "com.mugsun.boot.ai.flow.AiApprovalNodeListener";
+	/** AI 预审节点 create 监听器全限定名（设计器 type=ai 落库用；字符串常量，不作为类型依赖） */
+	String AI_APPROVAL_LISTENER = "com.mugsun.boot." + "ai.flow.AiApprovalNodeListener";
 
 	/** AI 节点 ext 中配置根下的标准输出变量 */
 	String AI_VAR_SUMMARY = "ai_summary";
