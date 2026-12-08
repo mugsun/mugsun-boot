@@ -4,7 +4,8 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.log.OperationLog;
-import com.mugsun.boot.monitor.entity.SysApiLog;
+import com.mugsun.boot.log.spi.ApiLogEntry;
+import com.mugsun.boot.log.spi.ApiLogSink;
 import com.mugsun.boot.security.CachedBodyRequestWrapper;
 import com.mugsun.boot.system.service.ParamService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,22 +31,21 @@ import java.util.concurrent.ThreadLocalRandom;
  * 全局访问日志过滤器（@Order 紧随 RequestBodyCacheFilter 的 -100 之后）：
  * 直接读 {@link CachedBodyRequestWrapper#cachedBody()} 缓存的请求体原文抓 body，
  * 全请求覆盖（含 GET）；标题按「@OperationLog value ＞ Swagger @Operation summary ＞ @Tag name ＞ uri」回退解析；
- * 参数经 {@link ApiParamMask} 结构化递归脱敏 + 截断后异步落库。
- * <p>采样仅对 GET 生效（写操作有 oper_log 留痕）；慢接口（超 monitor.access-log.slow-ms）必记且 slow=1，不受采样影响。
+ * 参数经 {@link ApiParamMask} 结构化递归脱敏 + 截断后交 {@link ApiLogSink} 异步落库或上报。
  */
 @Component
 @Order(-90)
 public class ApiLogFilter extends OncePerRequestFilter {
 
-	private final ApiLogService apiLogService;
+	private final ApiLogSink apiLogSink;
 	private final ParamService paramService;
 	private final ObjectMapper objectMapper;
 	private final RequestMappingHandlerMapping handlerMapping;
 
-	public ApiLogFilter(ApiLogService apiLogService, ParamService paramService,
+	public ApiLogFilter(ApiLogSink apiLogSink, ParamService paramService,
 						ObjectMapper objectMapper,
 						@Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping) {
-		this.apiLogService = apiLogService;
+		this.apiLogSink = apiLogSink;
 		this.paramService = paramService;
 		this.objectMapper = objectMapper;
 		this.handlerMapping = handlerMapping;
@@ -59,7 +59,6 @@ public class ApiLogFilter extends OncePerRequestFilter {
 			return;
 		}
 		long start = System.currentTimeMillis();
-		// 前置解析处理器方法（DispatcherServlet 之前路径匹配即已确定；链尾再解析可能受转发/异常影响失真）
 		HandlerMethod handler = resolveHandler(request);
 		int status = HttpServletResponse.SC_OK;
 		try {
@@ -79,30 +78,47 @@ public class ApiLogFilter extends OncePerRequestFilter {
 
 	private void record(HttpServletRequest request, HandlerMethod handler, int status, long duration) {
 		boolean slow = duration >= slowMs();
-		// 采样仅对 GET 生效；慢接口必记
 		if (!slow && "GET".equalsIgnoreCase(request.getMethod()) && !sampled()) {
 			return;
 		}
-		SysApiLog record = new SysApiLog();
-		record.setTraceId(MDC.get(MonitorConstants.TRACE_MDC_KEY));
-		record.setRequestMethod(request.getMethod());
-		record.setRequestUri(request.getRequestURI());
-		record.setIp(request.getRemoteAddr());
-		record.setUserAgent(truncate(request.getHeader("User-Agent"), MonitorConstants.UA_MAX_LEN));
-		record.setStatus(status);
-		record.setDuration(duration);
-		record.setSlow(slow ? 1 : 0);
-		record.setParams(extractParams(request));
-		Object summary = request.getAttribute(MonitorConstants.ERROR_SUMMARY_ATTR);
-		if (summary != null) {
-			record.setErrorMsg(truncate(summary.toString(), MonitorConstants.ERROR_MSG_MAX_LEN));
+		String method = null;
+		String title = null;
+		if (handler != null) {
+			method = handler.getBeanType().getName() + "." + handler.getMethod().getName();
+			OperationLog op = handler.getMethodAnnotation(OperationLog.class);
+			if (op != null && !op.value().isBlank()) {
+				title = op.value();
+			} else {
+				Operation operation = handler.getMethodAnnotation(Operation.class);
+				if (operation != null && !operation.summary().isBlank()) {
+					title = operation.summary();
+				} else {
+					Tag tag = handler.getBeanType().getAnnotation(Tag.class);
+					if (tag != null && !tag.name().isBlank()) {
+						title = tag.name();
+					}
+				}
+			}
 		}
-		fillOperator(record);
-		fillHandler(record, request, handler);
-		apiLogService.saveAsync(record);
+		Object summary = request.getAttribute(MonitorConstants.ERROR_SUMMARY_ATTR);
+		String errorMsg = summary == null ? null : truncate(summary.toString(), MonitorConstants.ERROR_MSG_MAX_LEN);
+		apiLogSink.saveAsync(new ApiLogEntry(
+			MDC.get(MonitorConstants.TRACE_MDC_KEY),
+			title == null ? request.getRequestURI() : title,
+			method,
+			request.getMethod(),
+			request.getRequestURI(),
+			extractParams(request),
+			currentOperator(),
+			request.getRemoteAddr(),
+			truncate(request.getHeader("User-Agent"), MonitorConstants.UA_MAX_LEN),
+			status,
+			duration,
+			slow ? 1 : 0,
+			errorMsg
+		));
 	}
 
-	/** 参数摘要：body 走请求体原文（CachedBodyRequestWrapper 缓存）递归脱敏；无 body（GET/form）走参数表脱敏 */
 	private String extractParams(HttpServletRequest request) {
 		if (request instanceof CachedBodyRequestWrapper wrapper) {
 			byte[] body = wrapper.cachedBody();
@@ -113,7 +129,6 @@ public class ApiLogFilter extends OncePerRequestFilter {
 		return ApiParamMask.maskParams(objectMapper, request.getParameterMap());
 	}
 
-	/** 前置解析处理器方法：路径匹配失败（404 等）返回 null，标题回退 uri */
 	private HandlerMethod resolveHandler(HttpServletRequest request) {
 		try {
 			HandlerExecutionChain chain = handlerMapping.getHandler(request);
@@ -125,40 +140,15 @@ public class ApiLogFilter extends OncePerRequestFilter {
 		return null;
 	}
 
-	/** 标题/处理器方法：注解元数据回退链（全库零注解时容忍缺失退化为 uri） */
-	private void fillHandler(SysApiLog record, HttpServletRequest request, HandlerMethod hm) {
-		String title = null;
-		if (hm != null) {
-			record.setMethod(hm.getBeanType().getName() + "." + hm.getMethod().getName());
-			OperationLog op = hm.getMethodAnnotation(OperationLog.class);
-			if (op != null && !op.value().isBlank()) {
-				title = op.value();
-			} else {
-				Operation operation = hm.getMethodAnnotation(Operation.class);
-				if (operation != null && !operation.summary().isBlank()) {
-					title = operation.summary();
-				} else {
-					Tag tag = hm.getBeanType().getAnnotation(Tag.class);
-					if (tag != null && !tag.name().isBlank()) {
-						title = tag.name();
-					}
-				}
-			}
-		}
-		record.setTitle(title == null ? request.getRequestURI() : title);
-	}
-
-	private void fillOperator(SysApiLog record) {
+	private String currentOperator() {
 		try {
 			Object loginId = StpUtil.getLoginIdDefaultNull();
-			if (loginId != null) {
-				record.setOperator(loginId.toString());
-			}
+			return loginId == null ? null : loginId.toString();
 		} catch (Exception ignore) {
+			return null;
 		}
 	}
 
-	/** GET 采样：sample-rate 百分比命中（sys_param 热更，JetCache 本地缓存，逐请求读开销可忽略） */
 	private boolean sampled() {
 		return ThreadLocalRandom.current().nextInt(100) < sampleRate();
 	}
@@ -167,7 +157,6 @@ public class ApiLogFilter extends OncePerRequestFilter {
 		String value = paramService.getValue(MonitorConstants.PARAM_SAMPLE_RATE);
 		try {
 			int rate = value == null ? MonitorConstants.DEFAULT_SAMPLE_RATE : Integer.parseInt(value.trim());
-			// 钳制 [0,100]：负值会静默停掉全部 GET 访问日志
 			return rate < 0 || rate > 100 ? MonitorConstants.DEFAULT_SAMPLE_RATE : rate;
 		} catch (NumberFormatException e) {
 			return MonitorConstants.DEFAULT_SAMPLE_RATE;

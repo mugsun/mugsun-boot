@@ -2,6 +2,8 @@ package com.mugsun.boot.monitor;
 
 import com.mugsun.boot.demo.LogDataSourceRouter;
 
+import com.mugsun.boot.log.spi.ErrorLogEntry;
+import com.mugsun.boot.log.spi.ErrorLogSink;
 import com.mugsun.boot.monitor.entity.SysErrorLog;
 import com.mugsun.boot.monitor.mapper.SysErrorLogMapper;
 import com.mugsun.boot.tenant.TenantContext;
@@ -14,7 +16,7 @@ import org.springframework.stereotype.Service;
  * 错误日志异步落库：未捕获异常持久化，支撑处理闭环（认领/忽略）与清理保留期。
  */
 @Service
-public class ErrorLogService {
+public class ErrorLogService implements ErrorLogSink {
 
 	private static final Logger log = LoggerFactory.getLogger(ErrorLogService.class);
 
@@ -24,6 +26,28 @@ public class ErrorLogService {
 	public ErrorLogService(SysErrorLogMapper errorLogMapper, LogDataSourceRouter logRouter) {
 		this.errorLogMapper = errorLogMapper;
 		this.logRouter = logRouter;
+	}
+
+	@Override
+	@Async
+	public void saveAsync(ErrorLogEntry entry) {
+		if (entry == null) {
+			return;
+		}
+		SysErrorLog record = new SysErrorLog();
+		record.setTraceId(entry.traceId());
+		record.setRequestUri(entry.requestUri());
+		record.setRequestMethod(entry.requestMethod());
+		record.setExceptionClass(entry.exceptionClass());
+		record.setMessage(entry.message());
+		record.setLocationClass(entry.locationClass());
+		record.setLocationFile(entry.locationFile());
+		record.setLocationMethod(entry.locationMethod());
+		record.setLocationLine(entry.locationLine());
+		record.setStacktrace(entry.stacktrace());
+		record.setStatus(entry.status());
+		record.setOperator(entry.operator());
+		logRouter.write(() -> doSave(record));
 	}
 
 	@Async

@@ -5,9 +5,9 @@ import com.mugsun.boot.client.entity.SysClient;
 import com.mugsun.boot.common.constant.AuthConstants;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
-import com.mugsun.boot.log.entity.SysLoginLog;
+import com.mugsun.boot.log.spi.LoginLogEntry;
+import com.mugsun.boot.log.spi.LoginLogSink;
 import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.log.LoginLogService;
 import com.mugsun.boot.system.mapper.SysUserMapper;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.websocket.WsMessageSender;
@@ -31,7 +31,7 @@ public class AuthLoginService {
 	private final SysUserMapper userMapper;
 	private final PasswordEncoder passwordEncoder;
 	private final LoginLockService loginLockService;
-	private final LoginLogService loginLogService;
+	private final LoginLogSink loginLogSink;
 	private final TwoFactorService twoFactorService;
 	private final com.mugsun.boot.security.SecurityPolicyService securityPolicyService;
 	private final com.mugsun.boot.tenant.TenantValidator tenantValidator;
@@ -41,7 +41,7 @@ public class AuthLoginService {
 	private final PlaintextPasswordTlsGate plaintextTlsGate;
 
 	public AuthLoginService(SysUserMapper userMapper, PasswordEncoder passwordEncoder,
-							LoginLockService loginLockService, LoginLogService loginLogService,
+							LoginLockService loginLockService, LoginLogSink loginLogSink,
 							TwoFactorService twoFactorService,
 							com.mugsun.boot.security.SecurityPolicyService securityPolicyService,
 							com.mugsun.boot.tenant.TenantValidator tenantValidator,
@@ -53,7 +53,7 @@ public class AuthLoginService {
 		this.userMapper = userMapper;
 		this.passwordEncoder = passwordEncoder;
 		this.loginLockService = loginLockService;
-		this.loginLogService = loginLogService;
+		this.loginLogSink = loginLogSink;
 		this.twoFactorService = twoFactorService;
 		this.securityPolicyService = securityPolicyService;
 		this.tenantValidator = tenantValidator;
@@ -178,24 +178,29 @@ public class AuthLoginService {
 
 	public void saveLoginLog(String username, HttpServletRequest request, String device, String tenantId,
 							 int status, String msg, String grantType) {
-		SysLoginLog log = new SysLoginLog();
-		log.setUsername(username);
-		log.setIp(request.getRemoteAddr());
+		String ip = request.getRemoteAddr();
 		String ua = truncateUa(request);
-		log.setUserAgent(ua);
+		String browser = null;
+		String os = null;
 		if (ua != null && !ua.isBlank()) {
 			cn.hutool.http.useragent.UserAgent agent = cn.hutool.http.useragent.UserAgentUtil.parse(ua);
-			log.setBrowser(agent.getBrowser() == null ? null : agent.getBrowser().getName());
-			log.setOs(agent.getOs() == null ? null : agent.getOs().getName());
+			browser = agent.getBrowser() == null ? null : agent.getBrowser().getName();
+			os = agent.getOs() == null ? null : agent.getOs().getName();
 		}
-		log.setLoginLocation(ipRegionService.resolve(log.getIp()));
-		log.setDevice(device);
-		log.setTenantId(tenantId);
-		log.setStatus(status);
-		log.setMsg(msg);
-		log.setGrantType(grantType == null || grantType.isBlank() ? null : grantType.trim());
-		log.setLoginTime(LocalDateTime.now());
-		loginLogService.record(log);
+		loginLogSink.record(new LoginLogEntry(
+			username,
+			ip,
+			ua,
+			browser,
+			os,
+			ipRegionService.resolve(ip),
+			device,
+			tenantId,
+			status,
+			msg,
+			grantType == null || grantType.isBlank() ? null : grantType.trim(),
+			LocalDateTime.now()
+		));
 	}
 
 	public String truncateUa(HttpServletRequest request) {

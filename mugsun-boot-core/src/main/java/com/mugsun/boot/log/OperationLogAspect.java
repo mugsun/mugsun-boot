@@ -1,7 +1,8 @@
 package com.mugsun.boot.log;
 
 import cn.dev33.satoken.stp.StpUtil;
-import com.mugsun.boot.log.entity.SysOperLog;
+import com.mugsun.boot.log.spi.OperLogEntry;
+import com.mugsun.boot.log.spi.OperLogSink;
 import jakarta.servlet.http.HttpServletRequest;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -11,30 +12,32 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 /**
- * 操作日志切面：在请求线程收集上下文，交由独立 Bean 异步落库，避免阻塞主流程。
+ * 操作日志切面：在请求线程收集上下文，交由 {@link OperLogSink} 异步落库或上报，避免阻塞主流程。
  */
 @Aspect
 @Component
 public class OperationLogAspect {
 
-	private final OperationLogService logService;
+	private final OperLogSink logSink;
 	private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
-	public OperationLogAspect(OperationLogService logService,
+	public OperationLogAspect(OperLogSink logSink,
 							  com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-		this.logService = logService;
+		this.logSink = logSink;
 		this.objectMapper = objectMapper;
 	}
 
 	@Around("@annotation(operationLog)")
 	public Object around(ProceedingJoinPoint point, OperationLog operationLog) throws Throwable {
 		long start = System.currentTimeMillis();
-		SysOperLog log = new SysOperLog();
-		log.setTitle(operationLog.value());
-		log.setMethod(point.getSignature().getDeclaringTypeName() + "." + point.getSignature().getName());
-		log.setParams(AuditMask.maskAndTruncate(objectMapper, point.getArgs()));
-		fillRequest(log);
-		fillOperator(log);
+		String title = operationLog.value();
+		String method = point.getSignature().getDeclaringTypeName() + "." + point.getSignature().getName();
+		String params = AuditMask.maskAndTruncate(objectMapper, point.getArgs());
+		HttpServletRequest req = currentRequest();
+		String requestMethod = req == null ? null : req.getMethod();
+		String requestUri = req == null ? null : req.getRequestURI();
+		String ip = req == null ? null : req.getRemoteAddr();
+		String operator = currentOperator();
 		int status = 1;
 		String error = null;
 		try {
@@ -44,33 +47,27 @@ public class OperationLogAspect {
 			error = e.getMessage();
 			throw e;
 		} finally {
-			log.setStatus(status);
-			log.setErrorMsg(error);
-			log.setDuration(System.currentTimeMillis() - start);
-			logService.saveAsync(log);
+			logSink.saveAsync(new OperLogEntry(
+				title, method, requestMethod, requestUri, params, operator, ip,
+				status, error, System.currentTimeMillis() - start));
 		}
 	}
 
-	private void fillRequest(SysOperLog log) {
+	private HttpServletRequest currentRequest() {
 		try {
 			ServletRequestAttributes attr = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-			if (attr != null) {
-				HttpServletRequest req = attr.getRequest();
-				log.setRequestMethod(req.getMethod());
-				log.setRequestUri(req.getRequestURI());
-				log.setIp(req.getRemoteAddr());
-			}
+			return attr == null ? null : attr.getRequest();
 		} catch (Exception ignore) {
+			return null;
 		}
 	}
 
-	private void fillOperator(SysOperLog log) {
+	private String currentOperator() {
 		try {
 			Object loginId = StpUtil.getLoginIdDefaultNull();
-			if (loginId != null) {
-				log.setOperator(loginId.toString());
-			}
+			return loginId == null ? null : loginId.toString();
 		} catch (Exception ignore) {
+			return null;
 		}
 	}
 }

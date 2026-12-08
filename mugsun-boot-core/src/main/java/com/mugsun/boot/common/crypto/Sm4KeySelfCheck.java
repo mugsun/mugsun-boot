@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +15,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,9 +44,23 @@ public class Sm4KeySelfCheck implements SmartInitializingSingleton {
 
 	private final Environment environment;
 
+	private final List<Sm4EncryptedFieldProvider> fieldProviders;
+
 	public Sm4KeySelfCheck(ObjectProvider<DataSource> dataSource, Environment environment) {
+		this(dataSource, environment, List.of());
+	}
+
+	@Autowired
+	public Sm4KeySelfCheck(ObjectProvider<DataSource> dataSource, Environment environment,
+						   ObjectProvider<Sm4EncryptedFieldProvider> fieldProviders) {
+		this(dataSource, environment, fieldProviders == null ? List.of() : fieldProviders.orderedStream().toList());
+	}
+
+	Sm4KeySelfCheck(ObjectProvider<DataSource> dataSource, Environment environment,
+					List<Sm4EncryptedFieldProvider> fieldProviders) {
 		this.dataSource = dataSource;
 		this.environment = environment;
+		this.fieldProviders = fieldProviders == null ? List.of() : List.copyOf(fieldProviders);
 	}
 
 	/** 是否跳过：只有非生产且显式关掉才跳过 */
@@ -69,8 +86,32 @@ public class Sm4KeySelfCheck implements SmartInitializingSingleton {
 		if (ds == null) {
 			return;
 		}
-		int checked = check(ds, Sm4KeyMigrationTool.FIELDS);
+		Map<String, List<String>> fields = resolveFields();
+		if (fields.isEmpty()) {
+			return;
+		}
+		int checked = check(ds, fields);
 		log.info("SM4 字段加密密钥自检通过（抽查 {} 条已有密文）", checked);
+	}
+
+	Map<String, List<String>> resolveFields() {
+		if (fieldProviders.isEmpty()) {
+			return Sm4KeyMigrationTool.FIELDS;
+		}
+		Map<String, List<String>> merged = new LinkedHashMap<>();
+		for (Sm4EncryptedFieldProvider provider : fieldProviders) {
+			Map<String, List<String>> provided = provider.encryptedFields();
+			if (provided == null) {
+				continue;
+			}
+			for (var e : provided.entrySet()) {
+				if (e.getKey() == null || e.getValue() == null || e.getValue().isEmpty()) {
+					continue;
+				}
+				merged.computeIfAbsent(e.getKey(), ignored -> new ArrayList<>()).addAll(e.getValue());
+			}
+		}
+		return merged;
 	}
 
 	/** 返回抽查条数；有一条解不开即抛 IllegalStateException */

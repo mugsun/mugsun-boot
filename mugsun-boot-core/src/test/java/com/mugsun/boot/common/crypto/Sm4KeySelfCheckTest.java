@@ -129,4 +129,31 @@ class Sm4KeySelfCheckTest {
 		new Sm4KeySelfCheck(p, env).afterSingletonsInstantiated();
 		verify(dsDev, never()).getConnection();
 	}
+
+	@Test
+	@DisplayName("注册 Sm4EncryptedFieldProvider 时只检查提供方声明的字段，空清单直接跳过读库")
+	void usesProvidedEncryptedFields() throws Exception {
+		Connection conn = mock(Connection.class);
+		DataSource ds = ds(conn);
+		PreparedStatement ps = mock(PreparedStatement.class);
+		ResultSet rs = mock(ResultSet.class);
+		when(rs.next()).thenReturn(false);
+		when(ps.executeQuery()).thenReturn(rs);
+		when(conn.prepareStatement(anyString())).thenReturn(ps);
+		org.springframework.beans.factory.ObjectProvider<DataSource> p = mock();
+		when(p.getIfAvailable()).thenReturn(ds);
+		MockEnvironment env = new MockEnvironment();
+
+		Sm4KeySelfCheck custom = new Sm4KeySelfCheck(p, env,
+			List.of(() -> Map.of("ai_secret", List.of("secret_value"))));
+		assertThat(custom.resolveFields()).containsOnlyKeys("ai_secret");
+		custom.afterSingletonsInstantiated();
+		verify(conn).prepareStatement(
+			"SELECT id, secret_value FROM ai_secret WHERE secret_value IS NOT NULL AND secret_value <> '' LIMIT 3");
+
+		DataSource dsEmpty = mock(DataSource.class);
+		when(p.getIfAvailable()).thenReturn(dsEmpty);
+		new Sm4KeySelfCheck(p, env, List.of(Map::of)).afterSingletonsInstantiated();
+		verify(dsEmpty, never()).getConnection();
+	}
 }

@@ -2,6 +2,8 @@ package com.mugsun.boot.monitor;
 
 import com.mugsun.boot.demo.LogDataSourceRouter;
 
+import com.mugsun.boot.log.spi.ApiLogEntry;
+import com.mugsun.boot.log.spi.ApiLogSink;
 import com.mugsun.boot.monitor.entity.SysApiLog;
 import com.mugsun.boot.monitor.mapper.SysApiLogMapper;
 import com.mugsun.boot.tenant.TenantContext;
@@ -15,7 +17,7 @@ import org.springframework.stereotype.Service;
  * 刻意不复用 sys_oper_log 落库路径（其 SM3 哈希链 synchronized 串行点无法承受全量 GET 流量）。
  */
 @Service
-public class ApiLogService {
+public class ApiLogService implements ApiLogSink {
 
 	private static final Logger log = LoggerFactory.getLogger(ApiLogService.class);
 
@@ -25,6 +27,29 @@ public class ApiLogService {
 	public ApiLogService(SysApiLogMapper apiLogMapper, LogDataSourceRouter logRouter) {
 		this.apiLogMapper = apiLogMapper;
 		this.logRouter = logRouter;
+	}
+
+	@Override
+	@Async
+	public void saveAsync(ApiLogEntry entry) {
+		if (entry == null) {
+			return;
+		}
+		SysApiLog record = new SysApiLog();
+		record.setTraceId(entry.traceId());
+		record.setTitle(entry.title());
+		record.setMethod(entry.method());
+		record.setRequestMethod(entry.requestMethod());
+		record.setRequestUri(entry.requestUri());
+		record.setParams(entry.params());
+		record.setOperator(entry.operator());
+		record.setIp(entry.ip());
+		record.setUserAgent(entry.userAgent());
+		record.setStatus(entry.status());
+		record.setDuration(entry.duration());
+		record.setSlow(entry.slow());
+		record.setErrorMsg(entry.errorMsg());
+		logRouter.write(() -> doSave(record));
 	}
 
 	@Async

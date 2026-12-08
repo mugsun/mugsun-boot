@@ -8,6 +8,8 @@ import cn.hutool.crypto.SmUtil;
 import com.mugsun.boot.common.crypto.Sm2Util;
 import com.mugsun.boot.log.entity.SysOperLog;
 import com.mugsun.boot.log.mapper.SysOperLogMapper;
+import com.mugsun.boot.log.spi.OperLogEntry;
+import com.mugsun.boot.log.spi.OperLogSink;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mybatisflex.core.query.QueryWrapper;
 import com.mugsun.boot.tenant.TenantException;
@@ -41,7 +43,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 防匿名洪水把审计链串行点和连接池拖垮；已登录请求不受限。
  */
 @Service
-public class OperationLogService {
+public class OperationLogService implements OperLogSink {
 
 	private static final String GENESIS = "0";
 
@@ -81,6 +83,25 @@ public class OperationLogService {
 		this.executor = new SimpleAsyncTaskExecutor("mugsun-oper-log-");
 		this.executor.setVirtualThreads(true);
 		this.executor.setTaskDecorator(new TenantTaskDecorator());
+	}
+
+	@Override
+	public void saveAsync(OperLogEntry entry) {
+		if (entry == null) {
+			return;
+		}
+		SysOperLog log = new SysOperLog();
+		log.setTitle(entry.title());
+		log.setMethod(entry.method());
+		log.setRequestMethod(entry.requestMethod());
+		log.setRequestUri(entry.requestUri());
+		log.setParams(entry.params());
+		log.setOperator(entry.operator());
+		log.setIp(entry.ip());
+		log.setStatus(entry.status());
+		log.setErrorMsg(entry.errorMsg());
+		log.setDuration(entry.duration());
+		saveAsync(log);
 	}
 
 	/** 异步落库（虚拟线程 + 租户/MDC 透传）；未登录请求受排队上限保护，超出丢弃并计数 */

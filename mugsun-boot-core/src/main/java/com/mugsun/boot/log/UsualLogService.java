@@ -1,9 +1,7 @@
 package com.mugsun.boot.log;
 
-import com.mugsun.boot.demo.LogDataSourceRouter;
-
-import com.mugsun.boot.log.entity.SysUsualLog;
-import com.mugsun.boot.log.mapper.SysUsualLogMapper;
+import com.mugsun.boot.log.spi.UsualLogEntry;
+import com.mugsun.boot.log.spi.UsualLogSink;
 import com.mugsun.boot.tenant.TenantContext;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -15,7 +13,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.regex.Pattern;
 
 /**
- * 写入通用日志。口令、密钥一类字段会被换成「已隐藏」，写失败不影响原业务。
+ * 写入通用日志。口令、密钥一类字段会被换成「已隐藏」，写失败不影响原业务；底层委托 {@link UsualLogSink} 落库或上报。
  */
 @Service
 public class UsualLogService {
@@ -24,37 +22,26 @@ public class UsualLogService {
 	private static final Pattern SECRET = Pattern.compile(
 		"(?i)(password|secret|token|passwd|pwd)\\s*[:=]\\s*\\S+");
 
-	private final SysUsualLogMapper logMapper;
+	private final UsualLogSink usualLogSink;
 
-	private final LogDataSourceRouter logRouter;
-
-	public UsualLogService(SysUsualLogMapper logMapper, LogDataSourceRouter logRouter) {
-		this.logRouter = logRouter;
-		this.logMapper = logMapper;
+	public UsualLogService(UsualLogSink usualLogSink) {
+		this.usualLogSink = usualLogSink;
 	}
 
 	public void record(String level, String logId, String data, String tenantId) {
 		try {
 			HttpServletRequest request = currentRequest();
-			SysUsualLog row = new SysUsualLog();
 			String tenant = tenantId == null || tenantId.isBlank() ? TenantContext.current() : tenantId;
-			row.setTenantId(tenant);
-			row.setLogLevel(level);
-			row.setLogId(cut(logId, 64));
-			row.setLogData(cut(mask(data), 1000));
-			if (request != null) {
-				row.setRequestUri(cut(request.getRequestURI(), 255));
-				row.setMethod(cut(request.getMethod(), 16));
-				row.setRemoteIp(cut(request.getRemoteAddr(), 64));
-				row.setUserAgent(cut(request.getHeader("User-Agent"), 512));
-			}
-			logRouter.write(() -> {
-				if (tenant != null && !tenant.isBlank()) {
-					TenantContext.execute(tenant, () -> logMapper.insert(row));
-				} else {
-					logMapper.insert(row);
-				}
-			});
+			usualLogSink.record(new UsualLogEntry(
+				tenant,
+				level,
+				cut(logId, 64),
+				cut(mask(data), 1000),
+				request == null ? null : cut(request.getRequestURI(), 255),
+				request == null ? null : cut(request.getMethod(), 16),
+				request == null ? null : cut(request.getRemoteAddr(), 64),
+				request == null ? null : cut(request.getHeader("User-Agent"), 512)
+			));
 		} catch (Exception ex) {
 			log.warn("通用日志没有写入: {}", ex.getClass().getSimpleName());
 		}
