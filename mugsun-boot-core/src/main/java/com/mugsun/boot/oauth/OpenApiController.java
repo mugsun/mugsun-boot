@@ -1,9 +1,8 @@
 package com.mugsun.boot.oauth;
 
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysUserMapper;
+import com.mugsun.boot.auth.spi.AuthAccountPort;
+import com.mugsun.boot.auth.spi.OpenUserSummary;
 import com.mugsun.core.tool.api.R;
-import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
@@ -20,10 +19,10 @@ import java.util.stream.Collectors;
 @RequestMapping("/open")
 public class OpenApiController {
 
-	private final SysUserMapper userMapper;
+	private final AuthAccountPort authAccountPort;
 
-	public OpenApiController(SysUserMapper userMapper) {
-		this.userMapper = userMapper;
+	public OpenApiController(AuthAccountPort authAccountPort) {
+		this.authAccountPort = authAccountPort;
 	}
 
 	/** 无 scope 要求，仅需有效令牌：连通性探测 */
@@ -36,12 +35,11 @@ public class OpenApiController {
 	@GetMapping("/user/list")
 	@OpenScope("user:read")
 	public R<List<Map<String, Object>>> userList() {
-		List<SysUser> users = userMapper.selectListByQuery(
-			QueryWrapper.create().select("username", "nickname").limit(20));
+		List<OpenUserSummary> users = authAccountPort.listOpenUsers(20);
 		List<Map<String, Object>> data = users.stream().map(u -> {
 			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("username", u.getUsername());
-			m.put("nickname", u.getNickname());
+			m.put("username", u.username());
+			m.put("nickname", u.nickname());
 			return m;
 		}).collect(Collectors.toList());
 		return R.data(data);
@@ -51,7 +49,7 @@ public class OpenApiController {
 	@GetMapping("/user/count")
 	@OpenScope("user:read")
 	public R<Long> userCount() {
-		return R.data(userMapper.selectCountByQuery(QueryWrapper.create()));
+		return R.data(authAccountPort.countOpenUsers());
 	}
 
 	/** 需 user:write：回显（演示写范围，无实际写库） */

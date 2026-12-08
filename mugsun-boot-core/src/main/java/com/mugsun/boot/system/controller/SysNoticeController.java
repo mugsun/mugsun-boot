@@ -12,16 +12,14 @@ import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.gen.SqlDialect;
 import com.mugsun.boot.security.RichTextSanitizer;
-import com.mugsun.boot.system.entity.SysDept;
 import com.mugsun.boot.system.entity.SysNotice;
 import com.mugsun.boot.system.entity.SysNoticeRead;
 import com.mugsun.boot.system.entity.SysNoticeScope;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysDeptMapper;
 import com.mugsun.boot.system.mapper.SysNoticeMapper;
 import com.mugsun.boot.system.mapper.SysNoticeReadMapper;
 import com.mugsun.boot.system.mapper.SysNoticeScopeMapper;
-import com.mugsun.boot.system.mapper.SysUserMapper;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
+import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.websocket.WsFrame;
 import com.mugsun.boot.websocket.WsMessageSender;
@@ -64,18 +62,16 @@ public class SysNoticeController {
 	private final SysNoticeMapper noticeMapper;
 	private final SysNoticeScopeMapper scopeMapper;
 	private final SysNoticeReadMapper readMapper;
-	private final SysUserMapper userMapper;
-	private final SysDeptMapper deptMapper;
+	private final OrgDirectoryPort orgDirectory;
 	private final WsMessageSender wsMessageSender;
 
 	public SysNoticeController(SysNoticeMapper noticeMapper, SysNoticeScopeMapper scopeMapper,
-							   SysNoticeReadMapper readMapper, SysUserMapper userMapper, SysDeptMapper deptMapper,
+							   SysNoticeReadMapper readMapper, OrgDirectoryPort orgDirectory,
 							   WsMessageSender wsMessageSender) {
 		this.noticeMapper = noticeMapper;
 		this.scopeMapper = scopeMapper;
 		this.readMapper = readMapper;
-		this.userMapper = userMapper;
-		this.deptMapper = deptMapper;
+		this.orgDirectory = orgDirectory;
 		this.wsMessageSender = wsMessageSender;
 	}
 
@@ -390,14 +386,14 @@ public class SysNoticeController {
 		AfterCommit.execute(push);
 	}
 
-	/** 当前用户部门（优先取已激活的数据权限上下文，兜底查库） */
+	/** 当前用户部门（优先取已激活的数据权限上下文，兜底查目录端口） */
 	private Long deptIdOf(Long userId) {
 		DataScopeContext.Ctx ctx = DataScopeContext.current();
 		if (ctx != null && ctx.deptId() != null) {
 			return ctx.deptId();
 		}
-		SysUser user = userMapper.selectOneById(userId);
-		return user == null ? null : user.getDeptId();
+		UserProfile user = orgDirectory.findUserById(userId);
+		return user == null ? null : user.deptId();
 	}
 
 	/** 装配当前用户对通知列表的已读标记 */
@@ -419,18 +415,15 @@ public class SysNoticeController {
 			return;
 		}
 		List<Long> userIds = records.stream().map(SysNoticeRead::getUserId).distinct().toList();
-		Map<Long, SysUser> userMap = userMapper.selectListByIds(userIds).stream()
-			.collect(Collectors.toMap(SysUser::getId, u -> u, (a, b) -> a));
-		List<Long> deptIds = userMap.values().stream().map(SysUser::getDeptId)
+		Map<Long, UserProfile> userMap = orgDirectory.findUsersByIds(userIds);
+		List<Long> deptIds = userMap.values().stream().map(UserProfile::deptId)
 			.filter(java.util.Objects::nonNull).distinct().toList();
-		Map<Long, String> deptMap = deptIds.isEmpty() ? Map.of()
-			: deptMapper.selectListByIds(deptIds).stream()
-			.collect(Collectors.toMap(SysDept::getId, SysDept::getDeptName, (a, b) -> a));
+		Map<Long, String> deptMap = deptIds.isEmpty() ? Map.of() : orgDirectory.findDeptNamesByIds(deptIds);
 		records.forEach(r -> {
-			SysUser u = userMap.get(r.getUserId());
+			UserProfile u = userMap.get(r.getUserId());
 			if (u != null) {
-				r.setNickname(u.getNickname() == null ? u.getUsername() : u.getNickname());
-				r.setDeptName(u.getDeptId() == null ? null : deptMap.get(u.getDeptId()));
+				r.setNickname(u.nickname() == null ? u.username() : u.nickname());
+				r.setDeptName(u.deptId() == null ? null : deptMap.get(u.deptId()));
 			}
 		});
 	}

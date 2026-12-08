@@ -7,11 +7,11 @@ import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.gen.SqlDialect;
 import com.mugsun.boot.system.entity.SysNotice;
 import com.mugsun.boot.system.entity.SysNoticeRead;
-import com.mugsun.boot.system.entity.SysUser;
 import com.mugsun.boot.system.mapper.SysNoticeMapper;
 import com.mugsun.boot.system.mapper.SysNoticeReadMapper;
 import com.mugsun.boot.system.mapper.SysNoticeScopeMapper;
-import com.mugsun.boot.system.mapper.SysUserMapper;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
+import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
@@ -37,14 +37,14 @@ public class NoticeReadService implements NoticeTitleFinder {
 	private final SysNoticeMapper noticeMapper;
 	private final SysNoticeReadMapper readMapper;
 	private final SysNoticeScopeMapper scopeMapper;
-	private final SysUserMapper userMapper;
+	private final OrgDirectoryPort orgDirectory;
 
 	public NoticeReadService(SysNoticeMapper noticeMapper, SysNoticeReadMapper readMapper,
-							 SysNoticeScopeMapper scopeMapper, SysUserMapper userMapper) {
+							 SysNoticeScopeMapper scopeMapper, OrgDirectoryPort orgDirectory) {
 		this.noticeMapper = noticeMapper;
 		this.readMapper = readMapper;
 		this.scopeMapper = scopeMapper;
-		this.userMapper = userMapper;
+		this.orgDirectory = orgDirectory;
 	}
 
 	/** 看得到的公告分页：置顶在前、新的在前，带上这个人读没读过 */
@@ -178,7 +178,7 @@ public class NoticeReadService implements NoticeTitleFinder {
 	}
 
 	private Long deptIdOf(long userId) {
-		SysUser user = userMapper.selectOneById(userId);
-		return user == null ? null : user.getDeptId();
+		UserProfile user = orgDirectory.findUserById(userId);
+		return user == null ? null : user.deptId();
 	}
 }

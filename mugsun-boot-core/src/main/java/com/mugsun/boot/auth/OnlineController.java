@@ -5,16 +5,14 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.session.SaTerminalInfo;
 import cn.dev33.satoken.stp.StpUtil;
+import com.mugsun.boot.auth.spi.AuthAccount;
+import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.cache.RedisScanSupport;
 import com.mugsun.boot.common.constant.MonitorConstants;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysUserMapper;
-import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.websocket.WsMessageSender;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mybatisflex.core.query.QueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -59,16 +57,16 @@ public class OnlineController {
 	/** 强制下线权限码：显式声明替代兜底派生码，与查询同域管理 */
 	private static final String PERM_KICKOUT = "sys:session:kickout";
 
-	private final SysUserMapper userMapper;
+	private final AuthAccountPort authAccountPort;
 	private final WsMessageSender wsMessageSender;
 	private final StringRedisTemplate redisTemplate;
 
 	@Value("${sa-token.token-name:Authorization}")
 	private String tokenName;
 
-	public OnlineController(SysUserMapper userMapper, WsMessageSender wsMessageSender,
+	public OnlineController(AuthAccountPort authAccountPort, WsMessageSender wsMessageSender,
 		StringRedisTemplate redisTemplate) {
-		this.userMapper = userMapper;
+		this.authAccountPort = authAccountPort;
 		this.wsMessageSender = wsMessageSender;
 		this.redisTemplate = redisTemplate;
 	}
@@ -82,12 +80,12 @@ public class OnlineController {
 	@SaCheckPermission(PERM_LIST)
 	public R<List<Map<String, Object>>> list() {
 		List<SaSession> sessions = loadSessions();
-		Map<Long, SysUser> users = loadUsers(sessions);
+		Map<Long, AuthAccount> users = loadUsers(sessions);
 		List<Map<String, Object>> rows = new ArrayList<>();
 		for (SaSession session : sessions) {
 			Object loginId = session.getLoginId();
 			Long uid = parseLoginId(loginId);
-			SysUser user = uid == null ? null : users.get(uid);
+			AuthAccount user = uid == null ? null : users.get(uid);
 			boolean stale = user == null;
 			for (SaTerminalInfo terminal : session.terminalListCopy()) {
 				Map<String, Object> row = new LinkedHashMap<>();
@@ -98,8 +96,8 @@ public class OnlineController {
 					row.put("username", loginId == null ? "-" : loginId.toString());
 					row.put("nickname", I18n.translate("账号已失效"));
 				} else {
-					row.put("username", user.getUsername());
-					row.put("nickname", user.getNickname() == null ? user.getUsername() : user.getNickname());
+					row.put("username", user.username());
+					row.put("nickname", user.nickname() == null ? user.username() : user.nickname());
 				}
 				row.put("tokenMask", mask(terminal.getTokenValue()));
 				row.put("deviceType", terminal.getDeviceType());
@@ -123,7 +121,7 @@ public class OnlineController {
 	@SaCheckPermission(PERM_KICKOUT)
 	public R<Integer> cleanupStale() {
 		List<SaSession> sessions = loadSessions();
-		Map<Long, SysUser> users = loadUsers(sessions);
+		Map<Long, AuthAccount> users = loadUsers(sessions);
 		int terminals = 0;
 		for (SaSession session : sessions) {
 			Object loginId = session.getLoginId();
@@ -195,7 +193,7 @@ public class OnlineController {
 	}
 
 	/** 批量解析会话用户（忽略租户 + 一次 IN 查询），避免按终端 N+1 */
-	private Map<Long, SysUser> loadUsers(List<SaSession> sessions) {
+	private Map<Long, AuthAccount> loadUsers(List<SaSession> sessions) {
 		Set<Long> ids = new HashSet<>();
 		for (SaSession session : sessions) {
 			Long id = parseLoginId(session.getLoginId());
@@ -206,13 +204,7 @@ public class OnlineController {
 		if (ids.isEmpty()) {
 			return Map.of();
 		}
-		List<SysUser> list = TenantContext.ignore(() ->
-			userMapper.selectListByQuery(QueryWrapper.create().in("id", ids)));
-		Map<Long, SysUser> map = new HashMap<>(list.size() * 2);
-		for (SysUser u : list) {
-			map.put(u.getId(), u);
-		}
-		return map;
+		return authAccountPort.findByIdsIgnoreTenant(ids);
 	}
 
 	private Long parseLoginId(Object loginId) {

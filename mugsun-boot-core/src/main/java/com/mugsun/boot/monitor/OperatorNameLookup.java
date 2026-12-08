@@ -1,6 +1,6 @@
 package com.mugsun.boot.monitor;
 
-import com.mugsun.boot.system.service.UserService;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
@@ -15,10 +15,10 @@ import java.util.Set;
 @Component
 public class OperatorNameLookup {
 
-	private final UserService userService;
+	private final OrgDirectoryPort orgDirectory;
 
-	public OperatorNameLookup(UserService userService) {
-		this.userService = userService;
+	public OperatorNameLookup(OrgDirectoryPort orgDirectory) {
+		this.orgDirectory = orgDirectory;
 	}
 
 	public Map<String, String> namesOf(Collection<String> operators) {
@@ -33,7 +33,7 @@ public class OperatorNameLookup {
 			}
 		}
 		if (!ids.isEmpty()) {
-			userService.displayNamesByIds(ids).forEach((id, name) -> names.put(String.valueOf(id), name));
+			orgDirectory.findDisplayNamesByIds(ids).forEach((id, name) -> names.put(String.valueOf(id), name));
 		}
 		return names;
 	}

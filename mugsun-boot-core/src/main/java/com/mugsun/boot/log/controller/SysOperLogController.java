@@ -18,14 +18,14 @@ public class SysOperLogController {
 
 	private final SysOperLogMapper operLogMapper;
 	private final com.mugsun.boot.log.OperationLogService operationLogService;
-	private final com.mugsun.boot.system.mapper.SysUserMapper userMapper;
+	private final com.mugsun.boot.system.spi.OrgDirectoryPort orgDirectory;
 
 	public SysOperLogController(SysOperLogMapper operLogMapper,
 								com.mugsun.boot.log.OperationLogService operationLogService,
-								com.mugsun.boot.system.mapper.SysUserMapper userMapper) {
+								com.mugsun.boot.system.spi.OrgDirectoryPort orgDirectory) {
 		this.operLogMapper = operLogMapper;
 		this.operationLogService = operationLogService;
-		this.userMapper = userMapper;
+		this.orgDirectory = orgDirectory;
 	}
 
 	@GetMapping("/page")
@@ -44,9 +44,8 @@ public class SysOperLogController {
 		}
 		if (operator != null && !operator.isBlank()) {
 			// 操作人按用户名/昵称模糊解析为 id 集再过滤（库内 operator 存用户 id 非姓名）；无匹配即空页
-			java.util.List<String> operatorIds = userMapper.selectListByQuery(QueryWrapper.create()
-				.and("(username LIKE ? OR nickname LIKE ?)", likeOf(operator), likeOf(operator)))
-				.stream().map(u -> String.valueOf(u.getId())).toList();
+			java.util.List<String> operatorIds = orgDirectory.findUserIdsByKeyword(operator)
+				.stream().map(String::valueOf).toList();
 			if (operatorIds.isEmpty()) {
 				return R.data(new Page<>(java.util.List.of(), pageNum, Math.min(pageSize, 500), 0));
 			}
@@ -78,11 +77,9 @@ public class SysOperLogController {
 				ids.add(Long.valueOf(r.getOperator()));
 			}
 		}
-		java.util.Map<Long, String> nameMap = new java.util.HashMap<>();
-		if (!ids.isEmpty()) {
-			userMapper.selectListByQuery(QueryWrapper.create().in("id", ids)).forEach(u -> nameMap.put(
-				u.getId(), u.getNickname() == null || u.getNickname().isBlank() ? u.getUsername() : u.getNickname()));
-		}
+		java.util.Map<Long, String> nameMap = ids.isEmpty()
+			? java.util.Map.of()
+			: orgDirectory.findDisplayNamesByIds(ids);
 		for (SysOperLog r : records) {
 			String name = r.getOperator() != null && r.getOperator().matches("\\d+")
 				? nameMap.get(Long.valueOf(r.getOperator()))
@@ -99,12 +96,6 @@ public class SysOperLogController {
 		} catch (java.time.format.DateTimeParseException e) {
 			throw new com.mugsun.core.tool.exception.ServiceException("时间格式不正确");
 		}
-	}
-
-	/** LIKE 值转义：%/_ 按字面处理（防通配符注入扭曲匹配语义） */
-	private String likeOf(String raw) {
-		String v = raw.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-		return "%" + v + "%";
 	}
 
 	@GetMapping("/detail")

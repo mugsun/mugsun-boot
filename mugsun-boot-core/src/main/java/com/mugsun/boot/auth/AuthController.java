@@ -3,18 +3,16 @@ package com.mugsun.boot.auth;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.IdUtil;
+import com.mugsun.boot.auth.spi.AuthAccount;
+import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.common.constant.AuthConstants;
 import com.mugsun.boot.common.constant.ClientConstants;
-import com.mugsun.boot.config.BizTables;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.common.constant.RoleConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.security.SecurityPolicyService;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysUserMapper;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mybatisflex.core.query.QueryWrapper;
 import com.mugsun.boot.tenant.TenantContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -34,7 +32,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 @RequestMapping("/auth")
 public class AuthController {
 
-	private final SysUserMapper userMapper;
+	private final AuthAccountPort authAccountPort;
 	private final PasswordEncoder passwordEncoder;
 	private final LoginLockService loginLockService;
 	private final AuthLoginService authLoginService;
@@ -47,8 +45,6 @@ public class AuthController {
 	private final com.mugsun.boot.common.crypto.GmCryptoConfig gmCryptoConfig;
 	private final com.mugsun.boot.social.SocialProperties socialProperties;
 	private final com.mugsun.boot.websocket.WsMessageSender wsMessageSender;
-	private final com.mugsun.boot.system.mapper.SysRoleMapper roleMapper;
-	private final com.mugsun.boot.system.mapper.SysUserRoleMapper userRoleMapper;
 	private final ForgetPasswordService forgetPasswordService;
 	private final com.mugsun.boot.common.module.GisModuleStatus gisModuleStatus;
 	private final com.mugsun.boot.common.module.TrackModuleStatus trackModuleStatus;
@@ -56,7 +52,7 @@ public class AuthController {
 	private final com.mugsun.boot.system.service.AvatarBinder avatarBinder;
 	private final com.mugsun.boot.captcha.CaptchaGate captchaGate;
 
-	public AuthController(SysUserMapper userMapper, PasswordEncoder passwordEncoder,
+	public AuthController(AuthAccountPort authAccountPort, PasswordEncoder passwordEncoder,
 						  LoginLockService loginLockService, AuthLoginService authLoginService,
 						  com.mugsun.boot.security.SecurityPolicyService securityPolicyService,
 						  TwoFactorService twoFactorService,
@@ -67,8 +63,6 @@ public class AuthController {
 						  com.mugsun.boot.common.crypto.GmCryptoConfig gmCryptoConfig,
 						  com.mugsun.boot.social.SocialProperties socialProperties,
 						  com.mugsun.boot.websocket.WsMessageSender wsMessageSender,
-						  com.mugsun.boot.system.mapper.SysRoleMapper roleMapper,
-						  com.mugsun.boot.system.mapper.SysUserRoleMapper userRoleMapper,
 						  ForgetPasswordService forgetPasswordService,
 						  com.mugsun.boot.common.module.GisModuleStatus gisModuleStatus,
 						  com.mugsun.boot.common.module.TrackModuleStatus trackModuleStatus,
@@ -76,7 +70,7 @@ public class AuthController {
 						  com.mugsun.boot.system.service.AvatarBinder avatarBinder,
 						  com.mugsun.boot.captcha.CaptchaGate captchaGate) {
 		this.captchaGate = captchaGate;
-		this.userMapper = userMapper;
+		this.authAccountPort = authAccountPort;
 		this.passwordEncoder = passwordEncoder;
 		this.loginLockService = loginLockService;
 		this.authLoginService = authLoginService;
@@ -89,8 +83,6 @@ public class AuthController {
 		this.gmCryptoConfig = gmCryptoConfig;
 		this.socialProperties = socialProperties;
 		this.wsMessageSender = wsMessageSender;
-		this.roleMapper = roleMapper;
-		this.userRoleMapper = userRoleMapper;
 		this.forgetPasswordService = forgetPasswordService;
 		this.avatarBinder = avatarBinder;
 		this.gisModuleStatus = gisModuleStatus;
@@ -115,9 +107,9 @@ public class AuthController {
 	}
 
 	/** 登录通道统一闸门：停用账号（status≠1）禁止一切方式登录并留痕（停用=封号，与踢会话联动） */
-	private void assertUserLoginable(SysUser user, String username, HttpServletRequest request, String clientId) {
-		if (user.getStatus() == null || user.getStatus() != 1) {
-			authLoginService.saveLoginLog(username, request, clientId, user.getTenantId(), 0, "账号已停用", "password");
+	private void assertUserLoginable(AuthAccount user, String username, HttpServletRequest request, String clientId) {
+		if (user.status() == null || user.status() != 1) {
+			authLoginService.saveLoginLog(username, request, clientId, user.tenantId(), 0, "账号已停用", "password");
 			throw new ServiceException("账号已停用，请联系管理员");
 		}
 	}
@@ -149,8 +141,7 @@ public class AuthController {
 		// 锁定按「租户+账号」维度：多租户同名账号（各租户 admin）独立计数，防跨租户连锁锁死
 		String lockKey = loginLockService.keyForLogin(tenantId, username, com.mugsun.boot.common.web.ClientIpResolver.clientIp(request));
 		loginLockService.assertNotLocked(lockKey);
-		SysUser user = TenantContext.ignore(() ->
-			userMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_id", tenantId).eq("username", username)));
+		AuthAccount user = authAccountPort.findByTenantAndUsername(tenantId, username);
 		String rawPassword;
 		try {
 			rawPassword = decodePassword(dto.getPassword());
@@ -160,7 +151,7 @@ public class AuthController {
 			// SM2 解密失败与密码错误归一，避免暴露「密文格式/是否加密」的探测预言机
 			rawPassword = null;
 		}
-		if (user == null || rawPassword == null || !passwordEncoder.matches(rawPassword, user.getPassword())) {
+		if (user == null || rawPassword == null || !passwordEncoder.matches(rawPassword, user.password())) {
 			loginLockService.recordFail(lockKey);
 			authLoginService.saveLoginLog(username, request, client.clientId(), tenantId, 0, "账号或密码错误。请核对账号和密码后再登录", "password");
 			throw new ServiceException("账号或密码错误。请核对账号和密码后再登录");
@@ -176,8 +167,8 @@ public class AuthController {
 		loginLockService.clear(lockKey);
 		// 双因子登录（默认关闭）：密码通过后下发二次验证码，暂不发 token
 		if (twoFactorService.isEnabled()) {
-			String[] challenge = twoFactorService.challenge(user.getId(), twoFactorContact(user));
-			authLoginService.saveLoginLog(username, request, client.clientId(), user.getTenantId(), 1, "登录待二次验证", "password");
+			String[] challenge = twoFactorService.challenge(user.id(), twoFactorContact(user));
+			authLoginService.saveLoginLog(username, request, client.clientId(), user.tenantId(), 1, "登录待二次验证", "password");
 			java.util.Map<String, Object> resp = new java.util.HashMap<>();
 			resp.put("twoFactorRequired", true);
 			resp.put("twoFactorToken", challenge[0]);
@@ -187,17 +178,17 @@ public class AuthController {
 			return R.data(resp);
 		}
 		// 按 client 策略：令牌有效期 + 设备类型；登录 IP/UA 落终端扩展数据（在线用户展示用，机制不动仅补展示）
-		StpUtil.login(user.getId(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
+		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
 			.setDeviceType(client.clientId())
 			.setTimeout(client.tokenTimeout() == null ? 2592000 : client.tokenTimeout())
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, ip)
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.getTenantId());
+		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
-			SecurityPolicyService.isMustChangePassword(user.getMustChangePassword()));
+			SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
 		// 按 client 策略：单账号最大在线终端数（超出踢最旧）
-		enforceMaxOnline(user.getId(), client.maxOnline());
-		authLoginService.saveLoginLog(username, request, client.clientId(), user.getTenantId(), 1, "登录成功", "password");
+		enforceMaxOnline(user.id(), client.maxOnline());
+		authLoginService.saveLoginLog(username, request, client.clientId(), user.tenantId(), 1, "登录成功", "password");
 		return R.data(Map.of("token", StpUtil.getTokenValue()));
 	}
 
@@ -219,25 +210,25 @@ public class AuthController {
 	@PostMapping("/two-factor")
 	public R<Map<String, Object>> twoFactor(@RequestBody Map<String, String> body, HttpServletRequest request) {
 		Long userId = twoFactorService.verify(body.get("twoFactorToken"), body.get("code"));
-		SysUser user = TenantContext.ignore(() -> userMapper.selectOneById(userId));
-		assertUserLoginable(user, user.getUsername(), request, ClientConstants.DEFAULT_CLIENT_ID);
+		AuthAccount user = authAccountPort.findById(userId);
+		assertUserLoginable(user, user.username(), request, ClientConstants.DEFAULT_CLIENT_ID);
 		StpUtil.login(userId, new cn.dev33.satoken.stp.parameter.SaLoginParameter()
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, com.mugsun.boot.common.web.ClientIpResolver.clientIp(request))
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.getTenantId());
+		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
-			SecurityPolicyService.isMustChangePassword(user.getMustChangePassword()));
-		authLoginService.saveLoginLog(user.getUsername(), request, ClientConstants.DEFAULT_CLIENT_ID, user.getTenantId(), 1, "双因子登录成功", "password");
+			SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
+		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "双因子登录成功", "password");
 		return R.data(Map.of("token", StpUtil.getTokenValue()));
 	}
 
 	/** 双因子收件地址解析：sms 渠道取手机号，其余取邮箱（V53 起 sys_user 有 email 列） */
-	private String twoFactorContact(SysUser user) {
+	private String twoFactorContact(AuthAccount user) {
 		String channel = securityPolicyService.getTwoFactorChannel();
 		if ("sms".equals(channel)) {
-			return user.getPhone();
+			return user.phone();
 		}
-		return user.getEmail();
+		return user.email();
 	}
 
 	private RegisterGate registerGate;
@@ -273,45 +264,16 @@ public class AuthController {
 		// 等保密码复杂度校验（min-length + 大小写/数字/特殊字符组合，策略可后台改）
 		securityPolicyService.validateComplexity(rawPassword);
 		String tenantId = TenantConstants.DEFAULT_TENANT_ID;
-		long exists = TenantContext.ignore(() -> userMapper.selectCountByQuery(
-			QueryWrapper.create().eq("tenant_id", tenantId).eq("username", dto.getUsername())));
-		if (exists > 0) {
+		if (authAccountPort.existsByTenantAndUsername(tenantId, dto.getUsername())) {
 			throw new ServiceException("用户名已存在。请换一个还没用过的用户名后再注册");
 		}
-		SysUser user = new SysUser();
-		user.setUsername(dto.getUsername());
-		user.setNickname((dto.getNickname() == null || dto.getNickname().isBlank()) ? dto.getUsername() : dto.getNickname());
-		user.setPassword(passwordEncoder.encode(rawPassword));
-		user.setMustChangePassword(0);
-		user.setPhone(dto.getPhone());
-		user.setStatus(1);
-		user.setIsLeader(0);
-		user.setTenantId(tenantId);
-		TenantContext.ignore(() -> userMapper.insert(user));
-		securityPolicyService.logPassword(user.getId(), user.getPassword());
-		assignDefaultRole(user.getId(), tenantId);
+		String nickname = (dto.getNickname() == null || dto.getNickname().isBlank()) ? dto.getUsername() : dto.getNickname();
+		String encoded = passwordEncoder.encode(rawPassword);
+		Long userId = authAccountPort.registerUserWithRole(
+			tenantId, dto.getUsername(), nickname, encoded, dto.getPhone(),
+			securityPolicyService.getRegisterRoleCode());
+		securityPolicyService.logPassword(userId, encoded);
 		return R.success("注册成功");
-	}
-
-	/**
-	 * 自助注册角色：角色编码走 sys_param security.register.register-role-code，
-	 * 未配置时回落 security.register.default-role-code，再回落 user，
-	 * 角色存在才挂（不存在/置空不阻断注册）——注册即可登录见工作台与个人域，但无任何管理权限码。
-	 */
-	private void assignDefaultRole(Long userId, String tenantId) {
-		String roleCode = securityPolicyService.getRegisterRoleCode();
-		if (roleCode == null || roleCode.isBlank()) {
-			return;
-		}
-		com.mugsun.boot.system.entity.SysRole role = TenantContext.ignore(() -> roleMapper.selectOneByQuery(
-			QueryWrapper.create().eq("role_code", roleCode.trim()).eq("tenant_id", tenantId)));
-		if (role == null) {
-			return;
-		}
-		com.mugsun.boot.system.entity.SysUserRole userRole = new com.mugsun.boot.system.entity.SysUserRole();
-		userRole.setUserId(userId);
-		userRole.setRoleId(role.getId());
-		TenantContext.ignore(() -> userRoleMapper.insert(userRole));
 	}
 
 	/** 忘记密码：发送邮箱重置验证码（行为验证码防爆破；账号不存在同样返回成功防枚举，仅日志留痕） */
@@ -393,8 +355,7 @@ public class AuthController {
 			authLoginService.saveLoginLog(phone, request, ClientConstants.DEFAULT_CLIENT_ID, TenantConstants.DEFAULT_TENANT_ID, 0, "短信验证码错误", "sms");
 			throw new ServiceException("手机号或验证码错误。请核对手机号和验证码后再登录");
 		}
-		SysUser user = TenantContext.ignore(() ->
-			userMapper.selectOneByQuery(QueryWrapper.create().eq("phone", phone).orderBy("id", false)));
+		AuthAccount user = authAccountPort.findLatestByPhone(phone);
 		// 话术归一：未注册/其他失败同质，防手机号枚举
 		if (user == null) {
 			loginLockService.recordFail(lockKey);
@@ -402,20 +363,20 @@ public class AuthController {
 			throw new ServiceException("手机号或验证码错误。请核对手机号和验证码后再登录");
 		}
 		// 登录层租户生命周期校验：停用/过期的租户禁止短信登录
-		String smsTenantInvalid = tenantValidator.validate(user.getTenantId());
+		String smsTenantInvalid = tenantValidator.validate(user.tenantId());
 		if (smsTenantInvalid != null) {
-			authLoginService.saveLoginLog(user.getUsername(), request, ClientConstants.DEFAULT_CLIENT_ID, user.getTenantId(), 0, smsTenantInvalid, "sms");
+			authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 0, smsTenantInvalid, "sms");
 			throw new ServiceException(smsTenantInvalid);
 		}
-		assertUserLoginable(user, user.getUsername(), request, ClientConstants.DEFAULT_CLIENT_ID);
+		assertUserLoginable(user, user.username(), request, ClientConstants.DEFAULT_CLIENT_ID);
 		loginLockService.clear(lockKey);
-		StpUtil.login(user.getId(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
+		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, com.mugsun.boot.common.web.ClientIpResolver.clientIp(request))
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.getTenantId());
+		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
-			SecurityPolicyService.isMustChangePassword(user.getMustChangePassword()));
-		authLoginService.saveLoginLog(user.getUsername(), request, ClientConstants.DEFAULT_CLIENT_ID, user.getTenantId(), 1, "短信登录成功", "sms");
+			SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
+		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "短信登录成功", "sms");
 		return R.data(Map.of("token", StpUtil.getTokenValue()));
 	}
 
@@ -484,11 +445,11 @@ public class AuthController {
 		}
 		boolean autoRegister = "app".equalsIgnoreCase(body.get("clientType"));
 		String token = socialService.loginByCode(source, code, state, autoRegister);
-		SysUser socialUser = TenantContext.ignore(() -> userMapper.selectOneById(StpUtil.getLoginIdAsLong()));
+		AuthAccount socialUser = authAccountPort.findById(StpUtil.getLoginIdAsLong());
 		if (socialUser != null) {
-			authLoginService.saveLoginLog(socialUser.getUsername(), request,
+			authLoginService.saveLoginLog(socialUser.username(), request,
 				autoRegister ? "app" : ClientConstants.DEFAULT_CLIENT_ID,
-				socialUser.getTenantId(), 1, "社交登录成功", "social");
+				socialUser.tenantId(), 1, "社交登录成功", "social");
 		}
 		return R.data(Map.of("token", token));
 	}
@@ -556,15 +517,15 @@ public class AuthController {
 	@GetMapping("/info")
 	@SaCheckLogin
 	public R<Map<String, Object>> info() {
-		SysUser user = TenantContext.ignore(() -> userMapper.selectOneById(StpUtil.getLoginIdAsLong()));
+		AuthAccount user = authAccountPort.findById(StpUtil.getLoginIdAsLong());
 		if (user == null) {
 			StpUtil.logout();
 			throw new ServiceException("登录已失效，请重新登录");
 		}
 		Map<String, Object> data = new java.util.HashMap<>();
-		data.put("userId", user.getId());
-		data.put("userName", user.getUsername());
-		data.put("nickName", user.getNickname() == null ? user.getUsername() : user.getNickname());
+		data.put("userId", user.id());
+		data.put("userName", user.username());
+		data.put("nickName", user.nickname() == null ? user.username() : user.nickname());
 		// 真实角色/权限下发（经 MugsunStpInterface 从 用户→角色→菜单权限 派生）
 		java.util.List<String> realRoles = StpUtil.getRoleList();
 		java.util.LinkedHashSet<String> roles = new java.util.LinkedHashSet<>(realRoles);
@@ -578,23 +539,19 @@ public class AuthController {
 		}
 		data.put("roles", new java.util.ArrayList<>(roles));
 		data.put("buttons", StpUtil.getPermissionList());
-		data.put("needChangePassword", SecurityPolicyService.isMustChangePassword(user.getMustChangePassword())
-			|| securityPolicyService.needChangePassword(user.getId()));
+		data.put("needChangePassword", SecurityPolicyService.isMustChangePassword(user.mustChangePassword())
+			|| securityPolicyService.needChangePassword(user.id()));
 		data.put("watermark", securityPolicyService.isWatermarkEnabled());
 		data.put("gisEnabled", gisModuleStatus.enabled());
 		data.put("trackEnabled", trackModuleStatus.enabled());
 		data.put("aiEnabled", aiModuleStatus.enabled());
 		// 个人中心展示：邮箱明文（无脱敏注记列），手机号由 @ColumnMask 既有裁决（明文/脱敏/不可见）
-		data.put("email", user.getEmail());
-		data.put("phone", user.getPhone());
-		// 头像列（V61 起 sys_user 有 avatar 列；实体未建模——SysUser 冻结，行级直查）
-		// 金仓等独立 schema：须 BizTables 限定，否则裸 sys_user 会命中 SYS_CATALOG
-		com.mybatisflex.core.row.Row avatarRow = TenantContext.ignore(() ->
-			com.mybatisflex.core.row.Db.selectOneBySql(
-				"SELECT avatar FROM " + BizTables.of("sys_user") + " WHERE id = ?", user.getId()));
-		data.put("avatar", avatarRow == null ? null : avatarRow.getString("avatar"));
+		data.put("email", user.email());
+		data.put("phone", user.phone());
+		// 头像列经认证账号端口读取（微服务版不直连 sys_user）
+		data.put("avatar", authAccountPort.findAvatarById(user.id()));
 		// 租户套餐：非超管租户按套餐限定可用菜单（null 表示不限）
-		data.put("menus", resolveTenantMenus(user.getTenantId()));
+		data.put("menus", resolveTenantMenus(user.tenantId()));
 		return R.data(data);
 	}
 
@@ -618,14 +575,9 @@ public class AuthController {
 	@PostMapping("/update-info")
 	@SaCheckLogin
 	public R<Void> updateInfo(@RequestBody UpdateInfoDTO dto) {
-		SysUser user = TenantContext.ignore(() -> userMapper.selectOneById(StpUtil.getLoginIdAsLong()));
-		if (user == null) {
+		if (!authAccountPort.updateNickname(StpUtil.getLoginIdAsLong(), dto.nickname())) {
 			throw new ServiceException("用户不存在。请刷新页面后再修改");
 		}
-		if (dto.nickname() != null && !dto.nickname().isBlank()) {
-			user.setNickname(dto.nickname());
-		}
-		userMapper.update(user);
 		return R.success("修改成功");
 	}
 
@@ -644,28 +596,26 @@ public class AuthController {
 	@PostMapping("/update-password")
 	@SaCheckLogin
 	public R<Void> updatePassword(@RequestBody UpdatePasswordDTO dto) {
-		SysUser user = TenantContext.ignore(() -> userMapper.selectOneById(StpUtil.getLoginIdAsLong()));
+		AuthAccount user = authAccountPort.findById(StpUtil.getLoginIdAsLong());
 		// 传输密码 SM2 解密（国密开关开启时），解密失败归一为参数无效
 		String oldPassword = decodePasswordNormalized(dto.oldPassword());
 		String newPassword = decodePasswordNormalized(dto.newPassword());
-		if (user == null || !passwordEncoder.matches(oldPassword, user.getPassword())) {
+		if (user == null || !passwordEncoder.matches(oldPassword, user.password())) {
 			throw new ServiceException("原密码错误。请核对当前密码后再改");
 		}
 		// 等保：复杂度校验 + 历史密码防重
 		securityPolicyService.validateComplexity(newPassword);
-		securityPolicyService.checkHistory(user.getId(), newPassword);
+		securityPolicyService.checkHistory(user.id(), newPassword);
 		String encoded = passwordEncoder.encode(newPassword);
-		user.setPassword(encoded);
-		user.setMustChangePassword(0);
-		userMapper.update(user);
-		securityPolicyService.logPassword(user.getId(), encoded);
+		authAccountPort.updatePassword(user.id(), encoded, 0);
+		securityPolicyService.logPassword(user.id(), encoded);
 		try {
 			StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY, false);
 		} catch (Exception ignore) {
 			// 会话可能已失效，kickout 仍会清掉
 		}
 		// 改密即全端下线（旧密码签发的会话一律作废）
-		StpUtil.kickout(user.getId());
+		StpUtil.kickout(user.id());
 		return R.success("密码修改成功，请重新登录");
 	}
 

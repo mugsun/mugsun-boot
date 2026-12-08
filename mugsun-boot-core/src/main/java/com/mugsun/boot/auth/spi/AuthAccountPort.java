@@ -1,0 +1,50 @@
+package com.mugsun.boot.auth.spi;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 认证账号读写端口。
+ * <p>单体版由 {@code LocalAuthAccountPort} 直查 sys_user/sys_role/sys_user_role；
+ * 微服务版由 auth 服务经内部签名接口调用 system 服务，避免 auth 直连系统用户表。
+ */
+public interface AuthAccountPort {
+
+	/** 按租户与用户名查账号（忽略租户过滤） */
+	AuthAccount findByTenantAndUsername(String tenantId, String username);
+
+	/** 按用户 ID 查账号（忽略租户过滤） */
+	AuthAccount findById(Long userId);
+
+	/** 按手机号查最新账号（按 id 倒序取首条，忽略租户过滤） */
+	AuthAccount findLatestByPhone(String phone);
+
+	/** 按用户 ID 集合批量查账号（忽略租户过滤，供在线会话列表使用） */
+	Map<Long, AuthAccount> findByIdsIgnoreTenant(Collection<Long> userIds);
+
+	/** 校验租户下用户名是否已存在（忽略租户过滤） */
+	boolean existsByTenantAndUsername(String tenantId, String username);
+
+	/** 自助注册建号并按角色码绑定默认角色（忽略租户过滤），返回新建用户 ID */
+	Long registerUserWithRole(String tenantId, String username, String nickname,
+							  String encodedPassword, String phone, String roleCode);
+
+	/** 社交登录自动建号（忽略租户过滤），返回新建账号 */
+	AuthAccount createSocialUser(String tenantId, String username, String nickname, String encodedPassword);
+
+	/** 更新昵称（忽略租户过滤）；用户不存在返回 false */
+	boolean updateNickname(Long userId, String nickname);
+
+	/** 更新密码及强制改密标记（忽略租户过滤） */
+	void updatePassword(Long userId, String encodedPassword, int mustChangePassword);
+
+	/** 查用户头像地址（忽略租户过滤） */
+	String findAvatarById(Long userId);
+
+	/** 开放接口：查当前租户下前 limit 个用户的用户名与昵称（按当前租户过滤） */
+	List<OpenUserSummary> listOpenUsers(int limit);
+
+	/** 开放接口：统计当前租户下用户总数（按当前租户过滤） */
+	long countOpenUsers();
+}

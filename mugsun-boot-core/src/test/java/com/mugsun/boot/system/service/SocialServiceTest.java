@@ -1,9 +1,9 @@
 package com.mugsun.boot.system.service;
 
+import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.social.MugsunAuthStateRedisCache;
 import com.mugsun.boot.social.SocialAuthFactory;
 import com.mugsun.boot.system.entity.SysUserOauth;
-import com.mugsun.boot.system.mapper.SysUserMapper;
 import com.mugsun.boot.system.mapper.SysUserOauthMapper;
 import com.mugsun.boot.tenant.TenantValidator;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -42,7 +42,7 @@ class SocialServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new SocialService(oauthMapper, mock(SysUserMapper.class), mock(PasswordEncoder.class),
+		service = new SocialService(oauthMapper, mock(AuthAccountPort.class), mock(PasswordEncoder.class),
 			factory, mock(TenantValidator.class), stateCache);
 		when(factory.getAuthRequest(anyString())).thenReturn(authRequest);
 		when(authRequest.login(any(AuthCallback.class))).thenReturn(AuthResponse.<AuthUser>builder()

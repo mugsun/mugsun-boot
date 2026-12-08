@@ -1,14 +1,12 @@
 package com.mugsun.boot.auth;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.mugsun.boot.auth.spi.AuthAccount;
+import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.common.constant.AuthConstants;
 import com.mugsun.boot.mail.spi.MailSendPort;
 import com.mugsun.boot.security.SecurityPolicyService;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysUserMapper;
-import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mybatisflex.core.query.QueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -30,18 +28,18 @@ public class ForgetPasswordService {
 	private static final Logger log = LoggerFactory.getLogger(ForgetPasswordService.class);
 
 	private final StringRedisTemplate redis;
-	private final SysUserMapper userMapper;
+	private final AuthAccountPort authAccountPort;
 	private final MailSendPort mailService;
 	private final SecurityPolicyService securityPolicyService;
 	private final PasswordEncoder passwordEncoder;
 	private final ForgetMailSender mailSender;
 	private final SecureRandom random = new SecureRandom();
 
-	public ForgetPasswordService(StringRedisTemplate redis, SysUserMapper userMapper,
+	public ForgetPasswordService(StringRedisTemplate redis, AuthAccountPort authAccountPort,
 								 MailSendPort mailService, SecurityPolicyService securityPolicyService,
 								 PasswordEncoder passwordEncoder, ForgetMailSender mailSender) {
 		this.redis = redis;
-		this.userMapper = userMapper;
+		this.authAccountPort = authAccountPort;
 		this.mailService = mailService;
 		this.securityPolicyService = securityPolicyService;
 		this.passwordEncoder = passwordEncoder;
@@ -56,8 +54,8 @@ public class ForgetPasswordService {
 		if (!Boolean.TRUE.equals(first)) {
 			throw new ServiceException("发送过于频繁，请 60 秒后再试");
 		}
-		SysUser user = findUser(username, tenantId);
-		if (user == null || user.getEmail() == null || user.getEmail().isBlank()) {
+		AuthAccount user = authAccountPort.findByTenantAndUsername(tenantId, username);
+		if (user == null || user.email() == null || user.email().isBlank()) {
 			log.info("忘记密码发码：账号不存在或未绑定邮箱 tenant={} username={}", tenantId, username);
 			return;
 		}
@@ -69,7 +67,7 @@ public class ForgetPasswordService {
 		String codeKey = codeKey(tenantId, username);
 		redis.opsForValue().set(codeKey, code, Duration.ofSeconds(AuthConstants.FORGET_CODE_EXPIRE_SECONDS));
 		// 异步下发：响应时间不随账号是否存在/邮件通道耗时变化（防计时侧信道枚举账号）
-		mailSender.send(user.getEmail(), code, codeKey, tenantId, username);
+		mailSender.send(user.email(), code, codeKey, tenantId, username);
 	}
 
 	/** 凭验证码重置密码：复杂度/历史防重 + BCrypt 落库 + 密码历史记录 + 全端下线（旧会话一律作废） */
@@ -96,24 +94,17 @@ public class ForgetPasswordService {
 		}
 		redis.delete(codeKey);
 		redis.delete(attemptKey);
-		SysUser user = findUser(username, tenantId);
+		AuthAccount user = authAccountPort.findByTenantAndUsername(tenantId, username);
 		if (user == null) {
 			throw new ServiceException("账号不存在或已删除");
 		}
-		securityPolicyService.checkHistory(user.getId(), rawPassword);
+		securityPolicyService.checkHistory(user.id(), rawPassword);
 		String encoded = passwordEncoder.encode(rawPassword);
-		user.setPassword(encoded);
-		user.setMustChangePassword(0);
-		TenantContext.ignore(() -> userMapper.update(user));
-		securityPolicyService.logPassword(user.getId(), encoded);
+		authAccountPort.updatePassword(user.id(), encoded, 0);
+		securityPolicyService.logPassword(user.id(), encoded);
 		// 重置即全端下线（与改密同口径：旧密码签发的会话一律作废）
-		StpUtil.kickout(user.getId());
+		StpUtil.kickout(user.id());
 		log.info("忘记密码重置成功 tenant={} username={}", tenantId, username);
-	}
-
-	private SysUser findUser(String username, String tenantId) {
-		return TenantContext.ignore(() -> userMapper.selectOneByQuery(
-			QueryWrapper.create().eq("tenant_id", tenantId).eq("username", username)));
 	}
 
 	private String codeKey(String tenantId, String username) {

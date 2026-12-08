@@ -3,13 +3,11 @@ package com.mugsun.boot.track.controller;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.mugsun.boot.common.constant.TrackConstants;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysUserMapper;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import com.mugsun.boot.track.TrackErrorIssueService;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
-import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -36,11 +34,11 @@ import java.util.Set;
 public class TrackErrorIssueController {
 
 	private final TrackErrorIssueService issueService;
-	private final SysUserMapper userMapper;
+	private final OrgDirectoryPort orgDirectory;
 
-	public TrackErrorIssueController(TrackErrorIssueService issueService, SysUserMapper userMapper) {
+	public TrackErrorIssueController(TrackErrorIssueService issueService, OrgDirectoryPort orgDirectory) {
 		this.issueService = issueService;
-		this.userMapper = userMapper;
+		this.orgDirectory = orgDirectory;
 	}
 
 	@GetMapping("/page")
@@ -126,15 +124,7 @@ public class TrackErrorIssueController {
 		if (ids.isEmpty()) {
 			return;
 		}
-		List<SysUser> users = userMapper.selectListByQuery(QueryWrapper.create().in("id", ids));
-		Map<Long, String> names = new HashMap<>();
-		for (SysUser u : users) {
-			String name = u.getNickname();
-			if (name == null || name.isBlank()) {
-				name = u.getUsername();
-			}
-			names.put(u.getId(), name);
-		}
+		Map<Long, String> names = orgDirectory.findDisplayNamesByIds(ids);
 		for (Map<String, Object> row : records) {
 			Long aid = longOf(row.get("assigneeId"));
 			if (aid != null) {

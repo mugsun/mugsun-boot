@@ -1,18 +1,17 @@
 package com.mugsun.boot.auth;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.mugsun.boot.auth.spi.AuthAccount;
+import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.client.spi.ClientPolicy;
 import com.mugsun.boot.common.constant.AuthConstants;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.log.spi.LoginLogEntry;
 import com.mugsun.boot.log.spi.LoginLogSink;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysUserMapper;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.websocket.WsMessageSender;
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mybatisflex.core.query.QueryWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -28,7 +27,7 @@ import java.util.Map;
 @Service
 public class AuthLoginService {
 
-	private final SysUserMapper userMapper;
+	private final AuthAccountPort authAccountPort;
 	private final PasswordEncoder passwordEncoder;
 	private final LoginLockService loginLockService;
 	private final LoginLogSink loginLogSink;
@@ -40,7 +39,7 @@ public class AuthLoginService {
 	private final IpRegionService ipRegionService;
 	private final PlaintextPasswordTlsGate plaintextTlsGate;
 
-	public AuthLoginService(SysUserMapper userMapper, PasswordEncoder passwordEncoder,
+	public AuthLoginService(AuthAccountPort authAccountPort, PasswordEncoder passwordEncoder,
 							LoginLockService loginLockService, LoginLogSink loginLogSink,
 							TwoFactorService twoFactorService,
 							com.mugsun.boot.security.SecurityPolicyService securityPolicyService,
@@ -50,7 +49,7 @@ public class AuthLoginService {
 							IpRegionService ipRegionService,
 							PlaintextPasswordTlsGate plaintextTlsGate) {
 		this.plaintextTlsGate = plaintextTlsGate;
-		this.userMapper = userMapper;
+		this.authAccountPort = authAccountPort;
 		this.passwordEncoder = passwordEncoder;
 		this.loginLockService = loginLockService;
 		this.loginLogSink = loginLogSink;
@@ -74,8 +73,7 @@ public class AuthLoginService {
 			? TenantConstants.DEFAULT_TENANT_ID : tenantIdRaw;
 		String lockKey = loginLockService.keyForLogin(tenantId, username, com.mugsun.boot.common.web.ClientIpResolver.clientIp(request));
 		loginLockService.assertNotLocked(lockKey);
-		SysUser user = TenantContext.ignore(() ->
-			userMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_id", tenantId).eq("username", username)));
+		AuthAccount user = authAccountPort.findByTenantAndUsername(tenantId, username);
 		String rawPassword;
 		try {
 			rawPassword = decodePassword(passwordCipher);
@@ -84,7 +82,7 @@ public class AuthLoginService {
 		} catch (Exception e) {
 			rawPassword = null;
 		}
-		if (user == null || rawPassword == null || !passwordEncoder.matches(rawPassword, user.getPassword())) {
+		if (user == null || rawPassword == null || !passwordEncoder.matches(rawPassword, user.password())) {
 			loginLockService.recordFail(lockKey);
 			saveLoginLog(username, request, client.clientId(), tenantId, 0, "账号或密码错误。请核对账号和密码后再登录", "password");
 			throw new ServiceException("账号或密码错误。请核对账号和密码后再登录");
@@ -97,8 +95,8 @@ public class AuthLoginService {
 		assertUserLoginable(user, username, request, client.clientId());
 		loginLockService.clear(lockKey);
 		if (twoFactorService.isEnabled()) {
-			String[] challenge = twoFactorService.challenge(user.getId(), twoFactorContact(user));
-			saveLoginLog(username, request, client.clientId(), user.getTenantId(), 1, "登录待二次验证", "password");
+			String[] challenge = twoFactorService.challenge(user.id(), twoFactorContact(user));
+			saveLoginLog(username, request, client.clientId(), user.tenantId(), 1, "登录待二次验证", "password");
 			Map<String, Object> resp = new HashMap<>();
 			resp.put("twoFactorRequired", true);
 			resp.put("twoFactorToken", challenge[0]);
@@ -114,23 +112,23 @@ public class AuthLoginService {
 	public Map<String, Object> completeTwoFactor(String twoFactorToken, String code, ClientPolicy client,
 												 HttpServletRequest request) {
 		Long userId = twoFactorService.verify(twoFactorToken, code);
-		SysUser user = TenantContext.ignore(() -> userMapper.selectOneById(userId));
-		assertUserLoginable(user, user.getUsername(), request, client.clientId());
+		AuthAccount user = authAccountPort.findById(userId);
+		assertUserLoginable(user, user.username(), request, client.clientId());
 		return issueToken(user, client, request, "双因子登录成功");
 	}
 
-	public Map<String, Object> issueToken(SysUser user, ClientPolicy client, HttpServletRequest request, String logMsg) {
+	public Map<String, Object> issueToken(AuthAccount user, ClientPolicy client, HttpServletRequest request, String logMsg) {
 		String ip = request.getRemoteAddr();
-		StpUtil.login(user.getId(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
+		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
 			.setDeviceType(client.clientId())
 			.setTimeout(client.tokenTimeout() == null ? 2592000 : client.tokenTimeout())
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, ip)
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.getTenantId());
+		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
-			com.mugsun.boot.security.SecurityPolicyService.isMustChangePassword(user.getMustChangePassword()));
-		enforceMaxOnline(user.getId(), client.maxOnline());
-		saveLoginLog(user.getUsername(), request, client.clientId(), user.getTenantId(), 1, logMsg, "password");
+			com.mugsun.boot.security.SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
+		enforceMaxOnline(user.id(), client.maxOnline());
+		saveLoginLog(user.username(), request, client.clientId(), user.tenantId(), 1, logMsg, "password");
 		return Map.of("token", StpUtil.getTokenValue());
 	}
 
@@ -164,9 +162,9 @@ public class AuthLoginService {
 		}
 	}
 
-	public void assertUserLoginable(SysUser user, String username, HttpServletRequest request, String clientId) {
-		if (user.getStatus() == null || user.getStatus() != 1) {
-			saveLoginLog(username, request, clientId, user.getTenantId(), 0, "账号已停用", "password");
+	public void assertUserLoginable(AuthAccount user, String username, HttpServletRequest request, String clientId) {
+		if (user.status() == null || user.status() != 1) {
+			saveLoginLog(username, request, clientId, user.tenantId(), 0, "账号已停用", "password");
 			throw new ServiceException("账号已停用，请联系管理员");
 		}
 	}
@@ -220,11 +218,11 @@ public class AuthLoginService {
 		}
 	}
 
-	private String twoFactorContact(SysUser user) {
+	private String twoFactorContact(AuthAccount user) {
 		String channel = securityPolicyService.getTwoFactorChannel();
 		if ("sms".equals(channel)) {
-			return user.getPhone();
+			return user.phone();
 		}
-		return user.getEmail();
+		return user.email();
 	}
 }

@@ -2,12 +2,12 @@ package com.mugsun.boot.system.service;
 
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.IdUtil;
+import com.mugsun.boot.auth.spi.AuthAccount;
+import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.social.MugsunAuthStateRedisCache;
 import com.mugsun.boot.social.SocialAuthFactory;
-import com.mugsun.boot.system.entity.SysUser;
 import com.mugsun.boot.system.entity.SysUserOauth;
-import com.mugsun.boot.system.mapper.SysUserMapper;
 import com.mugsun.boot.system.mapper.SysUserOauthMapper;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.query.QueryWrapper;
@@ -34,18 +34,18 @@ import java.util.Locale;
 public class SocialService {
 
 	private final SysUserOauthMapper oauthMapper;
-	private final SysUserMapper userMapper;
+	private final AuthAccountPort authAccountPort;
 	private final PasswordEncoder passwordEncoder;
 	private final SocialAuthFactory socialAuthFactory;
 	private final com.mugsun.boot.tenant.TenantValidator tenantValidator;
 	private final MugsunAuthStateRedisCache stateCache;
 
-	public SocialService(SysUserOauthMapper oauthMapper, SysUserMapper userMapper,
+	public SocialService(SysUserOauthMapper oauthMapper, AuthAccountPort authAccountPort,
 						 PasswordEncoder passwordEncoder, SocialAuthFactory socialAuthFactory,
 						 com.mugsun.boot.tenant.TenantValidator tenantValidator,
 						 MugsunAuthStateRedisCache stateCache) {
 		this.oauthMapper = oauthMapper;
-		this.userMapper = userMapper;
+		this.authAccountPort = authAccountPort;
 		this.passwordEncoder = passwordEncoder;
 		this.socialAuthFactory = socialAuthFactory;
 		this.tenantValidator = tenantValidator;
@@ -121,33 +121,32 @@ public class SocialService {
 	public String loginByCode(String source, String code, String state, boolean autoRegister) {
 		AuthUser authUser = resolveAuthUser(source, code, state, loginPurpose(source));
 		String openId = authUser.getUuid();
-		SysUser user = TenantContext.ignore(() -> {
+		AuthAccount user = TenantContext.ignore(() -> {
 			SysUserOauth bind = oauthMapper.selectOneByQuery(QueryWrapper.create()
 				.eq("source", source).eq("open_id", openId));
 			if (bind != null) {
-				return userMapper.selectOneById(bind.getUserId());
+				return authAccountPort.findById(bind.getUserId());
 			}
 			if (!autoRegister) {
 				return null;
 			}
-			SysUser created = createSocialUser(source, authUser);
-			userMapper.insert(created);
-			insertOauth(created.getId(), source, authUser);
+			AuthAccount created = createSocialUser(source, authUser);
+			insertOauth(created.id(), source, authUser);
 			return created;
 		});
 		if (user == null) {
 			throw new ServiceException("该第三方账号尚未绑定平台用户，请先登录并绑定后再使用第三方登录");
 		}
 		// 与账密登录同口径：停用账号/停用过期租户禁止社交登录
-		if (user.getStatus() == null || user.getStatus() != 1) {
+		if (user.status() == null || user.status() != 1) {
 			throw new ServiceException("账号已停用，请联系管理员");
 		}
-		String tenantInvalid = tenantValidator.validate(user.getTenantId());
+		String tenantInvalid = tenantValidator.validate(user.tenantId());
 		if (tenantInvalid != null) {
 			throw new ServiceException(tenantInvalid);
 		}
-		StpUtil.login(user.getId());
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.getTenantId());
+		StpUtil.login(user.id());
+		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		return StpUtil.getTokenValue();
 	}
 
@@ -196,16 +195,12 @@ public class SocialService {
 	}
 
 	/** 未绑定时自助建号：用户名 source_openid 前缀，随机密码，默认租户 */
-	private SysUser createSocialUser(String source, AuthUser authUser) {
+	private AuthAccount createSocialUser(String source, AuthUser authUser) {
 		String openId = authUser.getUuid();
 		String suffix = openId.length() > 40 ? openId.substring(0, 40) : openId;
-		SysUser user = new SysUser();
-		user.setUsername(source + "_" + suffix);
-		user.setNickname(authUser.getNickname() != null ? authUser.getNickname() : source + "用户" + suffix);
-		user.setPassword(passwordEncoder.encode(IdUtil.simpleUUID()));
-		user.setMustChangePassword(0);
-		user.setStatus(1);
-		user.setTenantId(TenantConstants.DEFAULT_TENANT_ID);
-		return user;
+		String username = source + "_" + suffix;
+		String nickname = authUser.getNickname() != null ? authUser.getNickname() : source + "用户" + suffix;
+		String encoded = passwordEncoder.encode(IdUtil.simpleUUID());
+		return authAccountPort.createSocialUser(TenantConstants.DEFAULT_TENANT_ID, username, nickname, encoded);
 	}
 }

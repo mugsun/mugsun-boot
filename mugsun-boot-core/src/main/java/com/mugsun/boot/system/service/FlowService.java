@@ -6,7 +6,7 @@ import com.mugsun.boot.common.constant.FlowConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
-import com.mugsun.boot.system.mapper.SysUserMapper;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
@@ -54,7 +54,7 @@ public class FlowService {
 
 	private final HandlerSelectService selectService;
 	private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
-	private final SysUserMapper userMapper;
+	private final OrgDirectoryPort orgDirectory;
 	private final LockTemplate lockTemplate;
 
 	/**
@@ -64,10 +64,10 @@ public class FlowService {
 	private String defaultDbSchema;
 
 	public FlowService(HandlerSelectService selectService, com.fasterxml.jackson.databind.ObjectMapper objectMapper,
-			SysUserMapper userMapper, LockTemplate lockTemplate) {
+			OrgDirectoryPort orgDirectory, LockTemplate lockTemplate) {
 		this.selectService = selectService;
 		this.objectMapper = objectMapper;
-		this.userMapper = userMapper;
+		this.orgDirectory = orgDirectory;
 		this.lockTemplate = lockTemplate;
 	}
 
@@ -860,7 +860,14 @@ public class FlowService {
 		if (!isHandlerOrPlatformAdmin(taskId)) {
 			throw new ServiceException("只有这条待办的办理人可以选人。请刷新列表，确认它还在你的待办里");
 		}
-		return UserSelectOptions.of(userMapper.selectListByQuery(UserSelectOptions.query(keyword, null)));
+		return orgDirectory.searchUserOptions(keyword, null).stream()
+			.map(o -> {
+				Map<String, Object> option = new java.util.HashMap<>();
+				option.put("value", o.value());
+				option.put("label", o.label());
+				return option;
+			})
+			.toList();
 	}
 
 	/** 当前用户是这条待办的办理人（审批人、被转办人、被委派人，按角色码或用户 id 对上），或者是平台超管 */

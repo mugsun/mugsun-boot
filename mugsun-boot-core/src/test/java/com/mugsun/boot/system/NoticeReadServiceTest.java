@@ -1,13 +1,13 @@
 package com.mugsun.boot.system;
 
 import com.mugsun.boot.system.entity.SysNotice;
-import com.mugsun.boot.system.entity.SysUser;
 import com.mugsun.boot.system.mapper.SysNoticeMapper;
 import com.mugsun.boot.system.mapper.SysNoticeReadMapper;
 import com.mugsun.boot.system.mapper.SysNoticeScopeMapper;
-import com.mugsun.boot.system.mapper.SysUserMapper;
 import com.mugsun.boot.system.service.NoticeReadService;
 import com.mugsun.boot.system.service.NoticeViewer;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
+import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -31,10 +31,10 @@ class NoticeReadServiceTest {
 	private final SysNoticeMapper noticeMapper = mock(SysNoticeMapper.class);
 	private final SysNoticeReadMapper readMapper = mock(SysNoticeReadMapper.class);
 	private final SysNoticeScopeMapper scopeMapper = mock(SysNoticeScopeMapper.class);
-	private final SysUserMapper userMapper = mock(SysUserMapper.class);
+	private final OrgDirectoryPort orgDirectory = mock(OrgDirectoryPort.class);
 
 	private final NoticeReadService service =
-		new NoticeReadService(noticeMapper, readMapper, scopeMapper, userMapper);
+		new NoticeReadService(noticeMapper, readMapper, scopeMapper, orgDirectory);
 
 	@Test
 	void aManagerFindsTitlesInAllNotices() {
@@ -45,12 +45,12 @@ class NoticeReadServiceTest {
 
 		assertThat(titles).containsExactly("停电通知", "停电预告");
 		assertThat(listQuery()).contains("%停电%").doesNotContain("all_visible");
-		verifyNoInteractions(userMapper);
+		verifyNoInteractions(orgDirectory);
 	}
 
 	@Test
 	void othersOnlyFindWhatIsOpenToAllOrNamedToThemOrTheirDept() {
-		when(userMapper.selectOneById(7L)).thenReturn(user(7L, 40L));
+		when(orgDirectory.findUserById(7L)).thenReturn(user(7L, 40L));
 		when(noticeMapper.selectListByQuery(any(QueryWrapper.class))).thenReturn(List.of());
 
 		service.titlesLike(new NoticeViewer(7L, false), "停电", 5);
@@ -62,7 +62,7 @@ class NoticeReadServiceTest {
 
 	@Test
 	void aUserWithoutDeptMatchesNoDeptScope() {
-		when(userMapper.selectOneById(7L)).thenReturn(user(7L, null));
+		when(orgDirectory.findUserById(7L)).thenReturn(user(7L, null));
 		when(noticeMapper.selectListByQuery(any(QueryWrapper.class))).thenReturn(List.of());
 
 		service.titlesLike(new NoticeViewer(7L, false), "停电", 5);
@@ -74,7 +74,7 @@ class NoticeReadServiceTest {
 	void aBlankKeywordFindsNothingAndDoesNotQuery() {
 		assertThat(service.titlesLike(new NoticeViewer(7L, false), " ", 5)).isEmpty();
 		assertThat(service.titlesLike(new NoticeViewer(7L, false), null, 5)).isEmpty();
-		verifyNoInteractions(noticeMapper, userMapper);
+		verifyNoInteractions(noticeMapper, orgDirectory);
 	}
 
 	@Test
@@ -93,13 +93,13 @@ class NoticeReadServiceTest {
 		when(noticeMapper.selectOneById(3L)).thenReturn(notice(3L, "停电通知", 1));
 
 		assertThat(service.visible(new NoticeViewer(7L, false), 3L)).isTrue();
-		verifyNoInteractions(scopeMapper, userMapper);
+		verifyNoInteractions(scopeMapper, orgDirectory);
 	}
 
 	@Test
 	void aScopedNoticeIsVisibleOnlyWhenAScopeNamesTheUserOrTheDept() {
 		when(noticeMapper.selectOneById(3L)).thenReturn(notice(3L, "停电通知", 0));
-		when(userMapper.selectOneById(7L)).thenReturn(user(7L, 40L));
+		when(orgDirectory.findUserById(7L)).thenReturn(user(7L, 40L));
 		when(scopeMapper.selectCountByQuery(any(QueryWrapper.class))).thenReturn(0L, 1L);
 
 		assertThat(service.visible(new NoticeViewer(7L, false), 3L)).isFalse();
@@ -137,10 +137,7 @@ class NoticeReadServiceTest {
 		return n;
 	}
 
-	private static SysUser user(long id, Long deptId) {
-		SysUser u = new SysUser();
-		u.setId(id);
-		u.setDeptId(deptId);
-		return u;
+	private static UserProfile user(long id, Long deptId) {
+		return new UserProfile(id, "u" + id, null, deptId, null, null, 1, "000000", 0);
 	}
 }

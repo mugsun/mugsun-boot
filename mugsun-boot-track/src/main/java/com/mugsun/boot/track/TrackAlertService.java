@@ -1,17 +1,9 @@
 package com.mugsun.boot.track;
 
-import com.mugsun.boot.common.constant.RoleConstants;
 import com.mugsun.boot.common.constant.TrackConstants;
 import com.mugsun.boot.message.spi.MessageSendPort;
-import com.mugsun.boot.system.entity.SysRole;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.entity.SysUserRole;
-import com.mugsun.boot.system.mapper.SysRoleMapper;
-import com.mugsun.boot.system.mapper.SysUserMapper;
-import com.mugsun.boot.system.mapper.SysUserRoleMapper;
-import com.mugsun.boot.tenant.TenantContext;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import com.mugsun.boot.track.entity.TrackApp;
-import com.mybatisflex.core.query.QueryWrapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
 import org.slf4j.Logger;
@@ -56,20 +48,15 @@ public class TrackAlertService {
 	private final TrackAppService appService;
 	private final StringRedisTemplate redis;
 	private final MessageSendPort messageService;
-	private final SysRoleMapper roleMapper;
-	private final SysUserRoleMapper userRoleMapper;
-	private final SysUserMapper userMapper;
+	private final OrgDirectoryPort orgDirectory;
 	private final MeterRegistry registry;
 
 	public TrackAlertService(TrackAppService appService, StringRedisTemplate redis, MessageSendPort messageService,
-							 SysRoleMapper roleMapper, SysUserRoleMapper userRoleMapper, SysUserMapper userMapper,
-							 MeterRegistry registry) {
+							 OrgDirectoryPort orgDirectory, MeterRegistry registry) {
 		this.appService = appService;
 		this.redis = redis;
 		this.messageService = messageService;
-		this.roleMapper = roleMapper;
-		this.userRoleMapper = userRoleMapper;
-		this.userMapper = userMapper;
+		this.orgDirectory = orgDirectory;
 		this.registry = registry;
 	}
 
@@ -134,7 +121,7 @@ public class TrackAlertService {
 			log.warn("错误告警跳过：事件无 tenantId app={} fp={}", event.getAppKey(), event.getErrorFingerprint());
 			return;
 		}
-		List<Long> adminIds = TenantContext.execute(tenantId, this::tenantAdminIds);
+		List<Long> adminIds = orgDirectory.findActiveAdminUserIds(tenantId);
 		if (adminIds.isEmpty()) {
 			log.warn("错误告警无收件人（租户 {} 无启用状态的管理员角色用户）app={} fp={}",
 				tenantId, event.getAppKey(), event.getErrorFingerprint());
@@ -144,26 +131,6 @@ public class TrackAlertService {
 		messageService.sendSystem(TrackConstants.ALERT_MESSAGE_TITLE,
 			buildContent(app, event, reason, count, threshold), null, adminIds);
 		registry.counter(TrackConstants.METRIC_ALERT_SENT, Tags.of("reason", reason)).increment();
-	}
-
-	/**
-	 * 当前租户（{@link TenantContext#execute} 作用域内）的管理员角色用户 id：
-	 * sys_role 按内置角色编码 {@link RoleConstants#ADMIN} 定角色 → sys_user_role 取绑定 → sys_user 过滤启用。
-	 * 租户行级插件对 sys_role/sys_user 自动拼 tenant_id 条件（sys_user_role 无租户列，靠角色行已隔离）。
-	 */
-	private List<Long> tenantAdminIds() {
-		List<SysRole> roles = roleMapper.selectListByQuery(QueryWrapper.create().eq("role_code", RoleConstants.ADMIN));
-		if (roles.isEmpty()) {
-			return List.of();
-		}
-		List<Long> roleIds = roles.stream().map(SysRole::getId).toList();
-		List<Long> userIds = userRoleMapper.selectListByQuery(QueryWrapper.create().in("role_id", roleIds))
-			.stream().map(SysUserRole::getUserId).distinct().toList();
-		if (userIds.isEmpty()) {
-			return List.of();
-		}
-		return userMapper.selectListByQuery(QueryWrapper.create().in("id", userIds).eq("status", 1))
-			.stream().map(SysUser::getId).toList();
 	}
 
 	/** 告警信内容（HTML 片段，与站内信模板同渲染口径；动态值一律转义防存储型 XSS） */
