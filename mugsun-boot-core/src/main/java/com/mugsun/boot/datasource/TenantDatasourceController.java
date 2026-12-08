@@ -95,8 +95,8 @@ public class TenantDatasourceController {
 		boolean enabled = full != null && Integer.valueOf(1).equals(full.getStatus());
 		com.mugsun.boot.common.tx.AfterCommit.execute(() -> {
 			if (enabled) {
-				registry.register(datasourceMapper.selectOneByQuery(
-					QueryWrapper.create().eq("tenant_code", tenantCode)));
+				registry.register(com.mugsun.boot.system.service.LocalTenantDatasourceLookupPort.toConfig(
+					datasourceMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_code", tenantCode))));
 			} else if (tenantCode != null) {
 				registry.unregister(tenantCode);
 			}

@@ -1,9 +1,8 @@
 package com.mugsun.boot.config;
 
 import com.mugsun.boot.datascope.DataScopeRuleIndex;
-import com.mugsun.boot.system.entity.SysDataScope;
-import com.mugsun.boot.system.service.DataScopeService;
-import com.mugsun.boot.tenant.TenantContext;
+import com.mugsun.boot.datascope.spi.DataScopeLookupPort;
+import com.mugsun.boot.datascope.spi.DataScopeRule;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -17,10 +16,10 @@ import java.util.List;
 @Order(20)
 public class DataScopeRuleLoader implements CommandLineRunner {
 
-	private final DataScopeService dataScopeService;
+	private final DataScopeLookupPort lookupPort;
 
-	public DataScopeRuleLoader(DataScopeService dataScopeService) {
-		this.dataScopeService = dataScopeService;
+	public DataScopeRuleLoader(DataScopeLookupPort lookupPort) {
+		this.lookupPort = lookupPort;
 	}
 
 	@Override
@@ -29,11 +28,11 @@ public class DataScopeRuleLoader implements CommandLineRunner {
 	}
 
 	public void reload() {
-		List<SysDataScope> rows = TenantContext.ignore(dataScopeService::listEnabled);
-		DataScopeRuleIndex.replace(rows.stream()
+		List<DataScopeRule> rows = lookupPort.listEnabledRules();
+		DataScopeRuleIndex.replace((rows == null ? List.<DataScopeRule>of() : rows).stream()
 			.map(row -> new DataScopeRuleIndex.Hit(
-				row.getTableName(), row.getDeptColumn(), row.getUserColumn(),
-				row.getScopeType() == null ? 1 : row.getScopeType()))
+				row.tableName(), row.deptColumn(), row.userColumn(),
+				row.scopeType() == null ? 1 : row.scopeType()))
 			.toList());
 	}
 }

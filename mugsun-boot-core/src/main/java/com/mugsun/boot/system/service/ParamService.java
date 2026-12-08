@@ -3,9 +3,7 @@ package com.mugsun.boot.system.service;
 import com.alicp.jetcache.anno.CacheInvalidate;
 import com.alicp.jetcache.anno.CacheType;
 import com.alicp.jetcache.anno.Cached;
-import com.mugsun.boot.system.entity.SysParam;
-import com.mugsun.boot.system.mapper.SysParamMapper;
-import com.mybatisflex.core.query.QueryWrapper;
+import com.mugsun.boot.system.spi.ParamLookupPort;
 import org.springframework.stereotype.Service;
 
 /**
@@ -15,11 +13,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class ParamService {
 
-	private final SysParamMapper paramMapper;
+	private final ParamLookupPort paramLookup;
 	private final org.springframework.beans.factory.ObjectProvider<ParamService> self;
 
-	public ParamService(SysParamMapper paramMapper, org.springframework.beans.factory.ObjectProvider<ParamService> self) {
-		this.paramMapper = paramMapper;
+	public ParamService(ParamLookupPort paramLookup, org.springframework.beans.factory.ObjectProvider<ParamService> self) {
+		this.paramLookup = paramLookup;
 		this.self = self;
 	}
 
@@ -44,24 +42,13 @@ public class ParamService {
 		if (st != null && !st.legal()) {
 			throw new IllegalArgumentException(paramKey + ": " + com.mugsun.boot.common.module.ModuleSwitch.MSG_INVALID);
 		}
-		SysParam param = paramMapper.selectOneByQuery(QueryWrapper.create().eq("param_key", paramKey));
-		if (param == null) {
-			param = new SysParam();
-			param.setParamKey(paramKey);
-			param.setParamValue(paramValue);
-			param.setParamName(paramKey);
-			paramMapper.insertSelective(param);
-		} else {
-			param.setParamValue(paramValue);
-			paramMapper.update(param);
-		}
+		paramLookup.upsertValue(paramKey, paramValue);
 		evict(paramKey);
 	}
 
 	@Cached(name = "param:", key = "#paramKey", cacheType = CacheType.BOTH, syncLocal = true)
 	public String cachedGetValue(String paramKey) {
-		SysParam param = paramMapper.selectOneByQuery(QueryWrapper.create().eq("param_key", paramKey));
-		return param == null ? null : param.getParamValue();
+		return paramLookup.getValue(paramKey);
 	}
 
 	@CacheInvalidate(name = "param:", key = "#paramKey")

@@ -1,11 +1,9 @@
 package com.mugsun.boot.security;
 
-import com.mugsun.boot.security.entity.SysPasswordLog;
-import com.mugsun.boot.security.mapper.SysPasswordLogMapper;
+import com.mugsun.boot.security.spi.PasswordPolicyPort;
 import com.mugsun.boot.system.service.ParamService;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -22,13 +20,13 @@ public class SecurityPolicyService {
 
 	private final ParamService paramService;
 	private final PasswordEncoder passwordEncoder;
-	private final SysPasswordLogMapper passwordLogMapper;
+	private final PasswordPolicyPort passwordPolicyPort;
 
 	public SecurityPolicyService(ParamService paramService, PasswordEncoder passwordEncoder,
-								 SysPasswordLogMapper passwordLogMapper) {
+								 PasswordPolicyPort passwordPolicyPort) {
 		this.paramService = paramService;
 		this.passwordEncoder = passwordEncoder;
-		this.passwordLogMapper = passwordLogMapper;
+		this.passwordPolicyPort = passwordPolicyPort;
 	}
 
 	// ---- 策略读取（带默认值，容错） ----
@@ -175,10 +173,12 @@ public class SecurityPolicyService {
 		if (n <= 0) {
 			return;
 		}
-		List<SysPasswordLog> logs = passwordLogMapper.selectListByQuery(
-			QueryWrapper.create().eq("user_id", userId).orderBy("create_time", false).limit(n));
-		for (SysPasswordLog log : logs) {
-			if (passwordEncoder.matches(rawNew, log.getPassword())) {
+		List<String> history = passwordPolicyPort.findRecentEncodedPasswords(userId, n);
+		if (history == null) {
+			return;
+		}
+		for (String encoded : history) {
+			if (passwordEncoder.matches(rawNew, encoded)) {
 				throw new ServiceException(I18n.get("新密码不能与最近 {0} 次使用的密码重复", n));
 			}
 		}
@@ -186,11 +186,7 @@ public class SecurityPolicyService {
 
 	// ---- 记录历史密码 ----
 	public void logPassword(Long userId, String encodedPassword) {
-		SysPasswordLog log = new SysPasswordLog();
-		log.setUserId(userId);
-		log.setPassword(encodedPassword);
-		log.setCreateTime(LocalDateTime.now());
-		passwordLogMapper.insert(log);
+		passwordPolicyPort.recordPassword(userId, encodedPassword);
 	}
 
 	// ---- 是否到期需强制改密 ----
@@ -199,11 +195,10 @@ public class SecurityPolicyService {
 		if (days <= 0) {
 			return false;
 		}
-		SysPasswordLog last = passwordLogMapper.selectOneByQuery(
-			QueryWrapper.create().eq("user_id", userId).orderBy("create_time", false).limit(1));
-		if (last == null || last.getCreateTime() == null) {
+		LocalDateTime lastChange = passwordPolicyPort.findLatestPasswordTime(userId);
+		if (lastChange == null) {
 			return false;
 		}
-		return last.getCreateTime().plusDays(days).isBefore(LocalDateTime.now());
+		return lastChange.plusDays(days).isBefore(LocalDateTime.now());
 	}
 }

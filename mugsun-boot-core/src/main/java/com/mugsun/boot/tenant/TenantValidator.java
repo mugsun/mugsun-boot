@@ -1,24 +1,18 @@
 package com.mugsun.boot.tenant;
 
 import com.mugsun.boot.common.constant.TenantConstants;
-import com.mugsun.boot.system.entity.SysTenant;
-import com.mugsun.boot.system.mapper.SysTenantMapper;
-import com.mugsun.boot.system.mapper.SysUserMapper;
-import com.mugsun.boot.tenant.entity.SysTenantPackage;
-import com.mugsun.boot.tenant.mapper.SysTenantPackageMapper;
+import com.mugsun.boot.tenant.spi.TenantLookupPort;
+import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /**
  * 租户生命周期校验器：状态/过期/配额/套餐的统一落点，供登录层与请求层拦截器复用。
@@ -36,30 +30,24 @@ public class TenantValidator {
 	/** 缓存 TTL：60 秒兜底 */
 	private static final long TTL_MILLIS = 60_000L;
 
-	private final SysTenantMapper tenantMapper;
-	private final SysTenantPackageMapper packageMapper;
-	private final SysUserMapper userMapper;
+	private final TenantLookupPort tenantLookup;
 	private final LockTemplate lockTemplate;
 
-	private final Map<String, Cached<SysTenant>> tenantCache = new ConcurrentHashMap<>();
+	private final Map<String, Cached<TenantSnapshot>> tenantCache = new ConcurrentHashMap<>();
 	private final Map<Long, Cached<Set<String>>> packageCache = new ConcurrentHashMap<>();
 
-	public TenantValidator(SysTenantMapper tenantMapper, SysTenantPackageMapper packageMapper, SysUserMapper userMapper,
-						   LockTemplate lockTemplate) {
-		this.tenantMapper = tenantMapper;
-		this.packageMapper = packageMapper;
-		this.userMapper = userMapper;
+	public TenantValidator(TenantLookupPort tenantLookup, LockTemplate lockTemplate) {
+		this.tenantLookup = tenantLookup;
 		this.lockTemplate = lockTemplate;
 	}
 
-	/** 按编号加载租户（sys_tenant 无 tenant_id，忽略隔离；登录前无会话亦可查）。本地缓存 60s，不缓存 null。 */
-	public SysTenant loadTenant(String code) {
-		Cached<SysTenant> hit = tenantCache.get(code);
+	/** 按编号加载租户快照（本地缓存 60s，不缓存 null）。 */
+	public TenantSnapshot loadTenant(String code) {
+		Cached<TenantSnapshot> hit = tenantCache.get(code);
 		if (hit != null && hit.fresh()) {
 			return hit.value;
 		}
-		SysTenant tenant = TenantContext.ignore(() ->
-			tenantMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_code", code)));
+		TenantSnapshot tenant = tenantLookup.findByCode(code);
 		if (tenant != null) {
 			tenantCache.put(code, new Cached<>(tenant));
 		}
@@ -71,9 +59,7 @@ public class TenantValidator {
 		if (code == null || code.isBlank()) {
 			return false;
 		}
-		Long n = TenantContext.ignore(() ->
-			tenantMapper.selectCountByQuery(QueryWrapper.create().eq("tenant_code", code)));
-		return n != null && n > 0;
+		return tenantLookup.activeTenantExists(code);
 	}
 
 	public void evict(String code) {
@@ -86,13 +72,9 @@ public class TenantValidator {
 		if (hit != null && hit.fresh()) {
 			return hit.value;
 		}
-		SysTenantPackage pkg = packageMapper.selectOneById(packageId);
-		Set<String> keys;
-		if (pkg == null || pkg.getMenuKeys() == null || pkg.getMenuKeys().isBlank()) {
+		Set<String> keys = tenantLookup.findPackageMenuKeys(packageId);
+		if (keys == null) {
 			keys = Set.of();
-		} else {
-			keys = Arrays.stream(pkg.getMenuKeys().split(","))
-				.map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toSet());
 		}
 		packageCache.put(packageId, new Cached<>(keys));
 		return keys;
@@ -110,15 +92,15 @@ public class TenantValidator {
 		return invalidReason(loadTenant(code));
 	}
 
-	/** 纯校验：由已加载的租户对象判定不可用原因（供拦截器复用缓存对象，避免重复查询）。 */
-	public static String invalidReason(SysTenant tenant) {
+	/** 纯校验：由已加载的租户快照判定不可用原因（供拦截器复用缓存对象，避免重复查询）。 */
+	public static String invalidReason(TenantSnapshot tenant) {
 		if (tenant == null) {
 			return "租户不存在";
 		}
-		if (Integer.valueOf(0).equals(tenant.getStatus())) {
+		if (Integer.valueOf(0).equals(tenant.status())) {
 			return "租户已停用";
 		}
-		if (tenant.getExpireTime() != null && tenant.getExpireTime().isBefore(LocalDateTime.now())) {
+		if (tenant.expireTime() != null && tenant.expireTime().isBefore(LocalDateTime.now())) {
 			return "租户已过期";
 		}
 		return null;
@@ -126,21 +108,19 @@ public class TenantValidator {
 
 	/**
 	 * 建用户前的账号配额校验：统计租户下活跃用户数与 account_count 比较，超额抛异常。
-	 * 平台租户与未设上限（&lt;0）不限制；统计经 Flex 按该租户自动隔离 + 逻辑删除过滤。
-	 * 并发安全由 {@link #quotaLocked} 保证（检查+插入同一锁内），本方法只负责判定。
+	 * 平台租户与未设上限（&lt;0）不限制；并发安全由 {@link #quotaLocked} 保证，本方法只负责判定。
 	 */
 	public void assertAccountQuota(String code) {
 		if (code == null || TenantConstants.DEFAULT_TENANT_ID.equals(code)) {
 			return;
 		}
-		SysTenant tenant = TenantContext.ignore(() ->
-			tenantMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_code", code)));
-		if (tenant == null || tenant.getAccountCount() == null || tenant.getAccountCount() < 0) {
+		TenantSnapshot tenant = tenantLookup.findByCode(code);
+		if (tenant == null || tenant.accountCount() == null || tenant.accountCount() < 0) {
 			return;
 		}
-		long used = TenantContext.execute(code, () -> userMapper.selectCountByQuery(QueryWrapper.create()));
-		if (used >= tenant.getAccountCount()) {
-			throw new ServiceException(I18n.get("租户账号数已达上限（{0}），请联系管理员开通", tenant.getAccountCount()));
+		long used = tenantLookup.countUsers(code);
+		if (used >= tenant.accountCount()) {
+			throw new ServiceException(I18n.get("租户账号数已达上限（{0}），请联系管理员开通", tenant.accountCount()));
 		}
 	}
 

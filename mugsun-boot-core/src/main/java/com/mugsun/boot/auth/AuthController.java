@@ -42,8 +42,6 @@ public class AuthController {
 	private final TwoFactorService twoFactorService;
 	private final com.mugsun.boot.common.sms.SmsGateway smsService;
 	private final com.mugsun.boot.system.service.SocialService socialService;
-	private final com.mugsun.boot.system.mapper.SysTenantMapper tenantMapper;
-	private final com.mugsun.boot.tenant.mapper.SysTenantPackageMapper tenantPackageMapper;
 	private final com.mugsun.boot.client.ClientService clientService;
 	private final com.mugsun.boot.tenant.TenantValidator tenantValidator;
 	private final com.mugsun.boot.common.crypto.GmCryptoConfig gmCryptoConfig;
@@ -64,8 +62,6 @@ public class AuthController {
 						  TwoFactorService twoFactorService,
 						  com.mugsun.boot.common.sms.SmsGateway smsService,
 						  com.mugsun.boot.system.service.SocialService socialService,
-						  com.mugsun.boot.system.mapper.SysTenantMapper tenantMapper,
-						  com.mugsun.boot.tenant.mapper.SysTenantPackageMapper tenantPackageMapper,
 						  com.mugsun.boot.client.ClientService clientService,
 						  com.mugsun.boot.tenant.TenantValidator tenantValidator,
 						  com.mugsun.boot.common.crypto.GmCryptoConfig gmCryptoConfig,
@@ -88,8 +84,6 @@ public class AuthController {
 		this.twoFactorService = twoFactorService;
 		this.smsService = smsService;
 		this.socialService = socialService;
-		this.tenantMapper = tenantMapper;
-		this.tenantPackageMapper = tenantPackageMapper;
 		this.clientService = clientService;
 		this.tenantValidator = tenantValidator;
 		this.gmCryptoConfig = gmCryptoConfig;
@@ -609,17 +603,15 @@ public class AuthController {
 		if (tenantId == null || TenantConstants.DEFAULT_TENANT_ID.equals(tenantId)) {
 			return null;
 		}
-		com.mugsun.boot.system.entity.SysTenant tenant = TenantContext.ignore(() ->
-			tenantMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_code", tenantId)));
-		if (tenant == null || tenant.getPackageId() == null) {
+		com.mugsun.boot.tenant.spi.TenantSnapshot tenant = tenantValidator.loadTenant(tenantId);
+		if (tenant == null || tenant.packageId() == null) {
 			return null;
 		}
-		com.mugsun.boot.tenant.entity.SysTenantPackage pkg = tenantPackageMapper.selectOneById(tenant.getPackageId());
-		if (pkg == null || pkg.getMenuKeys() == null || pkg.getMenuKeys().isBlank()) {
+		java.util.Set<String> keys = tenantValidator.loadPackageKeys(tenant.packageId());
+		if (keys == null || keys.isEmpty()) {
 			return null;
 		}
-		return java.util.Arrays.stream(pkg.getMenuKeys().split(","))
-			.map(String::trim).filter(s -> !s.isEmpty()).toList();
+		return new java.util.ArrayList<>(keys);
 	}
 
 	/** 个人中心：修改昵称 */

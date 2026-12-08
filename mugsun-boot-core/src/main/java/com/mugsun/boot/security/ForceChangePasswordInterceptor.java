@@ -3,9 +3,7 @@ package com.mugsun.boot.security;
 import cn.dev33.satoken.exception.SaTokenContextException;
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.AuthConstants;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.mapper.SysUserMapper;
-import com.mugsun.boot.tenant.TenantContext;
+import com.mugsun.boot.security.spi.PasswordPolicyPort;
 import com.mugsun.core.tool.exception.ServiceException;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,10 +30,10 @@ public class ForceChangePasswordInterceptor implements HandlerInterceptor {
 		"POST /app/auth/logout"
 	);
 
-	private final SysUserMapper userMapper;
+	private final PasswordPolicyPort passwordPolicyPort;
 
-	public ForceChangePasswordInterceptor(SysUserMapper userMapper) {
-		this.userMapper = userMapper;
+	public ForceChangePasswordInterceptor(PasswordPolicyPort passwordPolicyPort) {
+		this.passwordPolicyPort = passwordPolicyPort;
 	}
 
 	@Override
@@ -67,9 +65,8 @@ public class ForceChangePasswordInterceptor implements HandlerInterceptor {
 		if (raw instanceof Boolean b) {
 			return b;
 		}
-		// 旧会话或未写入：回查库并回填会话，避免升级后已登录用户漏拦
-		SysUser user = TenantContext.ignore(() -> userMapper.selectOneById(StpUtil.getLoginIdAsLong()));
-		boolean flag = user != null && SecurityPolicyService.isMustChangePassword(user.getMustChangePassword());
+		// 旧会话或未写入：回查端口并回填会话，避免升级后已登录用户漏拦
+		boolean flag = passwordPolicyPort.isMustChangePassword(StpUtil.getLoginIdAsLong());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY, flag);
 		return flag;
 	}

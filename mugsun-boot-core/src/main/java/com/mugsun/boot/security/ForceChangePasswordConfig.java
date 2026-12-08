@@ -1,6 +1,6 @@
 package com.mugsun.boot.security;
 
-import com.mugsun.boot.system.mapper.SysUserMapper;
+import com.mugsun.boot.security.spi.PasswordPolicyPort;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -12,15 +12,15 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class ForceChangePasswordConfig implements WebMvcConfigurer {
 
-	private final SysUserMapper userMapper;
+	private final PasswordPolicyPort passwordPolicyPort;
 
-	public ForceChangePasswordConfig(SysUserMapper userMapper) {
-		this.userMapper = userMapper;
+	public ForceChangePasswordConfig(PasswordPolicyPort passwordPolicyPort) {
+		this.passwordPolicyPort = passwordPolicyPort;
 	}
 
 	@Override
 	public void addInterceptors(InterceptorRegistry registry) {
-		registry.addInterceptor(new ForceChangePasswordInterceptor(userMapper))
+		registry.addInterceptor(new ForceChangePasswordInterceptor(passwordPolicyPort))
 			.addPathPatterns("/**")
 			.order(Ordered.HIGHEST_PRECEDENCE + 5);
 	}

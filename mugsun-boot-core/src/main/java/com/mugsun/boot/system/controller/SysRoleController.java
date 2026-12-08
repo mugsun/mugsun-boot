@@ -25,6 +25,7 @@ import com.mugsun.boot.system.service.UserRoleAssignGuard;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.tenant.TenantPackageModules;
 import com.mugsun.boot.tenant.TenantValidator;
+import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -403,11 +404,11 @@ public class SysRoleController {
 		if (tenantId == null || TenantConstants.DEFAULT_TENANT_ID.equals(tenantId)) {
 			return null;
 		}
-		SysTenant tenant = tenantValidator.loadTenant(tenantId);
-		if (tenant == null || tenant.getPackageId() == null) {
+		TenantSnapshot tenant = tenantValidator.loadTenant(tenantId);
+		if (tenant == null || tenant.packageId() == null) {
 			return null;
 		}
-		Set<String> keys = tenantValidator.loadPackageKeys(tenant.getPackageId());
+		Set<String> keys = tenantValidator.loadPackageKeys(tenant.packageId());
 		return keys == null || keys.isEmpty() ? null : keys;
 	}
 

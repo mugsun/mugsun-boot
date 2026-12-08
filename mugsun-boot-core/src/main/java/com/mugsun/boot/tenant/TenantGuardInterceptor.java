@@ -3,7 +3,7 @@ package com.mugsun.boot.tenant;
 import cn.dev33.satoken.exception.SaTokenContextException;
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.TenantConstants;
-import com.mugsun.boot.system.entity.SysTenant;
+import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import com.mugsun.core.tool.exception.ForbiddenException;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -73,7 +73,7 @@ public class TenantGuardInterceptor implements HandlerInterceptor {
 		}
 
 		// 2) 租户可用性兜底
-		SysTenant tenant = validator.loadTenant(sessionTenant);
+		TenantSnapshot tenant = validator.loadTenant(sessionTenant);
 		String reason = TenantValidator.invalidReason(tenant);
 		if (reason != null) {
 			throw new ForbiddenException(reason);
@@ -86,10 +86,10 @@ public class TenantGuardInterceptor implements HandlerInterceptor {
 		}
 
 		// 4) 套餐服务端强制
-		if (tenant.getPackageId() != null) {
+		if (tenant.packageId() != null) {
 			Set<String> required = TenantPackageModules.gatedRouteNames(path);
 			if (required != null) {
-				Set<String> allowed = validator.loadPackageKeys(tenant.getPackageId());
+				Set<String> allowed = validator.loadPackageKeys(tenant.packageId());
 				if (allowed != null && !allowed.isEmpty() && Collections.disjoint(required, allowed)) {
 					throw new ForbiddenException("该功能不在您的套餐内，请联系管理员开通");
 				}

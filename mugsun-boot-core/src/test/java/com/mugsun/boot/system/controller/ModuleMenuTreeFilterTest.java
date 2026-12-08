@@ -253,8 +253,8 @@ class ModuleMenuTreeFilterTest {
 		SysMenuMapper menuMapper = mock(SysMenuMapper.class);
 		when(menuMapper.selectListByQuery(any(QueryWrapper.class))).thenAnswer(inv -> sample());
 		TenantValidator tenantValidator = mock(TenantValidator.class);
-		com.mugsun.boot.system.entity.SysTenant tenant = new com.mugsun.boot.system.entity.SysTenant();
-		tenant.setPackageId(88L);
+		com.mugsun.boot.tenant.spi.TenantSnapshot tenant = new com.mugsun.boot.tenant.spi.TenantSnapshot(
+			"acme", "Acme", 1, null, 88L, -1, 1, null);
 		when(tenantValidator.loadTenant("acme")).thenReturn(tenant);
 		when(tenantValidator.loadPackageKeys(88L)).thenReturn(java.util.Set.of("User"));
 		SysRoleController controller = new SysRoleController(roleMapper, roleMenuMapper, mock(SysRoleDeptMapper.class),

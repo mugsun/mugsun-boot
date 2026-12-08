@@ -1,32 +1,15 @@
 package com.mugsun.boot.datascope;
 
 import cn.dev33.satoken.stp.StpUtil;
-import com.mugsun.boot.common.constant.DataScopeConstants;
-import com.mugsun.boot.system.entity.SysDept;
-import com.mugsun.boot.system.entity.SysRole;
-import com.mugsun.boot.system.entity.SysRoleDept;
-import com.mugsun.boot.system.entity.SysUser;
-import com.mugsun.boot.system.entity.SysUserRole;
-import com.mugsun.boot.system.mapper.SysDeptMapper;
-import com.mugsun.boot.system.mapper.SysRoleDeptMapper;
-import com.mugsun.boot.system.mapper.SysRoleMapper;
-import com.mugsun.boot.system.mapper.SysUserMapper;
-import com.mugsun.boot.system.mapper.SysUserRoleMapper;
-import com.mybatisflex.core.query.QueryWrapper;
+import com.mugsun.boot.datascope.spi.DataScopeLookupPort;
+import com.mugsun.boot.datascope.spi.UserDataScope;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 数据权限切面：在标注 {@link DataScope} 的方法上，<b>先</b>（旁路、不受任何外层数据权限影响）解析当前用户全部角色的
@@ -37,19 +20,10 @@ import java.util.stream.Collectors;
 @Component
 public class DataScopeAspect {
 
-	private final SysUserMapper userMapper;
-	private final SysUserRoleMapper userRoleMapper;
-	private final SysRoleMapper roleMapper;
-	private final SysRoleDeptMapper roleDeptMapper;
-	private final SysDeptMapper deptMapper;
+	private final DataScopeLookupPort lookupPort;
 
-	public DataScopeAspect(SysUserMapper userMapper, SysUserRoleMapper userRoleMapper, SysRoleMapper roleMapper,
-						   SysRoleDeptMapper roleDeptMapper, SysDeptMapper deptMapper) {
-		this.userMapper = userMapper;
-		this.userRoleMapper = userRoleMapper;
-		this.roleMapper = roleMapper;
-		this.roleDeptMapper = roleDeptMapper;
-		this.deptMapper = deptMapper;
+	public DataScopeAspect(DataScopeLookupPort lookupPort) {
+		this.lookupPort = lookupPort;
 	}
 
 	@Around("@annotation(com.mugsun.boot.datascope.DataScope)")
@@ -75,40 +49,17 @@ public class DataScopeAspect {
 			return new DataScopeContext.Ctx(null, null, Set.of(), List.of(), List.of(), List.of());
 		}
 		Long userId = StpUtil.getLoginIdAsLong();
-		SysUser user = userMapper.selectOneById(userId);
-		Long deptId = user == null ? null : user.getDeptId();
-		List<Long> roleIds = userRoleMapper.selectListByQuery(QueryWrapper.create().eq("user_id", userId))
-			.stream().map(SysUserRole::getRoleId).toList();
-		List<SysRole> roles = roleIds.isEmpty() ? List.of() : roleMapper.selectListByIds(roleIds);
-		Set<Integer> scopes = roles.stream().map(SysRole::getDataScope).filter(Objects::nonNull)
-			.collect(Collectors.toCollection(LinkedHashSet::new));
-		List<String> customSqls = roles.stream()
-			.filter(r -> Integer.valueOf(DataScopeConstants.CUSTOM_SQL).equals(r.getDataScope()))
-			.map(SysRole::getCustomSql).filter(s -> s != null && !s.isBlank()).toList();
-		List<Long> customDeptIds = scopes.contains(DataScopeConstants.CUSTOM_DEPT) && !roleIds.isEmpty()
-			? roleDeptMapper.selectListByQuery(QueryWrapper.create().in("role_id", roleIds))
-				.stream().map(SysRoleDept::getDeptId).distinct().toList()
-			: List.of();
-		List<Long> subtreeDeptIds = scopes.contains(DataScopeConstants.DEPT_AND_CHILD) && deptId != null
-			? subtreeDeptIds(deptId) : List.of();
-		return new DataScopeContext.Ctx(userId, deptId, scopes, customDeptIds, subtreeDeptIds, customSqls);
-	}
-
-	/** 本部门及子部门 id 集合（含自身），按 parent_id 向下广度遍历（org_pids 物化路径作后续 perf 增量） */
-	private List<Long> subtreeDeptIds(Long rootId) {
-		List<SysDept> all = deptMapper.selectAll();
-		Set<Long> result = new HashSet<>();
-		Deque<Long> stack = new ArrayDeque<>();
-		stack.push(rootId);
-		result.add(rootId);
-		while (!stack.isEmpty()) {
-			Long cur = stack.pop();
-			for (SysDept d : all) {
-				if (cur.equals(d.getParentId()) && result.add(d.getId())) {
-					stack.push(d.getId());
-				}
-			}
+		UserDataScope scope = lookupPort.resolveUserScope(userId);
+		if (scope == null) {
+			return new DataScopeContext.Ctx(userId, null, Set.of(), List.of(), List.of(), List.of());
 		}
-		return new ArrayList<>(result);
+		return new DataScopeContext.Ctx(
+			scope.userId() != null ? scope.userId() : userId,
+			scope.deptId(),
+			scope.scopes() == null ? Set.of() : scope.scopes(),
+			scope.customDeptIds() == null ? List.of() : scope.customDeptIds(),
+			scope.subtreeDeptIds() == null ? List.of() : scope.subtreeDeptIds(),
+			scope.customSqls() == null ? List.of() : scope.customSqls()
+		);
 	}
 }

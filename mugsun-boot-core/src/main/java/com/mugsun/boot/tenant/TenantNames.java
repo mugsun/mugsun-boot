@@ -7,21 +7,35 @@ import com.mybatisflex.core.row.Row;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 按租户编号聚合的图表数据（[{name,value}]，name 为 tenant_id）：把 name 换成租户名称，没有名称时保留编号。
- * 名称只查平台表 sys_tenant（经 BizTables 加 schema），不改聚合 SQL，三种方言通用。
+ * 运行时优先走 {@link com.mugsun.boot.tenant.spi.TenantLookupPort}，无注入时回落本地表查询。
  */
 public final class TenantNames {
 
+	private static volatile Supplier<Map<String, String>> nameSupplier;
+
 	private TenantNames() {
+	}
+
+	/** 由 Spring 启动期绑定租户名称查询源（传 null 恢复默认回落） */
+	public static void setNameSupplier(Supplier<Map<String, String>> supplier) {
+		nameSupplier = supplier;
 	}
 
 	public static List<Row> label(List<Row> rows) {
 		if (rows == null || rows.isEmpty()) {
 			return rows;
 		}
-		Map<String, String> names = toNameMap(Db.selectListBySql(nameSql(BizTables.of("sys_tenant"))));
+		Supplier<Map<String, String>> supplier = nameSupplier;
+		Map<String, String> names = supplier != null
+			? supplier.get()
+			: toNameMap(Db.selectListBySql(nameSql(BizTables.of("sys_tenant"))));
+		if (names == null || names.isEmpty()) {
+			return rows;
+		}
 		for (Row row : rows) {
 			Object code = row.get("name");
 			String name = code == null ? null : names.get(code.toString());

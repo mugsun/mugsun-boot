@@ -4,8 +4,8 @@ import com.mugsun.boot.client.ClientService;
 import com.mugsun.boot.client.entity.SysClient;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.common.web.ClientIpResolver;
-import com.mugsun.boot.system.entity.SysTenant;
 import com.mugsun.boot.tenant.TenantValidator;
+import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,8 +78,8 @@ public class CaptchaGate {
 	boolean tenantEnabled(String tenantId) {
 		try {
 			// 复用租户校验器的 60s 本地缓存；开关修改时会 evict 本节点缓存
-			SysTenant t = tenantValidator.loadTenant(tenantId);
-			return t == null || !Integer.valueOf(0).equals(t.getCaptchaEnabled());
+			TenantSnapshot t = tenantValidator.loadTenant(tenantId);
+			return t == null || !Integer.valueOf(0).equals(t.captchaEnabled());
 		} catch (RuntimeException e) {
 			log.warn("读取租户验证码开关失败，按开启处理：{}", e.getMessage());
 			return true;
@@ -99,8 +99,8 @@ public class CaptchaGate {
 			return def;
 		}
 		try {
-			SysTenant t = tenantValidator.loadTenant(tenantId);
-			Set<CaptchaType> own = t == null ? null : CaptchaType.parseCsv(t.getCaptchaTypes());
+			TenantSnapshot t = tenantValidator.loadTenant(tenantId);
+			Set<CaptchaType> own = t == null ? null : CaptchaType.parseCsv(t.captchaTypes());
 			return own == null ? def : own;
 		} catch (RuntimeException e) {
 			log.warn("读取租户验证码类型失败，按平台默认：{}", e.getMessage());
@@ -117,8 +117,8 @@ public class CaptchaGate {
 			return "_unknown";
 		}
 		try {
-			SysTenant t = tenantValidator.loadTenant(tenantId);
-			return t == null || t.getTenantCode() == null ? "_unknown" : t.getTenantCode();
+			TenantSnapshot t = tenantValidator.loadTenant(tenantId);
+			return t == null || t.tenantCode() == null ? "_unknown" : t.tenantCode();
 		} catch (RuntimeException e) {
 			return "_unknown";
 		}

@@ -245,7 +245,7 @@ class ModuleSwitchLayersTest {
 	@Test
 	@DisplayName("ParamService.setValue 同样拒收非法开关值")
 	void paramServiceRejects() {
-		ParamService svc = new ParamService(mock(SysParamMapper.class), null);
+		ParamService svc = new ParamService(mock(com.mugsun.boot.system.spi.ParamLookupPort.class), null);
 		assertThatThrownBy(() -> svc.setValue(ModuleSwitch.PARAM_GIS, "yes"))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
