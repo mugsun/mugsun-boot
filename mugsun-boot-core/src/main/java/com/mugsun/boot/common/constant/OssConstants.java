@@ -9,8 +9,16 @@ public interface OssConstants {
 	String CATEGORY_LOCAL = "local";
 	/** 存储类别：MinIO */
 	String CATEGORY_MINIO = "minio";
-	/** 存储类别：阿里云 OSS（配置类就绪，运行时未验证） */
+	/** 存储类别：阿里云 OSS */
 	String CATEGORY_ALIYUN = "aliyun";
+	/** 存储类别：腾讯云 COS（S3 兼容协议） */
+	String CATEGORY_TENCENT = "tencent";
+	/** 存储类别：华为云 OBS（S3 兼容协议） */
+	String CATEGORY_HUAWEI = "huawei";
+	/** 存储类别：七牛云 Kodo（S3 兼容协议） */
+	String CATEGORY_QINIU = "qiniu";
+	/** 存储类别：AWS S3 / RustFS / 其他 S3 兼容对象存储 */
+	String CATEGORY_S3 = "s3";
 
 	/** 访问级别：公开直取 */
 	String ACCESS_PUBLIC = "public";

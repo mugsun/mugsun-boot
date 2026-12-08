@@ -23,7 +23,9 @@ import java.util.Set;
 @SaCheckLogin
 public class SysSmsController {
 
-	private static final Set<String> CATEGORIES = Set.of("alibaba", "tencent");
+	private static final Set<String> CATEGORIES = Set.of(
+		"alibaba", "tencent", "huawei", "qiniu", "yunpian", "ctyun"
+	);
 
 	private final SysSmsMapper smsMapper;
 	private final SmsService smsService;
@@ -64,7 +66,7 @@ public class SysSmsController {
 		sms.setName(requireText(sms.getName(), "请填写短信名称", "短信名称请控制在 64 字以内", 64));
 		sms.setSmsCode(requireCode(sms.getSmsCode()));
 		if (sms.getCategory() == null || !CATEGORIES.contains(sms.getCategory())) {
-			throw new ServiceException("请选择阿里云或腾讯云");
+			throw new ServiceException("不支持的短信通道。请选择阿里云、腾讯云、华为云、七牛云、云片或天翼云");
 		}
 		sms.setSignature(requireText(sms.getSignature(), "请填写短信签名", "短信签名请控制在 32 字以内", 32));
 		sms.setTemplateId(requireText(sms.getTemplateId(), "请填写模板编号", "模板编号请控制在 64 字以内", 64));

@@ -171,6 +171,12 @@ mugsun:
   web:
     # 管理端 origin；e2e :3007 / 反代域名设 MUGSUN_FRONT_URL，禁止代码写死端口
     front-url: ${MUGSUN_FRONT_URL:http://localhost:3006}
+  security:
+    xss:
+      # 全局入站 XSS 防护开关（默认关闭以保持普通文本原样落库；合规要求统一拦截时置为 true）
+      enabled: ${MUGSUN_XSS_ENABLED:false}
+      # 模式：CLEAN（清理危险脚本）/ ESCAPE（HTML 转义）/ REJECT（拒绝并返回 400）
+      mode: ${MUGSUN_XSS_MODE:clean}
   captcha:
     enabled: true            # 全局开关，false = 所有场景都不要验证码；与租户开关(sys_tenant.captcha_enabled)取 AND
     # 租户未单独设置时启用的题型（服务端随机选一种）：SLIDER | ROTATE | WORD_CLICK | ICON_CLICK | JIGSAW，不区分大小写。

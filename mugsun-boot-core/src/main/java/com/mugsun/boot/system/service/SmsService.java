@@ -10,10 +10,15 @@ import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.tool.exception.ServiceException;
 import org.dromara.sms4j.aliyun.config.AlibabaConfig;
 import org.dromara.sms4j.api.entity.SmsResponse;
+import org.dromara.sms4j.comm.constant.SupplierConstant;
 import org.dromara.sms4j.core.datainterface.SmsReadConfig;
 import org.dromara.sms4j.core.factory.SmsFactory;
+import org.dromara.sms4j.ctyun.config.CtyunConfig;
+import org.dromara.sms4j.huawei.config.HuaweiConfig;
 import org.dromara.sms4j.provider.config.BaseConfig;
+import org.dromara.sms4j.qiniu.config.QiNiuConfig;
 import org.dromara.sms4j.tencent.config.TencentConfig;
+import org.dromara.sms4j.yunpian.config.YunpianConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -117,11 +122,22 @@ public class SmsService implements SmsGateway {
 		}
 	}
 
-	/** 以启用的 sys_sms 行构建 SMS4J 配置源（当前支持 alibaba/tencent，默认 alibaba） */
-	private SmsReadConfig readConfigOf(SysSms sms) {
-		BaseConfig config = "tencent".equalsIgnoreCase(sms.getCategory()) ? new TencentConfig() : new AlibabaConfig();
+	/**
+	 * 以启用的 sys_sms 行构建 SMS4J 配置源（支持 alibaba / tencent / huawei / qiniu / yunpian / ctyun）。
+	 */
+	SmsReadConfig readConfigOf(SysSms sms) {
+		String category = sms.getCategory() == null ? SupplierConstant.ALIBABA : sms.getCategory().trim().toLowerCase(java.util.Locale.ROOT);
+		BaseConfig config = switch (category) {
+			case SupplierConstant.ALIBABA -> new AlibabaConfig();
+			case SupplierConstant.TENCENT -> new TencentConfig();
+			case SupplierConstant.HUAWEI -> new HuaweiConfig();
+			case SupplierConstant.QINIU -> new QiNiuConfig();
+			case SupplierConstant.YUNPIAN -> new YunpianConfig();
+			case SupplierConstant.CTYUN -> new CtyunConfig();
+			default -> throw new ServiceException("不支持的短信通道。请选择阿里云、腾讯云、华为云、七牛云、云片或天翼云");
+		};
 		config.setConfigId(sms.getSmsCode());
-		config.setFactory(sms.getCategory());
+		config.setFactory(category);
 		config.setAccessKeyId(sms.getAccessKey());
 		config.setAccessKeySecret(sms.getSecretKey());
 		config.setSignature(sms.getSignature());

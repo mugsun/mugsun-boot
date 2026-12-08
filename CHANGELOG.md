@@ -7,6 +7,14 @@
 
 ### 新增
 
+- 全局入站 XSS 防护（`mugsun.security.xss`，默认关闭，支持 CLEAN/ESCAPE/REJECT
+  模式、路径跳过与 `@XssIgnore` 注解）
+- 动态限流规则与触发日志（`/system/rate-limit`）：支持 GLOBAL/IP/USER/TENANT
+  四维度与 Bucket4j+Redis 多实例计数，规则修改经 Redis Pub/Sub 集群实时同步
+- 节假日与工作日日历（`/system/holiday`）：内置 2025/2026 法定节假日与调休补班，
+  提供单日判定、区间工作日统计与顺延 N 个工作日接口，按年 JetCache 两级缓存
+- 对象存储扩展至 7 类（新增腾讯云 COS、华为云 OBS、七牛云 Kodo 与 AWS S3/RustFS
+  的 S3 兼容协议支持）；短信通道扩展至 6 家（新增华为云、七牛云、云片、天翼云）
 - 后端提示语支持多语言：请求带 `Accept-Language: en` 返回英文，默认简体中文
   - 接入 mugsun-core 的 `mugsun-starter-i18n`，不用配置，业务代码不用改
   - 英文翻译在 `i18n/mugsun-boot_en.properties`，键就是代码里的中文原文
