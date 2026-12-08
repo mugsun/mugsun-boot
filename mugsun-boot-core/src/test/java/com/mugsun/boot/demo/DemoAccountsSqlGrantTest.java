@@ -38,7 +38,8 @@ class DemoAccountsSqlGrantTest {
 	private static final Map<String, String> EXEMPT = Map.of(
 		"sys_api_key_log", "开放平台 /open 在 demo 下任何方法都拒绝",
 		"sys_oauth_log", "OAuth2 /oauth2 在 demo 下任何方法都拒绝",
-		"sys_password_log", "改密码/找回密码是写接口，demo 下被只读过滤器拒绝");
+		"sys_password_log", "改密码/找回密码是写接口，demo 下被只读过滤器拒绝",
+		"sys_rate_limit_log", "RateLimitLogService 在 demo 模式下跳过落库");
 
 	private static final Pattern GRANT = Pattern.compile(
 		"(?is)GRANT\\s+([^;]+?)\\s+ON\\s+(?!ALL\\b|DATABASE\\b|SCHEMA\\b|TABLES\\b)(?:TABLE\\s+)?([^;]+?)\\s+TO\\s+([\\w\\s,]+?);");
