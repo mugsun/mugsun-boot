@@ -1,6 +1,5 @@
 package com.mugsun.boot.system.service;
 
-import com.mugsun.boot.common.constant.OssConstants;
 import com.mugsun.boot.system.spi.AttachPort;
 import com.mugsun.boot.system.spi.UserAvatarPort;
 import org.springframework.stereotype.Service;
@@ -12,9 +11,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AvatarBinder {
 
-	public static final String PATH_AVATAR = OssConstants.PATH_PUBLIC + "avatar/";
+	public static final String PATH_AVATAR = AttachPort.PATH_AVATAR;
 	/** 头像对外 URL 前缀（相对后端根，前端按其它接口同样的 baseURL 拼接） */
-	public static final String RAW_PREFIX = "/auth/avatar/raw/";
+	public static final String RAW_PREFIX = AttachPort.RAW_PREFIX;
 
 	private final AttachPort attachPort;
 	private final UserAvatarPort avatarPort;
@@ -38,19 +37,10 @@ public class AvatarBinder {
 
 	/** 是不是头像区的附件：public 且位于 public/avatar/。匿名输出头像、绑定头像都按这个裁决 */
 	public static boolean isAvatarArea(String access, String path) {
-		return OssConstants.ACCESS_PUBLIC.equals(access) && path != null
-			&& path.startsWith(PATH_AVATAR) && !path.contains("..");
+		return AttachPort.isAvatarArea(access, path);
 	}
 
 	public static Long rawIdOf(String value) {
-		int idx = value.indexOf(RAW_PREFIX);
-		if (idx < 0) {
-			return null;
-		}
-		String tail = value.substring(idx + RAW_PREFIX.length());
-		if (tail.isEmpty() || tail.length() > 19 || !tail.chars().allMatch(Character::isDigit)) {
-			return null;
-		}
-		return Long.valueOf(tail);
+		return AttachPort.rawIdOf(value);
 	}
 }

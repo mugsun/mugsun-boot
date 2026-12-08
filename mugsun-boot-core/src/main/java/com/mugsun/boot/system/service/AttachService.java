@@ -57,7 +57,7 @@ public class AttachService implements AttachPort {
 			throw invalidAvatar();
 		}
 		QueryWrapper query = QueryWrapper.create();
-		Long id = AvatarBinder.rawIdOf(value);
+		Long id = AttachPort.rawIdOf(value);
 		if (id != null) {
 			query.eq("id", id);
 		} else {
@@ -73,8 +73,8 @@ public class AttachService implements AttachPort {
 			|| !OssConstants.ACCESS_PUBLIC.equals(attach.getAccess())) {
 			throw invalidAvatar();
 		}
-		return AvatarBinder.isAvatarArea(attach.getAccess(), attach.getPath())
-			? AvatarBinder.RAW_PREFIX + attach.getId()
+		return AttachPort.isAvatarArea(attach.getAccess(), attach.getPath())
+			? AttachPort.RAW_PREFIX + attach.getId()
 			: attach.getUrl();
 	}
 

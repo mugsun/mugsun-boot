@@ -8,6 +8,7 @@ import org.dromara.x.file.storage.core.FileStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.mugsun.boot.system.mapper.SysAttachMapper;
+import com.mugsun.boot.system.spi.AttachPort;
 import com.mugsun.boot.system.spi.UserAvatarPort;
 import com.mugsun.boot.tenant.TenantContext;
 import org.springframework.stereotype.Service;
@@ -32,9 +33,9 @@ public class AvatarUploadService {
 	private static final Logger log = LoggerFactory.getLogger(AvatarUploadService.class);
 
 	public static final long MAX_SIZE = 2L * 1024 * 1024;
-	public static final String PATH_AVATAR = AvatarBinder.PATH_AVATAR;
+	public static final String PATH_AVATAR = AttachPort.PATH_AVATAR;
 	/** 头像对外 URL 前缀（相对后端根，前端按其它接口同样的 baseURL 拼接） */
-	public static final String RAW_PREFIX = AvatarBinder.RAW_PREFIX;
+	public static final String RAW_PREFIX = AttachPort.RAW_PREFIX;
 	/** 扩展名 → 允许的 MIME */
 	private static final Map<String, String> ALLOWED = Map.of(
 		"png", "image/png", "jpg", "image/jpeg", "jpeg", "image/jpeg", "gif", "image/gif", "webp", "image/webp");
@@ -94,7 +95,7 @@ public class AvatarUploadService {
 	/** 匿名头像输出的范围裁决：仅 public 且位于 public/avatar/ 的附件 */
 	public SysAttach requireServable(Long id) {
 		SysAttach attach = id == null ? null : TenantContext.ignore(() -> attachMapper.selectOneById(id));
-		if (attach == null || !AvatarBinder.isAvatarArea(attach.getAccess(), attach.getPath())) {
+		if (attach == null || !AttachPort.isAvatarArea(attach.getAccess(), attach.getPath())) {
 			throw new ServiceException(com.mugsun.core.tool.api.ResultCode.NOT_FOUND);
 		}
 		return attach;
