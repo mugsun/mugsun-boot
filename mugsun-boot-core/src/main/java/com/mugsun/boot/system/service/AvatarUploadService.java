@@ -8,6 +8,7 @@ import org.dromara.x.file.storage.core.FileStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.mugsun.boot.system.mapper.SysAttachMapper;
+import com.mugsun.boot.system.spi.UserAvatarPort;
 import com.mugsun.boot.tenant.TenantContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,10 +42,10 @@ public class AvatarUploadService {
 	private final FileStorageService fileStorageService;
 	private final OssService ossService;
 	private final SysAttachMapper attachMapper;
-	private final UserAvatarWriter avatarWriter;
+	private final UserAvatarPort avatarWriter;
 
 	public AvatarUploadService(FileStorageService fileStorageService, OssService ossService,
-							   SysAttachMapper attachMapper, UserAvatarWriter avatarWriter) {
+							   SysAttachMapper attachMapper, UserAvatarPort avatarWriter) {
 		this.fileStorageService = fileStorageService;
 		this.ossService = ossService;
 		this.attachMapper = attachMapper;
@@ -93,7 +94,7 @@ public class AvatarUploadService {
 	/** 匿名头像输出的范围裁决：仅 public 且位于 public/avatar/ 的附件 */
 	public SysAttach requireServable(Long id) {
 		SysAttach attach = id == null ? null : TenantContext.ignore(() -> attachMapper.selectOneById(id));
-		if (attach == null || !AvatarBinder.isAvatarArea(attach)) {
+		if (attach == null || !AvatarBinder.isAvatarArea(attach.getAccess(), attach.getPath())) {
 			throw new ServiceException(com.mugsun.core.tool.api.ResultCode.NOT_FOUND);
 		}
 		return attach;

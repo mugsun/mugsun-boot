@@ -5,7 +5,7 @@ import com.mugsun.boot.captcha.dto.ChallengeRequest;
 import com.mugsun.boot.captcha.dto.ChallengeVO;
 import com.mugsun.boot.captcha.dto.TokenVO;
 import com.mugsun.boot.captcha.dto.VerifyRequest;
-import com.mugsun.boot.client.entity.SysClient;
+import com.mugsun.boot.client.spi.ClientPolicy;
 import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -41,7 +41,7 @@ public class CaptchaController {
 									 @RequestParam(required = false) String clientId,
 									 @RequestParam(required = false) String tenantId) {
 		String sc = requireScene(scene);
-		SysClient client = gate.resolveClient(clientId);
+		ClientPolicy client = gate.resolveClient(clientId);
 		boolean on = gate.required(sc, client, CaptchaGate.effectiveTenant(sc, tenantId));
 		java.util.Set<CaptchaType> types = gate.enabledTypes(sc, CaptchaGate.effectiveTenant(sc, tenantId));
 		String type = types.size() > 1 ? "RANDOM" : types.iterator().next().name();
@@ -51,12 +51,12 @@ public class CaptchaController {
 	@PostMapping("/challenge")
 	public R<ChallengeVO> challenge(@RequestBody(required = false) ChallengeRequest req, HttpServletRequest request) {
 		String sc = requireScene(req == null ? null : req.scene());
-		SysClient client = gate.resolveClient(req == null ? null : req.clientId());
+		ClientPolicy client = gate.resolveClient(req == null ? null : req.clientId());
 		String tenant = CaptchaGate.effectiveTenant(sc, req == null ? null : req.tenantId());
 		if (!gate.required(sc, client, tenant)) {
 			throw CaptchaException.disabled();
 		}
-		return R.data(slider.challenge(sc, client.getClientId(), tenant, req == null ? null : req.inputMode(),
+		return R.data(slider.challenge(sc, client.clientId(), tenant, req == null ? null : req.inputMode(),
 			ClientIpResolver.clientIp(request), gate.enabledTypes(sc, tenant), gate.statTenant(sc, tenant),
 			request.getHeader("Accept-Language") == null ? null : request.getLocale()));
 	}

@@ -1,7 +1,7 @@
 package com.mugsun.boot.auth;
 
 import com.mugsun.boot.common.constant.AuthConstants;
-import com.mugsun.boot.mail.MailService;
+import com.mugsun.boot.mail.spi.MailSendPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -16,10 +16,10 @@ public class ForgetMailSender {
 
 	private static final Logger log = LoggerFactory.getLogger(ForgetMailSender.class);
 
-	private final MailService mailService;
+	private final MailSendPort mailService;
 	private final StringRedisTemplate redis;
 
-	public ForgetMailSender(MailService mailService, StringRedisTemplate redis) {
+	public ForgetMailSender(MailSendPort mailService, StringRedisTemplate redis) {
 		this.mailService = mailService;
 		this.redis = redis;
 	}

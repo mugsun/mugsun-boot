@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
  * tenantId 供 {@link OpenApiInterceptor} 对 /open/** 施加租户隔离。抛 {@link OAuth2Exception} 标准错误。
  */
 @Service
-public class OAuthService {
+public class OAuthService implements com.mugsun.boot.oauth.spi.OAuthTenantPurgePort {
 
 	public static final String GRANT_CLIENT_CREDENTIALS = "client_credentials";
 	public static final String GRANT_AUTHORIZATION_CODE = "authorization_code";

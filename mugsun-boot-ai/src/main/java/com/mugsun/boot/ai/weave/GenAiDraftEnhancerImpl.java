@@ -7,8 +7,8 @@ import com.mugsun.boot.ai.service.AiModelBizService;
 import com.mugsun.boot.ai.support.AiLlmClient;
 import com.mugsun.boot.gen.GenAiDraftEnhancer;
 import com.mugsun.boot.gen.GenNaming;
-import com.mugsun.boot.gen.entity.GenColumn;
-import com.mugsun.boot.gen.entity.GenTable;
+import com.mugsun.boot.gen.dto.GenDraftColumn;
+import com.mugsun.boot.gen.dto.GenDraftTable;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -47,20 +47,19 @@ public class GenAiDraftEnhancerImpl implements GenAiDraftEnhancer {
 			if (c.isEmpty()) {
 				return Optional.empty();
 			}
+			GenDraftTable table = (GenDraftTable) c.get().get("table");
 			@SuppressWarnings("unchecked")
-			GenTable table = (GenTable) c.get().get("table");
-			@SuppressWarnings("unchecked")
-			List<GenColumn> columns = (List<GenColumn>) c.get().get("columns");
+			List<GenDraftColumn> columns = (List<GenDraftColumn>) c.get().get("columns");
 			StringBuilder sb = new StringBuilder();
-			sb.append(table.getTableName()).append(' ').append(nullToEmpty(table.getTableComment()));
-			for (GenColumn col : columns) {
-				if ("id".equals(col.getColumnName()) || "create_time".equals(col.getColumnName())
-					|| "update_time".equals(col.getColumnName()) || "is_deleted".equals(col.getColumnName())) {
+			sb.append(table.tableName()).append(' ').append(nullToEmpty(table.tableComment()));
+			for (GenDraftColumn col : columns) {
+				if ("id".equals(col.columnName()) || "create_time".equals(col.columnName())
+					|| "update_time".equals(col.columnName()) || "is_deleted".equals(col.columnName())) {
 					continue;
 				}
-				sb.append("；").append(col.getColumnName()).append(' ')
-					.append(nullToEmpty(col.getColumnComment())).append(' ')
-					.append(typeHint(col.getJavaType()));
+				sb.append("；").append(col.columnName()).append(' ')
+					.append(nullToEmpty(col.columnComment())).append(' ')
+					.append(typeHint(col.javaType()));
 			}
 			return Optional.of(sb.toString());
 		} catch (Exception e) {
@@ -82,20 +81,22 @@ public class GenAiDraftEnhancerImpl implements GenAiDraftEnhancer {
 			if (!GenNaming.isIdentifier(tableName) || isProtectedTable(tableName)) {
 				return Optional.empty();
 			}
-			GenTable table = new GenTable();
-			table.setTableName(tableName);
-			table.setTableComment(root.path("tableComment").asText(tableName));
+			String tableComment = root.path("tableComment").asText(tableName);
 			String stripped = GenNaming.stripPrefix(tableName, "");
-			table.setEntityName(GenNaming.toCamel(stripped, true));
-			table.setBusinessName(GenNaming.toBusinessName(stripped));
-			table.setModuleName("system");
-			table.setFunctionName(table.getTableComment());
-			table.setFunctionAuthor("mugsun");
-			table.setBasePackage("com.mugsun.boot");
-			table.setGenType("zip");
-			table.setTplCategory("crud");
+			GenDraftTable table = new GenDraftTable(
+				tableName,
+				tableComment,
+				GenNaming.toCamel(stripped, true),
+				GenNaming.toBusinessName(stripped),
+				"system",
+				tableComment,
+				"mugsun",
+				"com.mugsun.boot",
+				"zip",
+				"crud"
+			);
 
-			List<GenColumn> columns = new ArrayList<>();
+			List<GenDraftColumn> columns = new ArrayList<>();
 			int sort = 1;
 			columns.add(audit("id", "主键", "Long", "input", 1, 0, 0, sort++));
 			JsonNode arr = root.path("columns");
@@ -126,35 +127,19 @@ public class GenAiDraftEnhancerImpl implements GenAiDraftEnhancer {
 		}
 	}
 
-	private static GenColumn field(String name, String comment, String javaType, String htmlType, int sort) {
-		GenColumn c = new GenColumn();
-		c.setColumnName(name);
-		c.setColumnComment(comment);
-		c.setJavaType(javaType);
-		c.setJavaField(GenNaming.toCamel(name, false));
-		c.setHtmlType(htmlType);
-		c.setIsPk(0);
-		c.setIsIncrement(0);
-		c.setIsRequired(0);
-		c.setIsInsert(1);
-		c.setIsEdit(1);
-		c.setIsList(1);
-		c.setIsQuery(0);
-		c.setQueryType("String".equals(javaType) ? "LIKE" : "EQ");
-		c.setSort(sort);
-		return c;
+	private static GenDraftColumn field(String name, String comment, String javaType, String htmlType, int sort) {
+		return new GenDraftColumn(
+			name, comment, javaType, GenNaming.toCamel(name, false), htmlType,
+			0, 0, 0, 1, 1, 1, 0, "String".equals(javaType) ? "LIKE" : "EQ", null, sort
+		);
 	}
 
-	private static GenColumn audit(String name, String comment, String javaType, String htmlType,
-								   int pk, int list, int edit, int sort) {
-		GenColumn c = field(name, comment, javaType, htmlType, sort);
-		c.setIsPk(pk);
-		c.setIsRequired(pk);
-		c.setIsInsert(0);
-		c.setIsEdit(edit);
-		c.setIsList(list);
-		c.setQueryType("EQ");
-		return c;
+	private static GenDraftColumn audit(String name, String comment, String javaType, String htmlType,
+										int pk, int list, int edit, int sort) {
+		return new GenDraftColumn(
+			name, comment, javaType, GenNaming.toCamel(name, false), htmlType,
+			pk, 0, pk, 0, edit, list, 0, "EQ", null, sort
+		);
 	}
 
 	private static String extractJson(String raw) {

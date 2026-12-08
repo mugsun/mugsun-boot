@@ -5,7 +5,7 @@ import com.mugsun.boot.app.dto.AppLoginDTO;
 import com.mugsun.boot.app.dto.AppUserVO;
 import com.mugsun.boot.auth.AuthLoginService;
 import com.mugsun.boot.client.ClientService;
-import com.mugsun.boot.client.entity.SysClient;
+import com.mugsun.boot.client.spi.ClientPolicy;
 import com.mugsun.boot.common.constant.ClientConstants;
 import com.mugsun.boot.common.crypto.GmCryptoConfig;
 import com.mugsun.boot.common.crypto.Sm2Util;
@@ -54,7 +54,7 @@ public class AppAuthController {
 	@PostMapping("/login")
 	public R<Map<String, Object>> login(@RequestBody AppLoginDTO dto, HttpServletRequest request) {
 		sliderCaptchaService.consumeTicket(dto == null ? null : dto.ticket());
-		SysClient client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
+		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
 		return R.data(authLoginService.loginByPassword(
 			dto == null ? null : dto.username(),
 			dto == null ? null : dto.password(),
@@ -64,7 +64,7 @@ public class AppAuthController {
 
 	@PostMapping("/two-factor")
 	public R<Map<String, Object>> twoFactor(@RequestBody Map<String, String> body, HttpServletRequest request) {
-		SysClient client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
+		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
 		return R.data(authLoginService.completeTwoFactor(
 			body.get("twoFactorToken"), body.get("code"), client, request));
 	}

@@ -2,8 +2,8 @@ package com.mugsun.boot.feedback;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
-import com.mugsun.boot.feedback.entity.SysFeedback;
-import com.mugsun.boot.feedback.mapper.SysFeedbackMapper;
+import com.mugsun.boot.feedback.spi.FeedbackAttachRef;
+import com.mugsun.boot.feedback.spi.FeedbackLookupPort;
 import com.mugsun.boot.system.entity.SysAttach;
 import com.mugsun.boot.system.file.UploadPolicy;
 import com.mugsun.boot.system.service.AttachService;
@@ -35,13 +35,13 @@ public class FeedbackAttachmentController {
 
 	private static final Logger log = LoggerFactory.getLogger(FeedbackAttachmentController.class);
 
-	private final SysFeedbackMapper feedbackMapper;
+	private final FeedbackLookupPort feedbackLookup;
 	private final AttachService attachService;
 	private final FileStorageService fileStorageService;
 
-	public FeedbackAttachmentController(SysFeedbackMapper feedbackMapper, AttachService attachService,
+	public FeedbackAttachmentController(FeedbackLookupPort feedbackLookup, AttachService attachService,
 										FileStorageService fileStorageService) {
-		this.feedbackMapper = feedbackMapper;
+		this.feedbackLookup = feedbackLookup;
 		this.attachService = attachService;
 		this.fileStorageService = fileStorageService;
 	}
@@ -54,11 +54,11 @@ public class FeedbackAttachmentController {
 	@GetMapping("/{id}")
 	@SaCheckPermission("sys:feedback:manage")
 	public void attachment(@PathVariable Long id, HttpServletResponse response) throws IOException {
-		SysFeedback feedback = feedbackMapper.selectOneById(id);
-		Long attachId = feedback == null ? null : feedback.getAttachId();
+		FeedbackAttachRef feedback = feedbackLookup.findAttachRef(id);
+		Long attachId = feedback == null ? null : feedback.attachId();
 		SysAttach attach = attachId == null ? null : TenantContext.ignore(() -> attachService.getById(attachId));
 		if (attach == null || attach.getPath() == null || attach.getFilename() == null
-			|| attach.getCreateUser() == null || !attach.getCreateUser().equals(feedback.getUserId())) {
+			|| attach.getCreateUser() == null || !attach.getCreateUser().equals(feedback.userId())) {
 			response.sendError(HttpServletResponse.SC_NOT_FOUND);
 			return;
 		}

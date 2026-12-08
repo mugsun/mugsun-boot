@@ -6,8 +6,8 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.feedback.entity.SysFeedback;
 import com.mugsun.boot.feedback.mapper.SysFeedbackMapper;
-import com.mugsun.boot.system.entity.SysAttach;
-import com.mugsun.boot.system.service.AttachService;
+import com.mugsun.boot.system.spi.AttachPort;
+import com.mugsun.boot.system.spi.AttachSummary;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -29,11 +29,11 @@ import java.util.Objects;
 public class FeedbackController {
 
 	private final SysFeedbackMapper feedbackMapper;
-	private final AttachService attachService;
+	private final AttachPort attachPort;
 
-	public FeedbackController(SysFeedbackMapper feedbackMapper, AttachService attachService) {
+	public FeedbackController(SysFeedbackMapper feedbackMapper, AttachPort attachPort) {
 		this.feedbackMapper = feedbackMapper;
-		this.attachService = attachService;
+		this.attachPort = attachPort;
 	}
 
 	/** 用户提交反馈 */
@@ -58,12 +58,12 @@ public class FeedbackController {
 		feedback.setContact(contact.isEmpty() ? null : contact);
 		long userId = StpUtil.getLoginIdAsLong();
 		if (feedback.getAttachId() != null) {
-			SysAttach attach = attachService.getById(feedback.getAttachId());
+			AttachSummary attach = attachPort.findSummaryById(feedback.getAttachId());
 			// 只收提交人自己上传的附件：填别人的附件编号当作不存在（删反馈会连附件一起删，管理员也能按反馈读到它）
-			if (attach == null || !Objects.equals(attach.getCreateUser(), userId)) {
+			if (attach == null || !Objects.equals(attach.createUser(), userId)) {
 				throw new ServiceException("这个附件不存在。请重新选择图片后再提交");
 			}
-			feedback.setAttachName(attach.getName());
+			feedback.setAttachName(attach.name());
 		} else {
 			feedback.setAttachName(null);
 		}
@@ -137,7 +137,7 @@ public class FeedbackController {
 			}
 		}
 		if (!attachIds.isEmpty()) {
-			attachService.deleteBatchByIds(attachIds);
+			attachPort.deleteBatchByIds(attachIds);
 		}
 		return R.success(I18n.get("已删除 {0} 条反馈。列表里不会再出现", rows.size()));
 	}

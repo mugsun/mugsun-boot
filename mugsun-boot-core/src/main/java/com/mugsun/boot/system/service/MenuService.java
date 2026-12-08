@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service;
  * 菜单门面：跨域校验菜单是否存在，勿直连 {@link SysMenuMapper}。
  */
 @Service
-public class MenuService {
+public class MenuService implements com.mugsun.boot.system.spi.MenuCheckPort {
 
 	private final SysMenuMapper menuMapper;
 

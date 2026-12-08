@@ -19,7 +19,7 @@ import java.util.Map;
  * <p>渲染收编统一渲染器 {@link NotifyTemplateRenderer}（缺参 fail-fast，取代原"未提供占位原样保留"）。
  */
 @Service
-public class MailService {
+public class MailService implements com.mugsun.boot.mail.spi.MailSendPort {
 
 	private static final org.slf4j.Logger DEMO_LOG = org.slf4j.LoggerFactory.getLogger(MailService.class);
 

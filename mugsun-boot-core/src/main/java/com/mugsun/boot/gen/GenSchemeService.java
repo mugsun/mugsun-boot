@@ -2,7 +2,7 @@ package com.mugsun.boot.gen;
 
 import com.mugsun.boot.gen.entity.GenScheme;
 import com.mugsun.boot.gen.mapper.GenSchemeMapper;
-import com.mugsun.boot.system.service.MenuService;
+import com.mugsun.boot.system.spi.MenuCheckPort;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
@@ -28,9 +28,9 @@ public class GenSchemeService {
 	private static final Pattern PREFIX = Pattern.compile("^[a-z][a-z0-9_]{0,19}$");
 
 	private final GenSchemeMapper schemeMapper;
-	private final MenuService menuService;
+	private final MenuCheckPort menuService;
 
-	public GenSchemeService(GenSchemeMapper schemeMapper, MenuService menuService) {
+	public GenSchemeService(GenSchemeMapper schemeMapper, MenuCheckPort menuService) {
 		this.schemeMapper = schemeMapper;
 		this.menuService = menuService;
 	}

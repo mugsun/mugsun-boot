@@ -2,7 +2,7 @@ package com.mugsun.boot.auth;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.AuthConstants;
-import com.mugsun.boot.mail.MailService;
+import com.mugsun.boot.mail.spi.MailSendPort;
 import com.mugsun.boot.security.SecurityPolicyService;
 import com.mugsun.boot.system.entity.SysUser;
 import com.mugsun.boot.system.mapper.SysUserMapper;
@@ -31,14 +31,14 @@ public class ForgetPasswordService {
 
 	private final StringRedisTemplate redis;
 	private final SysUserMapper userMapper;
-	private final MailService mailService;
+	private final MailSendPort mailService;
 	private final SecurityPolicyService securityPolicyService;
 	private final PasswordEncoder passwordEncoder;
 	private final ForgetMailSender mailSender;
 	private final SecureRandom random = new SecureRandom();
 
 	public ForgetPasswordService(StringRedisTemplate redis, SysUserMapper userMapper,
-								 MailService mailService, SecurityPolicyService securityPolicyService,
+								 MailSendPort mailService, SecurityPolicyService securityPolicyService,
 								 PasswordEncoder passwordEncoder, ForgetMailSender mailSender) {
 		this.redis = redis;
 		this.userMapper = userMapper;

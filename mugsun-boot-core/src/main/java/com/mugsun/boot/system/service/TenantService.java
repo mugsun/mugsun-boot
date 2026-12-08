@@ -4,7 +4,7 @@ import com.mugsun.boot.common.constant.RoleConstants;
 import com.mugsun.boot.common.constant.UserConstants;
 import com.mugsun.boot.datasource.TenantDatasourceService;
 import com.mugsun.boot.common.tx.AfterCommit;
-import com.mugsun.boot.oauth.OAuthService;
+import com.mugsun.boot.oauth.spi.OAuthTenantPurgePort;
 import com.mugsun.boot.system.mapper.SysApiKeyMapper;
 import com.mugsun.boot.tenant.TenantCredentialPurger;
 import com.mugsun.core.i18n.message.I18n;
@@ -61,7 +61,7 @@ public class TenantService {
 	private final com.mugsun.boot.tenant.TenantValidator tenantValidator;
 	private final com.mugsun.boot.security.SecurityPolicyService securityPolicyService;
 	private final TenantPackageService packageService;
-	private final OAuthService oauthService;
+	private final OAuthTenantPurgePort oauthService;
 	private final SysApiKeyMapper apiKeyMapper;
 	private final ObjectProvider<TenantCredentialPurger> credentialPurgers;
 	/** 候选编号的随机源，构造注入（测试用固定序列验证已删除编号不会被复用） */
@@ -88,7 +88,7 @@ public class TenantService {
 						 TenantDatasourceService datasourceService,
 						 PasswordEncoder passwordEncoder, com.mugsun.boot.tenant.TenantValidator tenantValidator,
 						 com.mugsun.boot.security.SecurityPolicyService securityPolicyService,
-						 TenantPackageService packageService, OAuthService oauthService, SysApiKeyMapper apiKeyMapper,
+						 TenantPackageService packageService, OAuthTenantPurgePort oauthService, SysApiKeyMapper apiKeyMapper,
 						 ObjectProvider<TenantCredentialPurger> credentialPurgers, PlatformTransactionManager txManager) {
 		this(tenantMapper, deptMapper, postMapper, roleMapper, userMapper, userRoleMapper, roleMenuMapper, roleDeptMapper,
 			datasourceService, passwordEncoder, tenantValidator, securityPolicyService, packageService, oauthService,
@@ -101,7 +101,7 @@ public class TenantService {
 						 TenantDatasourceService datasourceService,
 						 PasswordEncoder passwordEncoder, com.mugsun.boot.tenant.TenantValidator tenantValidator,
 						 com.mugsun.boot.security.SecurityPolicyService securityPolicyService,
-						 TenantPackageService packageService, OAuthService oauthService, SysApiKeyMapper apiKeyMapper,
+						 TenantPackageService packageService, OAuthTenantPurgePort oauthService, SysApiKeyMapper apiKeyMapper,
 						 ObjectProvider<TenantCredentialPurger> credentialPurgers, RandomGenerator random,
 						 PlatformTransactionManager txManager) {
 		this.random = random;

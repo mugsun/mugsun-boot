@@ -1,7 +1,7 @@
 package com.mugsun.boot.gen;
 
-import com.mugsun.boot.gen.entity.GenColumn;
-import com.mugsun.boot.gen.entity.GenTable;
+import com.mugsun.boot.gen.dto.GenDraftColumn;
+import com.mugsun.boot.gen.dto.GenDraftTable;
 import com.mugsun.core.tool.exception.ServiceException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -65,8 +65,8 @@ public class AiModelService {
 		}
 		String tableComment = head[1];
 
-		GenTable table = buildTable(tableName, tableComment);
-		List<GenColumn> columns = new ArrayList<>();
+		GenDraftTable table = buildTable(tableName, tableComment);
+		List<GenDraftColumn> columns = new ArrayList<>();
 		int sort = 1;
 		columns.add(auditColumn("id", "主键", "Long", 1, 0, 0, sort++));
 		for (int i = 1; i < segs.length; i++) {
@@ -90,59 +90,35 @@ public class AiModelService {
 		return candidate;
 	}
 
-	private GenTable buildTable(String tableName, String comment) {
+	private GenDraftTable buildTable(String tableName, String comment) {
 		String stripped = GenNaming.stripPrefix(tableName, "");
-		GenTable t = new GenTable();
-		t.setTableName(tableName);
-		t.setTableComment(comment);
-		t.setEntityName(GenNaming.toCamel(stripped, true));
-		t.setBusinessName(GenNaming.toBusinessName(stripped));
-		t.setModuleName("system");
-		t.setFunctionName(comment == null || comment.isBlank() ? GenNaming.toCamel(stripped, true) : comment);
-		t.setFunctionAuthor("mugsun");
-		t.setBasePackage("com.mugsun.boot");
-		t.setGenType("zip");
-		t.setTplCategory("crud");
-		return t;
+		return new GenDraftTable(
+			tableName,
+			comment,
+			GenNaming.toCamel(stripped, true),
+			GenNaming.toBusinessName(stripped),
+			"system",
+			comment == null || comment.isBlank() ? GenNaming.toCamel(stripped, true) : comment,
+			"mugsun",
+			"com.mugsun.boot",
+			"zip",
+			"crud"
+		);
 	}
 
-	private GenColumn fieldColumn(String name, String comment, String javaType, String htmlType, int sort) {
-		GenColumn c = new GenColumn();
-		c.setColumnName(name);
-		c.setColumnComment(comment);
-		c.setJavaType(javaType);
-		c.setJavaField(GenNaming.toCamel(name, false));
-		c.setHtmlType(htmlType);
-		c.setIsPk(0);
-		c.setIsIncrement(0);
-		c.setIsRequired(0);
-		c.setIsInsert(1);
-		c.setIsEdit(1);
-		c.setIsList(1);
-		c.setIsQuery(0);
-		c.setQueryType("String".equals(javaType) ? "LIKE" : "EQ");
-		c.setDictType(null);
-		c.setSort(sort);
-		return c;
+	private GenDraftColumn fieldColumn(String name, String comment, String javaType, String htmlType, int sort) {
+		return new GenDraftColumn(
+			name, comment, javaType, GenNaming.toCamel(name, false), htmlType,
+			0, 0, 0, 1, 1, 1, 0, "String".equals(javaType) ? "LIKE" : "EQ", null, sort
+		);
 	}
 
-	private GenColumn auditColumn(String name, String comment, String javaType, int pk, int list, int edit, int sort) {
-		GenColumn c = new GenColumn();
-		c.setColumnName(name);
-		c.setColumnComment(comment);
-		c.setJavaType(javaType);
-		c.setJavaField(GenNaming.toCamel(name, false));
-		c.setHtmlType("id".equals(name) ? "input" : ("is_deleted".equals(name) ? "switch" : "datetime"));
-		c.setIsPk(pk);
-		c.setIsIncrement(0);
-		c.setIsRequired(pk);
-		c.setIsInsert(0);
-		c.setIsEdit(edit);
-		c.setIsList(list);
-		c.setIsQuery(0);
-		c.setQueryType("EQ");
-		c.setSort(sort);
-		return c;
+	private GenDraftColumn auditColumn(String name, String comment, String javaType, int pk, int list, int edit, int sort) {
+		return new GenDraftColumn(
+			name, comment, javaType, GenNaming.toCamel(name, false),
+			"id".equals(name) ? "input" : ("is_deleted".equals(name) ? "switch" : "datetime"),
+			pk, 0, pk, 0, edit, list, 0, "EQ", null, sort
+		);
 	}
 
 	/** 段首英文标识符 + 中文标签（去标识符/类型词后余下的中文） */

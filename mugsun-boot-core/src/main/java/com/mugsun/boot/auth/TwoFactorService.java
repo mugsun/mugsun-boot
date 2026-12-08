@@ -1,7 +1,7 @@
 package com.mugsun.boot.auth;
 
 import cn.hutool.core.util.IdUtil;
-import com.mugsun.boot.mail.MailService;
+import com.mugsun.boot.mail.spi.MailSendPort;
 import com.mugsun.boot.security.SecurityPolicyService;
 import com.mugsun.core.tool.exception.ServiceException;
 import org.slf4j.Logger;
@@ -31,14 +31,14 @@ public class TwoFactorService {
 
 	private final StringRedisTemplate redis;
 	private final SecurityPolicyService policy;
-	private final MailService mailService;
+	private final MailSendPort mailService;
 	private final com.mugsun.boot.common.sms.SmsGateway smsService;
 	private final SecureRandom random = new SecureRandom();
 
 	@Value("${mugsun.captcha.show-code:false}")
 	private boolean showCode;
 
-	public TwoFactorService(StringRedisTemplate redis, SecurityPolicyService policy, MailService mailService,
+	public TwoFactorService(StringRedisTemplate redis, SecurityPolicyService policy, MailSendPort mailService,
 							com.mugsun.boot.common.sms.SmsGateway smsService) {
 		this.redis = redis;
 		this.policy = policy;

@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 
 /** sys_user.avatar 行级写入（SysUser 实体冻结未建模 avatar 列）；表名经 BizTables 带 schema，适配信创库 */
 @Component
-public class UserAvatarWriter {
+public class UserAvatarWriter implements com.mugsun.boot.system.spi.UserAvatarPort {
 
 	public void write(long userId, String avatar) {
 		String table = BizTables.of("sys_user");

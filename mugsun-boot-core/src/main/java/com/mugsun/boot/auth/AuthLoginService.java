@@ -1,7 +1,7 @@
 package com.mugsun.boot.auth;
 
 import cn.dev33.satoken.stp.StpUtil;
-import com.mugsun.boot.client.entity.SysClient;
+import com.mugsun.boot.client.spi.ClientPolicy;
 import com.mugsun.boot.common.constant.AuthConstants;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
@@ -66,7 +66,7 @@ public class AuthLoginService {
 	 * 账号+SM2 密文密码登录（人机校验已在调用方完成）。
 	 */
 	public Map<String, Object> loginByPassword(String username, String passwordCipher, String tenantIdRaw,
-												 SysClient client, HttpServletRequest request) {
+												 ClientPolicy client, HttpServletRequest request) {
 		if (username == null || username.isBlank()) {
 			throw new ServiceException("账号或密码错误。请核对账号和密码后再登录");
 		}
@@ -86,19 +86,19 @@ public class AuthLoginService {
 		}
 		if (user == null || rawPassword == null || !passwordEncoder.matches(rawPassword, user.getPassword())) {
 			loginLockService.recordFail(lockKey);
-			saveLoginLog(username, request, client.getClientId(), tenantId, 0, "账号或密码错误。请核对账号和密码后再登录", "password");
+			saveLoginLog(username, request, client.clientId(), tenantId, 0, "账号或密码错误。请核对账号和密码后再登录", "password");
 			throw new ServiceException("账号或密码错误。请核对账号和密码后再登录");
 		}
 		String tenantInvalid = tenantValidator.validate(tenantId);
 		if (tenantInvalid != null) {
-			saveLoginLog(username, request, client.getClientId(), tenantId, 0, tenantInvalid, "password");
+			saveLoginLog(username, request, client.clientId(), tenantId, 0, tenantInvalid, "password");
 			throw new ServiceException(tenantInvalid);
 		}
-		assertUserLoginable(user, username, request, client.getClientId());
+		assertUserLoginable(user, username, request, client.clientId());
 		loginLockService.clear(lockKey);
 		if (twoFactorService.isEnabled()) {
 			String[] challenge = twoFactorService.challenge(user.getId(), twoFactorContact(user));
-			saveLoginLog(username, request, client.getClientId(), user.getTenantId(), 1, "登录待二次验证", "password");
+			saveLoginLog(username, request, client.clientId(), user.getTenantId(), 1, "登录待二次验证", "password");
 			Map<String, Object> resp = new HashMap<>();
 			resp.put("twoFactorRequired", true);
 			resp.put("twoFactorToken", challenge[0]);
@@ -111,26 +111,26 @@ public class AuthLoginService {
 	}
 
 	/** 双因子二次校验通过后发 token */
-	public Map<String, Object> completeTwoFactor(String twoFactorToken, String code, SysClient client,
+	public Map<String, Object> completeTwoFactor(String twoFactorToken, String code, ClientPolicy client,
 												 HttpServletRequest request) {
 		Long userId = twoFactorService.verify(twoFactorToken, code);
 		SysUser user = TenantContext.ignore(() -> userMapper.selectOneById(userId));
-		assertUserLoginable(user, user.getUsername(), request, client.getClientId());
+		assertUserLoginable(user, user.getUsername(), request, client.clientId());
 		return issueToken(user, client, request, "双因子登录成功");
 	}
 
-	public Map<String, Object> issueToken(SysUser user, SysClient client, HttpServletRequest request, String logMsg) {
+	public Map<String, Object> issueToken(SysUser user, ClientPolicy client, HttpServletRequest request, String logMsg) {
 		String ip = request.getRemoteAddr();
 		StpUtil.login(user.getId(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
-			.setDeviceType(client.getClientId())
-			.setTimeout(client.getTokenTimeout() == null ? 2592000 : client.getTokenTimeout())
+			.setDeviceType(client.clientId())
+			.setTimeout(client.tokenTimeout() == null ? 2592000 : client.tokenTimeout())
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, ip)
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
 		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.getTenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
 			com.mugsun.boot.security.SecurityPolicyService.isMustChangePassword(user.getMustChangePassword()));
-		enforceMaxOnline(user.getId(), client.getMaxOnline());
-		saveLoginLog(user.getUsername(), request, client.getClientId(), user.getTenantId(), 1, logMsg, "password");
+		enforceMaxOnline(user.getId(), client.maxOnline());
+		saveLoginLog(user.getUsername(), request, client.clientId(), user.getTenantId(), 1, logMsg, "password");
 		return Map.of("token", StpUtil.getTokenValue());
 	}
 

@@ -1,19 +1,13 @@
 package com.mugsun.boot.system.service;
 
 import com.mugsun.boot.common.constant.OssConstants;
-import com.mugsun.boot.system.entity.SysAttach;
-import com.mugsun.boot.system.mapper.SysAttachMapper;
-import com.mugsun.boot.tenant.TenantContext;
-import com.mugsun.core.tool.exception.ServiceException;
-import com.mybatisflex.core.query.QueryWrapper;
+import com.mugsun.boot.system.spi.AttachPort;
+import com.mugsun.boot.system.spi.UserAvatarPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 头像绑定：把本人上传的公开图片设成头像。只读写数据库，不碰文件存储。
- * <p>和 {@link AvatarUploadService} 分开放：个人中心改头像只用到这一个类，不必为此带上文件存储；
- * 微服务版里文件存储在单独的服务上，登录这边照样能改头像。
- * 头像区的范围、头像对外地址的写法，上传和绑定共用，所以常量和判断也放在这里。
+ * 头像绑定：把本人上传的公开图片设成头像。零数据库直连，经 {@link AttachPort} 校验归属并经 {@link UserAvatarPort} 落库。
  */
 @Service
 public class AvatarBinder {
@@ -22,12 +16,12 @@ public class AvatarBinder {
 	/** 头像对外 URL 前缀（相对后端根，前端按其它接口同样的 baseURL 拼接） */
 	public static final String RAW_PREFIX = "/auth/avatar/raw/";
 
-	private final SysAttachMapper attachMapper;
-	private final UserAvatarWriter avatarWriter;
+	private final AttachPort attachPort;
+	private final UserAvatarPort avatarPort;
 
-	public AvatarBinder(SysAttachMapper attachMapper, UserAvatarWriter avatarWriter) {
-		this.attachMapper = attachMapper;
-		this.avatarWriter = avatarWriter;
+	public AvatarBinder(AttachPort attachPort, UserAvatarPort avatarPort) {
+		this.attachPort = attachPort;
+		this.avatarPort = avatarPort;
 	}
 
 	/**
@@ -37,39 +31,18 @@ public class AvatarBinder {
 	 */
 	@Transactional(rollbackFor = Exception.class)
 	public String bind(String avatar, long userId, String tenantId) {
-		String value = avatar == null ? "" : avatar.trim();
-		if (value.isEmpty() || value.length() > 255) {
-			throw invalid();
-		}
-		QueryWrapper query = QueryWrapper.create();
-		Long id = rawIdOf(value);
-		if (id != null) {
-			query.eq("id", id);
-		} else {
-			query.eq("url", value);
-		}
-		boolean scoped = tenantId != null && !TenantContext.ALL.equals(tenantId) && !TenantContext.IGNORE.equals(tenantId);
-		if (scoped) {
-			query.eq("tenant_id", tenantId);
-		}
-		SysAttach attach = attachMapper.selectOneByQuery(query);
-		if (attach == null || (scoped && !tenantId.equals(attach.getTenantId()))
-			|| attach.getCreateUser() == null || attach.getCreateUser() != userId
-			|| !OssConstants.ACCESS_PUBLIC.equals(attach.getAccess())) {
-			throw invalid();
-		}
-		String url = isAvatarArea(attach) ? RAW_PREFIX + attach.getId() : attach.getUrl();
-		avatarWriter.write(userId, url);
+		String url = attachPort.resolveBindableAvatarUrl(avatar, userId, tenantId);
+		avatarPort.write(userId, url);
 		return url;
 	}
 
 	/** 是不是头像区的附件：public 且位于 public/avatar/。匿名输出头像、绑定头像都按这个裁决 */
-	public static boolean isAvatarArea(SysAttach attach) {
-		return OssConstants.ACCESS_PUBLIC.equals(attach.getAccess()) && attach.getPath() != null
-			&& attach.getPath().startsWith(PATH_AVATAR) && !attach.getPath().contains("..");
+	public static boolean isAvatarArea(String access, String path) {
+		return OssConstants.ACCESS_PUBLIC.equals(access) && path != null
+			&& path.startsWith(PATH_AVATAR) && !path.contains("..");
 	}
 
-	static Long rawIdOf(String value) {
+	public static Long rawIdOf(String value) {
 		int idx = value.indexOf(RAW_PREFIX);
 		if (idx < 0) {
 			return null;
@@ -79,9 +52,5 @@ public class AvatarBinder {
 			return null;
 		}
 		return Long.valueOf(tail);
-	}
-
-	private static ServiceException invalid() {
-		return new ServiceException("头像只能使用你自己上传的公开图片。请重新上传头像后再保存");
 	}
 }

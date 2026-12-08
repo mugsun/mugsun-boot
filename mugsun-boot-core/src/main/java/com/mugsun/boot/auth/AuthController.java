@@ -140,7 +140,7 @@ public class AuthController {
 		if (username == null || username.isBlank()) {
 			throw new ServiceException("账号或密码错误。请核对账号和密码后再登录");
 		}
-		com.mugsun.boot.client.entity.SysClient client = clientService.loadClient(dto.getClientId());
+		com.mugsun.boot.client.spi.ClientPolicy client = clientService.loadClient(dto.getClientId());
 		// 行为验证码：按服务端解析的租户/客户端判定（全局开关 AND 租户开关，客户端开关不参与），需要时核销一次性 captchaToken
 		captchaGate.check(com.mugsun.boot.captcha.CaptchaGate.SCENE_LOGIN, client,
 			com.mugsun.boot.captcha.CaptchaGate.normalizeTenant(dto.getTenantId()), dto.getCaptchaToken(), request);
@@ -162,22 +162,22 @@ public class AuthController {
 		}
 		if (user == null || rawPassword == null || !passwordEncoder.matches(rawPassword, user.getPassword())) {
 			loginLockService.recordFail(lockKey);
-			authLoginService.saveLoginLog(username, request, client.getClientId(), tenantId, 0, "账号或密码错误。请核对账号和密码后再登录", "password");
+			authLoginService.saveLoginLog(username, request, client.clientId(), tenantId, 0, "账号或密码错误。请核对账号和密码后再登录", "password");
 			throw new ServiceException("账号或密码错误。请核对账号和密码后再登录");
 		}
 		// 租户生命周期校验后置（密码通过后才判定），避免「租户不存在/停用」成为租户枚举预言机
 		String tenantInvalid = tenantValidator.validate(tenantId);
 		if (tenantInvalid != null) {
-			authLoginService.saveLoginLog(username, request, client.getClientId(), tenantId, 0, tenantInvalid, "password");
+			authLoginService.saveLoginLog(username, request, client.clientId(), tenantId, 0, tenantInvalid, "password");
 			throw new ServiceException(tenantInvalid);
 		}
 		// 停用账号禁止登录（停用=封号语义，全通道统一）
-		assertUserLoginable(user, username, request, client.getClientId());
+		assertUserLoginable(user, username, request, client.clientId());
 		loginLockService.clear(lockKey);
 		// 双因子登录（默认关闭）：密码通过后下发二次验证码，暂不发 token
 		if (twoFactorService.isEnabled()) {
 			String[] challenge = twoFactorService.challenge(user.getId(), twoFactorContact(user));
-			authLoginService.saveLoginLog(username, request, client.getClientId(), user.getTenantId(), 1, "登录待二次验证", "password");
+			authLoginService.saveLoginLog(username, request, client.clientId(), user.getTenantId(), 1, "登录待二次验证", "password");
 			java.util.Map<String, Object> resp = new java.util.HashMap<>();
 			resp.put("twoFactorRequired", true);
 			resp.put("twoFactorToken", challenge[0]);
@@ -188,16 +188,16 @@ public class AuthController {
 		}
 		// 按 client 策略：令牌有效期 + 设备类型；登录 IP/UA 落终端扩展数据（在线用户展示用，机制不动仅补展示）
 		StpUtil.login(user.getId(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
-			.setDeviceType(client.getClientId())
-			.setTimeout(client.getTokenTimeout() == null ? 2592000 : client.getTokenTimeout())
+			.setDeviceType(client.clientId())
+			.setTimeout(client.tokenTimeout() == null ? 2592000 : client.tokenTimeout())
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, ip)
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
 		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.getTenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
 			SecurityPolicyService.isMustChangePassword(user.getMustChangePassword()));
 		// 按 client 策略：单账号最大在线终端数（超出踢最旧）
-		enforceMaxOnline(user.getId(), client.getMaxOnline());
-		authLoginService.saveLoginLog(username, request, client.getClientId(), user.getTenantId(), 1, "登录成功", "password");
+		enforceMaxOnline(user.getId(), client.maxOnline());
+		authLoginService.saveLoginLog(username, request, client.clientId(), user.getTenantId(), 1, "登录成功", "password");
 		return R.data(Map.of("token", StpUtil.getTokenValue()));
 	}
 

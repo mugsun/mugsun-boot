@@ -29,7 +29,7 @@ import java.util.Map;
  * <p>渲染收编统一渲染器 {@link NotifyTemplateRenderer}（缺参 fail-fast，取代原"未提供占位静默清除"）。
  */
 @Service
-public class MessageService {
+public class MessageService implements com.mugsun.boot.message.spi.MessageSendPort {
 
 	private static final Logger log = LoggerFactory.getLogger(MessageService.class);
 

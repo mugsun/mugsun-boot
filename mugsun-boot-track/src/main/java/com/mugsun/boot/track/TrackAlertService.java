@@ -2,7 +2,7 @@ package com.mugsun.boot.track;
 
 import com.mugsun.boot.common.constant.RoleConstants;
 import com.mugsun.boot.common.constant.TrackConstants;
-import com.mugsun.boot.message.MessageService;
+import com.mugsun.boot.message.spi.MessageSendPort;
 import com.mugsun.boot.system.entity.SysRole;
 import com.mugsun.boot.system.entity.SysUser;
 import com.mugsun.boot.system.entity.SysUserRole;
@@ -55,13 +55,13 @@ public class TrackAlertService {
 
 	private final TrackAppService appService;
 	private final StringRedisTemplate redis;
-	private final MessageService messageService;
+	private final MessageSendPort messageService;
 	private final SysRoleMapper roleMapper;
 	private final SysUserRoleMapper userRoleMapper;
 	private final SysUserMapper userMapper;
 	private final MeterRegistry registry;
 
-	public TrackAlertService(TrackAppService appService, StringRedisTemplate redis, MessageService messageService,
+	public TrackAlertService(TrackAppService appService, StringRedisTemplate redis, MessageSendPort messageService,
 							 SysRoleMapper roleMapper, SysUserRoleMapper userRoleMapper, SysUserMapper userMapper,
 							 MeterRegistry registry) {
 		this.appService = appService;

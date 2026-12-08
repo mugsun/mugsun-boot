@@ -1,7 +1,7 @@
 package com.mugsun.boot.captcha;
 
 import com.mugsun.boot.client.ClientService;
-import com.mugsun.boot.client.entity.SysClient;
+import com.mugsun.boot.client.spi.ClientPolicy;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.tenant.TenantValidator;
@@ -54,7 +54,7 @@ public class CaptchaGate {
 		return SCENE_SMS.equals(scene) ? NO_TENANT : normalizeTenant(tenantId);
 	}
 
-	public SysClient resolveClient(String clientId) {
+	public ClientPolicy resolveClient(String clientId) {
 		return clientService.loadClient(clientId == null ? null : clientId.trim());
 	}
 
@@ -65,7 +65,7 @@ public class CaptchaGate {
 	 *   <li>其它场景：clientId 由请求方自选、无法可信解析，客户端开关（sys_client.captcha_enabled）不参与，只有租户开关（平台超管）可以关</li>
 	 * </ul>
 	 */
-	public boolean required(String scene, SysClient client, String tenantId) {
+	public boolean required(String scene, ClientPolicy client, String tenantId) {
 		if (!props.isEnabled()) {
 			return false;
 		}
@@ -150,11 +150,11 @@ public class CaptchaGate {
 	}
 
 	/** 滑块模式下的业务前置校验；不需要验证码时直接放行 */
-	public void check(String scene, SysClient client, String tenantId, String captchaToken, HttpServletRequest request) {
+	public void check(String scene, ClientPolicy client, String tenantId, String captchaToken, HttpServletRequest request) {
 		if (!required(scene, client, tenantId)) {
 			return;
 		}
-		slider.consume(captchaToken, scene, client.getClientId(), effectiveTenant(scene, tenantId),
+		slider.consume(captchaToken, scene, client.clientId(), effectiveTenant(scene, tenantId),
 			ClientIpResolver.clientIp(request), request == null ? null : request.getHeader("User-Agent"));
 	}
 }
