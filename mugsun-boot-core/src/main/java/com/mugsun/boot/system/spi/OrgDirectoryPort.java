@@ -30,4 +30,25 @@ public interface OrgDirectoryPort {
 
 	/** 查指定租户下启用状态的管理员（role_code=admin）用户 ID 列表 */
 	List<Long> findActiveAdminUserIds(String tenantId);
+
+	/** 按角色编码查归属用户 ID 列表（tenantId 为 null 时跨租户查询） */
+	List<Long> findUserIdsByRole(String roleCode, String tenantId);
+
+	/** 按部门 ID 查归属用户 ID 列表（tenantId 为 null 时跨租户查询） */
+	List<Long> findUserIdsByDept(Long deptId, String tenantId);
+
+	/** 按岗位 ID 查归属用户 ID 列表（tenantId 为 null 时跨租户查询） */
+	List<Long> findUserIdsByPost(Long postId, String tenantId);
+
+	/** 查某用户所在部门的负责人 ID 列表 */
+	List<Long> findDeptLeaderIdsByUser(Long userId);
+
+	/** 判断指定用户是否属于指定租户且未删除 */
+	boolean existsUserInTenant(Long userId, String tenantId);
+
+	/** 查指定租户下全部未删除用户 ID 列表 */
+	List<Long> findUserIdsByTenant(String tenantId);
+
+	/** 按用户 ID 集合批量查登录账号名（username，忽略租户过滤） */
+	Map<Long, String> findUsernamesByIds(Collection<Long> userIds);
 }

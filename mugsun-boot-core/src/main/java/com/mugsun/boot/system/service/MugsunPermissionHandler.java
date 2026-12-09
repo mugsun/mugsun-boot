@@ -1,8 +1,7 @@
 package com.mugsun.boot.system.service;
 
 import cn.dev33.satoken.stp.StpUtil;
-import com.mugsun.boot.config.BizTables;
-import com.mybatisflex.core.row.Db;
+import com.mugsun.boot.security.spi.PermissionLookupPort;
 import org.dromara.warm.flow.core.handler.PermissionHandler;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +12,7 @@ import java.util.List;
 /**
  * warm-flow 办理人权限处理器（单例 @Component，引擎自动装配）：
  * <ul><li>{@link #getHandler()}：当前操作人唯一标识（用户 id）</li>
- * <li>{@link #permissions()}：当前用户可匹配的办理标识集（用户 id + 角色码，兼容旧流程裸角色码办理人）</li>
+ * <li>{@link #permissions()}：当前用户可匹配的办理标识集（用户 id + 角色码，经 {@link PermissionLookupPort} 获取，零跨库 SQL）</li>
  * <li>{@link #convertPermissions}：落 flow_user 前把 role:/dept:/post:/user: 前缀解析成用户 id（上下文无关部分）；
  * 发起人/部门负责人占位交 assignment 监听器解析</li></ul>
  */
@@ -21,9 +20,11 @@ import java.util.List;
 public class MugsunPermissionHandler implements PermissionHandler {
 
 	private final HandlerSelectService selectService;
+	private final PermissionLookupPort permissionLookup;
 
-	public MugsunPermissionHandler(HandlerSelectService selectService) {
+	public MugsunPermissionHandler(HandlerSelectService selectService, PermissionLookupPort permissionLookup) {
 		this.selectService = selectService;
+		this.permissionLookup = permissionLookup;
 	}
 
 	@Override
@@ -38,11 +39,7 @@ public class MugsunPermissionHandler implements PermissionHandler {
 		}
 		List<String> flags = new ArrayList<>();
 		flags.add(StpUtil.getLoginIdAsString());
-		Db.selectListBySql(
-			"select r.role_code as \"rc\" from " + BizTables.of("sys_user_role") + " ur "
-				+ "join " + BizTables.of("sys_role") + " r on r.id = ur.role_id and r.is_deleted = 0 "
-				+ "where ur.user_id = ? and ur.is_deleted = 0", StpUtil.getLoginIdAsLong())
-			.forEach(row -> flags.add(row.getString("rc")));
+		flags.addAll(permissionLookup.findRoles(StpUtil.getLoginIdAsLong()));
 		return flags;
 	}
 

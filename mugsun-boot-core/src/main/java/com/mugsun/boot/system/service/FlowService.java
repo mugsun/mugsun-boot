@@ -6,7 +6,10 @@ import com.mugsun.boot.common.constant.FlowConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
+import com.mugsun.boot.security.spi.PermissionLookupPort;
+import com.mugsun.boot.system.spi.FormSchemaSnapshot;
 import com.mugsun.boot.system.spi.OrgDirectoryPort;
+import com.mugsun.boot.system.spi.SystemAnalyticsPort;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
@@ -55,30 +58,19 @@ public class FlowService {
 	private final HandlerSelectService selectService;
 	private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 	private final OrgDirectoryPort orgDirectory;
+	private final PermissionLookupPort permissionLookup;
+	private final SystemAnalyticsPort analyticsPort;
 	private final LockTemplate lockTemplate;
 
-	/**
-	 * 金仓：裸名 {@code sys_*} 会命中 SYS_CATALOG，裸 SQL 须 schema 限定业务表。
-	 */
-	@Value("${mugsun.db.default-schema:}")
-	private String defaultDbSchema;
-
 	public FlowService(HandlerSelectService selectService, com.fasterxml.jackson.databind.ObjectMapper objectMapper,
-			OrgDirectoryPort orgDirectory, LockTemplate lockTemplate) {
+			OrgDirectoryPort orgDirectory, PermissionLookupPort permissionLookup,
+			SystemAnalyticsPort analyticsPort, LockTemplate lockTemplate) {
 		this.selectService = selectService;
 		this.objectMapper = objectMapper;
 		this.orgDirectory = orgDirectory;
+		this.permissionLookup = permissionLookup;
+		this.analyticsPort = analyticsPort;
 		this.lockTemplate = lockTemplate;
-	}
-
-	/** 业务表名（可带 default-schema；金仓裸 sys_* 会进 SYS_CATALOG） */
-	private String bizTable(String table) {
-		return StringUtils.hasText(defaultDbSchema) ? defaultDbSchema + "." + table : table;
-	}
-
-	/** 业务 sys_user 表名（可带 schema） */
-	private String sysUserTable() {
-		return bizTable("sys_user");
 	}
 
 	// ==================== 列表读取 ====================
@@ -138,11 +130,12 @@ public class FlowService {
 	public List<Row> todoOf(long userId) {
 		List<String> flags = userFlags(userId);
 		String in = flags.stream().map(f -> "?").collect(Collectors.joining(","));
-		String tenantSql = tenantPredicate();
-		List<Object> args = new ArrayList<>(flags);
-		if (tenantSql != null) {
-			args.add(com.mugsun.boot.tenant.TenantContext.current());
+		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
+		if (tc.empty()) {
+			return List.of();
 		}
+		List<Object> args = new ArrayList<>(flags);
+		args.addAll(tc.params());
 		return Db.selectListBySql(
 			"select t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_code as \"nodeCode\", "
 				+ "t.node_name as \"nodeName\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
@@ -152,19 +145,20 @@ public class FlowService {
 				+ "join flow_instance i on i.id = t.instance_id "
 				+ "join flow_definition d on d.id = t.definition_id "
 				+ "where coalesce(t.del_flag, '0') <> '1' and u.processed_by in (" + in + ") "
-				+ (tenantSql == null ? "" : "and " + tenantSql + " ")
+				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
 				+ "order by t.id desc",
 			args.toArray());
 	}
 
 	/** 我的抄送：应用层 flow_user type='C'（associated = 实例 id）；实例按发起人租户隔离 */
 	public List<Row> myCopy() {
-		String tenantSql = tenantPredicate();
+		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
+		if (tc.empty()) {
+			return List.of();
+		}
 		List<Object> args = new ArrayList<>();
 		args.add(StpUtil.getLoginIdAsString());
-		if (tenantSql != null) {
-			args.add(com.mugsun.boot.tenant.TenantContext.current());
-		}
+		args.addAll(tc.params());
 		return Db.selectListBySql(
 			"select i.id as \"instanceId\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
 				+ "d.flow_name as \"flowName\", u.create_time as \"createTime\" "
@@ -172,7 +166,7 @@ public class FlowService {
 				+ "join flow_instance i on i.id = u.associated "
 				+ "join flow_definition d on d.id = i.definition_id "
 				+ "where u.type = '" + USER_TYPE_COPY + "' and coalesce(u.del_flag,'0') <> '1' and u.processed_by = ? "
-				+ (tenantSql == null ? "" : "and " + tenantSql + " ")
+				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
 				+ "order by u.id desc", args.toArray());
 	}
 
@@ -264,12 +258,13 @@ public class FlowService {
 
 	/** 已办：当前用户办理过的流程（按实例去重取最近一次办理；实例按发起人租户隔离） */
 	public List<Row> myDone() {
-		String tenantSql = tenantPredicate();
+		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
+		if (tc.empty()) {
+			return List.of();
+		}
 		List<Object> args = new ArrayList<>();
 		args.add(StpUtil.getLoginIdAsString());
-		if (tenantSql != null) {
-			args.add(com.mugsun.boot.tenant.TenantContext.current());
-		}
+		args.addAll(tc.params());
 		return Db.selectListBySql(
 			"select h.instance_id as \"instanceId\", i.business_id as \"businessId\", "
 				+ "(array_agg(h.node_name order by h.create_time desc))[1] as \"nodeName\", "
@@ -279,7 +274,7 @@ public class FlowService {
 				+ "from flow_his_task h join flow_instance i on i.id = h.instance_id "
 				+ "join flow_definition d on d.id = i.definition_id "
 				+ "where h.approver = ? and h.node_type = 1 and coalesce(h.del_flag,'0') <> '1' "
-				+ (tenantSql == null ? "" : "and " + tenantSql + " ")
+				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
 				+ "group by h.instance_id, i.business_id, i.flow_status, d.flow_name "
 				+ "order by max(h.create_time) desc", args.toArray());
 	}
@@ -298,11 +293,14 @@ public class FlowService {
 				+ "i.create_time as \"createTime\" "
 				+ "from flow_instance i join flow_definition d on d.id = i.definition_id "
 				+ "where coalesce(i.del_flag, '0') <> '1' and i.flow_status = '1' ");
+		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
+		if (tc.empty()) {
+			return List.of();
+		}
 		List<Object> args = new ArrayList<>();
-		String tenantSql = tenantPredicate();
-		if (tenantSql != null) {
-			sql.append("and ").append(tenantSql).append(' ');
-			args.add(com.mugsun.boot.tenant.TenantContext.current());
+		if (!tc.sql().isEmpty()) {
+			sql.append("and ").append(tc.sql()).append(' ');
+			args.addAll(tc.params());
 		}
 		if (instanceId != null && !instanceId.isBlank()) {
 			sql.append("and i.id = ? ");
@@ -358,11 +356,12 @@ public class FlowService {
 	public List<Row> claimList() {
 		List<String> flags = userFlags();
 		String in = flags.stream().map(f -> "?").collect(Collectors.joining(","));
-		String tenantSql = tenantPredicate();
-		List<Object> args = new ArrayList<>(flags);
-		if (tenantSql != null) {
-			args.add(com.mugsun.boot.tenant.TenantContext.current());
+		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
+		if (tc.empty()) {
+			return List.of();
 		}
+		List<Object> args = new ArrayList<>(flags);
+		args.addAll(tc.params());
 		return Db.selectListBySql(
 			"select distinct t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_name as \"nodeName\", "
 				+ "i.business_id as \"businessId\", d.flow_name as \"flowName\", t.create_time as \"createTime\" "
@@ -373,7 +372,7 @@ public class FlowService {
 				+ "where coalesce(t.del_flag, '0') <> '1' and i.flow_status = '1' and u.processed_by in (" + in + ") "
 				+ "and (select count(distinct u2.processed_by) from flow_user u2 "
 				+ "where u2.associated = t.id and u2.type in ('1','2','3') and coalesce(u2.del_flag, '0') <> '1') > 1 "
-				+ (tenantSql == null ? "" : "and " + tenantSql + " ")
+				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
 				+ "order by t.id desc",
 			args.toArray());
 	}
@@ -578,16 +577,17 @@ public class FlowService {
 	 * 发起人撤回以后自己没有待办可以处理，得让他能用原来的单号重新提交。
 	 */
 	private void assertBusinessNotRunning(String flowCode, String businessId) {
-		String tenant = starterTenant();
-		List<Object> args = new ArrayList<>(List.of(businessId, flowCode));
-		if (tenant != null) {
-			args.add(tenant);
+		TenantClause tc = tenantClause(starterTenant());
+		if (tc.empty()) {
+			return;
 		}
+		List<Object> args = new ArrayList<>(List.of(businessId, flowCode));
+		args.addAll(tc.params());
 		Row row = firstRow("select i.id from flow_instance i "
 			+ "join flow_definition d on d.id = i.definition_id "
 			+ "where i.business_id = ? and d.flow_code = ? and coalesce(i.del_flag,'0') <> '1' "
 			+ "and i.flow_status not in ('4','5','6','8','10')"
-			+ (tenant == null ? "" : " and " + creatorInTenantSql())
+			+ (tc.sql().isEmpty() ? "" : " and " + tc.sql())
 			+ DbDialects.current().limitOne(),
 			args.toArray());
 		if (row != null) {
@@ -669,19 +669,16 @@ public class FlowService {
 		if (tenant == null) {
 			tenant = TenantConstants.DEFAULT_TENANT_ID;
 		}
-		Row form = firstRow("select name as \"n\", form_schema as \"s\", form_option as \"o\" "
-			+ "from " + bizTable("sys_form") + " where form_key = ? and is_deleted = 0 and status = 1"
-			+ " and tenant_id in (?, ?) order by case when tenant_id = ? then 0 else 1 end",
-			formKey, tenant, TenantConstants.DEFAULT_TENANT_ID, tenant);
-		if (form == null || form.getString("s") == null) {
+		FormSchemaSnapshot form = analyticsPort.findActiveForm(formKey, tenant);
+		if (form == null || form.schema() == null) {
 			r.put("hasForm", false);
 			return r;
 		}
 		r.put("hasForm", true);
 		r.put("formKey", formKey);
-		r.put("formName", form.getString("n"));
-		r.put("schema", form.getString("s"));
-		r.put("option", form.getString("o"));
+		r.put("formName", form.name());
+		r.put("schema", form.schema());
+		r.put("option", form.option());
 		r.put("data", data == null ? Map.of() : data);
 		r.put("fieldPerms", fieldPerms == null ? Map.of() : fieldPerms);
 		return r;
@@ -890,12 +887,7 @@ public class FlowService {
 			if (h == null || !h.matches("^\\d+$")) {
 				continue;
 			}
-			boolean inTenant = !Db.selectListBySql(
-				"select 1 from " + sysUserTable() + " where " + DbDialects.current().castVarchar("id")
-					+ " = ? and tenant_id = ? and is_deleted = 0"
-					+ DbDialects.current().limitOne(),
-				h, tenant).isEmpty();
-			if (!inTenant) {
+			if (!orgDirectory.existsUserInTenant(Long.valueOf(h), tenant)) {
 				throw new ServiceException("有办理人不存在，或不属于当前租户。请重新选择后再提交");
 			}
 		}
@@ -960,11 +952,9 @@ public class FlowService {
 		if (tenant == null) {
 			return;
 		}
-		boolean inTenant = !Db.selectListBySql(
-			"select 1 from " + sysUserTable() + " where " + DbDialects.current().castVarchar("id")
-				+ " = ? and tenant_id = ? and is_deleted = 0"
-				+ DbDialects.current().limitOne(),
-			ins.getCreateBy(), tenant).isEmpty();
+		String createBy = ins.getCreateBy();
+		boolean inTenant = createBy != null && createBy.matches("^\\d+$")
+			&& orgDirectory.existsUserInTenant(Long.valueOf(createBy), tenant);
 		if (!inTenant) {
 			throw new ServiceException("流程实例不存在。请刷新列表，核对单号后再看");
 		}
@@ -981,20 +971,21 @@ public class FlowService {
 		return task;
 	}
 
-	/** 实例租户过滤 SQL 片段（my-* 列表用）：发起人属当前租户；超管「查看全部」返回 null 不加条件 */
-	private String tenantPredicate() {
-		String tenant = com.mugsun.boot.tenant.TenantContext.current();
-		if (tenant == null) {
-			return null;
-		}
-		return creatorInTenantSql();
+	private record TenantClause(String sql, List<String> params, boolean empty) {
 	}
 
-	/** 「发起人属于某个租户」的 SQL 片段，租户号由调用方作为参数传入 */
-	private String creatorInTenantSql() {
-		// 子查询列必须表别名限定：金仓/PG 在多表 JOIN 下裸 id 会报「字段关联不明确」
-		return "i.create_by in (select " + DbDialects.current().castVarchar("su.id") + " from " + sysUserTable()
-			+ " su where su.tenant_id = ? and su.is_deleted = 0)";
+	/** 经组织目录端口展开租户成员集合，生成纯流程表谓词，彻底消除对 sys_user 的跨库子查询 */
+	private TenantClause tenantClause(String tenant) {
+		if (tenant == null || tenant.isBlank()) {
+			return new TenantClause("", List.of(), false);
+		}
+		List<Long> userIds = orgDirectory.findUserIdsByTenant(tenant);
+		if (userIds.isEmpty()) {
+			return new TenantClause("1 = 0", List.of(), true);
+		}
+		List<String> strIds = userIds.stream().map(String::valueOf).toList();
+		String placeholders = strIds.stream().map(x -> "?").collect(Collectors.joining(","));
+		return new TenantClause("i.create_by in (" + placeholders + ")", strIds, false);
 	}
 
 	/** 引擎办理参数基座：当前办理人 + 权限标识集（ignore 默认 false → 引擎校验办理权限） */
@@ -1011,14 +1002,9 @@ public class FlowService {
 		return userFlags(StpUtil.getLoginIdAsLong());
 	}
 
-	/** 指定用户的办理人标识集合：角色码 + 用户 id（登录编号就是用户 id，所以和按登录态取的是同一串） */
+	/** 指定用户的办理人标识集合：角色码 + 用户 id（经权限端口获取，零跨库 SQL） */
 	private List<String> userFlags(long userId) {
-		List<String> flags = new ArrayList<>();
-		Db.selectListBySql(
-			"select r.role_code as \"roleCode\" from " + bizTable("sys_user_role") + " ur "
-				+ "join " + bizTable("sys_role") + " r on r.id = ur.role_id "
-				+ "where ur.user_id = ? and ur.is_deleted = 0", userId)
-			.forEach(row -> flags.add(String.valueOf(row.getString("roleCode"))));
+		List<String> flags = new ArrayList<>(permissionLookup.findRoles(userId));
 		flags.add(String.valueOf(userId));
 		return flags;
 	}

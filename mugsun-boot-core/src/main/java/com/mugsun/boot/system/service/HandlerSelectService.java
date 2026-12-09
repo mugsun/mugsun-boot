@@ -2,13 +2,14 @@ package com.mugsun.boot.system.service;
 
 import com.mugsun.boot.common.constant.FlowConstants;
 import com.mugsun.boot.common.constant.RoleConstants;
-import com.mugsun.boot.config.BizTables;
-import com.mybatisflex.core.row.Db;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
+import com.mugsun.boot.system.spi.UserProfile;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -16,9 +17,16 @@ import java.util.Set;
  * 解析、合并成实际用户 id 集；并提供发起人部门负责人、兜底超管等派生查询。
  * <p>上下文无关的前缀在 PermissionHandler.convertPermissions 落库前解析；需实例上下文的占位
  * （发起人/部门负责人）在 assignment 监听器解析。
+ * <p>全量组织查询经 {@link OrgDirectoryPort} 完成，流程服务不直连系统用户/角色/部门表，支持物理分库。
  */
 @Service
 public class HandlerSelectService {
+
+	private final OrgDirectoryPort orgDirectory;
+
+	public HandlerSelectService(OrgDirectoryPort orgDirectory) {
+		this.orgDirectory = orgDirectory;
+	}
 
 	/** 静态前缀解析：role:/dept:/post:/user: → 用户 id；占位符与裸值原样透传（交监听器/引擎） */
 	public List<String> resolveStatic(List<String> flags) {
@@ -49,51 +57,36 @@ public class HandlerSelectService {
 	/** 某角色码下全部用户 id（按当前租户收口：角色码跨租户同名，候选人解析不得跨租户派单） */
 	public List<String> byRole(String roleCode) {
 		String tenant = com.mugsun.boot.tenant.TenantContext.current();
-		if (tenant == null) {
-			return column("select u.id as \"v\" from " + BizTables.of("sys_user") + " u "
-				+ "join " + BizTables.of("sys_user_role") + " ur on ur.user_id = u.id and ur.is_deleted = 0 "
-				+ "join " + BizTables.of("sys_role") + " r on r.id = ur.role_id and r.is_deleted = 0 "
-				+ "where r.role_code = ? and u.is_deleted = 0", roleCode);
-		}
-		return column("select u.id as \"v\" from " + BizTables.of("sys_user") + " u "
-			+ "join " + BizTables.of("sys_user_role") + " ur on ur.user_id = u.id and ur.is_deleted = 0 "
-			+ "join " + BizTables.of("sys_role") + " r on r.id = ur.role_id and r.is_deleted = 0 "
-			+ "where r.role_code = ? and u.is_deleted = 0 and u.tenant_id = '" + tenantSql(tenant) + "'", roleCode);
+		return orgDirectory.findUserIdsByRole(roleCode, tenant).stream().map(String::valueOf).toList();
 	}
 
 	/** 某部门下全部用户 id（按当前租户收口） */
 	public List<String> byDept(String deptId) {
-		String tenant = com.mugsun.boot.tenant.TenantContext.current();
-		if (tenant == null) {
-			return column("select id as \"v\" from " + BizTables.of("sys_user") + " where dept_id = ? and is_deleted = 0", asLong(deptId));
+		Long id = asLong(deptId);
+		if (id < 0) {
+			return List.of();
 		}
-		return column("select id as \"v\" from " + BizTables.of("sys_user") + " where dept_id = ? and is_deleted = 0 and tenant_id = '"
-			+ tenantSql(tenant) + "'", asLong(deptId));
+		String tenant = com.mugsun.boot.tenant.TenantContext.current();
+		return orgDirectory.findUserIdsByDept(id, tenant).stream().map(String::valueOf).toList();
 	}
 
 	/** 某岗位下全部用户 id（按当前租户收口） */
 	public List<String> byPost(String postId) {
+		Long id = asLong(postId);
+		if (id < 0) {
+			return List.of();
+		}
 		String tenant = com.mugsun.boot.tenant.TenantContext.current();
-		if (tenant == null) {
-			return column("select id as \"v\" from " + BizTables.of("sys_user") + " where post_id = ? and is_deleted = 0", asLong(postId));
-		}
-		return column("select id as \"v\" from " + BizTables.of("sys_user") + " where post_id = ? and is_deleted = 0 and tenant_id = '"
-			+ tenantSql(tenant) + "'", asLong(postId));
-	}
-
-	/** 租户号转义（仅容许字母数字，防注入；租户号由服务端会话解析非用户输入） */
-	private String tenantSql(String tenant) {
-		if (!tenant.matches("^[A-Za-z0-9]+$")) {
-			throw new IllegalStateException("非法租户号");
-		}
-		return tenant;
+		return orgDirectory.findUserIdsByPost(id, tenant).stream().map(String::valueOf).toList();
 	}
 
 	/** 某用户所在部门的负责人 id（sys_dept.leader_id） */
 	public List<String> deptLeaderByUser(String userId) {
-		return column("select d.leader_id as \"v\" from " + BizTables.of("sys_user") + " u "
-			+ "join " + BizTables.of("sys_dept") + " d on d.id = u.dept_id and d.is_deleted = 0 "
-			+ "where u.id = ? and u.is_deleted = 0 and d.leader_id is not null", asLong(userId));
+		Long id = asLong(userId);
+		if (id < 0) {
+			return List.of();
+		}
+		return orgDirectory.findDeptLeaderIdsByUser(id).stream().map(String::valueOf).toList();
 	}
 
 	/**
@@ -104,9 +97,12 @@ public class HandlerSelectService {
 		if (userId == null || userId.isBlank()) {
 			return null;
 		}
-		List<String> tenants = column("select tenant_id as \"v\" from " + BizTables.of("sys_user")
-			+ " where id = ? and is_deleted = 0", asLong(userId));
-		return tenants.isEmpty() ? null : tenants.get(0).trim();
+		Long id = asLong(userId);
+		if (id < 0) {
+			return null;
+		}
+		UserProfile profile = orgDirectory.findUserById(id);
+		return profile == null || profile.tenantId() == null ? null : profile.tenantId().trim();
 	}
 
 	/** 兜底办理人：超管用户 id 集（空候选/审批人==发起人时用，fail-closed） */
@@ -147,35 +143,36 @@ public class HandlerSelectService {
 		return new ArrayList<>(resolved);
 	}
 
-	/** 用户 id 集 → 显示用 [{id, name}]；非用户标识（哨兵/旧角色码）name 回退为标识本身 */
-	public List<java.util.Map<String, Object>> usernames(List<String> userIds) {
-		List<java.util.Map<String, Object>> result = new ArrayList<>();
+	/** 用户 id 集 → 显示用 [{id, name}]；一次批量查端口避免 N+1；非用户标识回退为标识本身 */
+	public List<Map<String, Object>> usernames(List<String> userIds) {
+		if (userIds == null || userIds.isEmpty()) {
+			return List.of();
+		}
+		Set<Long> numericIds = new LinkedHashSet<>();
+		for (String id : userIds) {
+			if (id != null && !id.isEmpty() && id.chars().allMatch(Character::isDigit)) {
+				numericIds.add(Long.valueOf(id));
+			}
+		}
+		Map<Long, String> names = numericIds.isEmpty() ? Map.of() : orgDirectory.findUsernamesByIds(numericIds);
+		List<Map<String, Object>> result = new ArrayList<>(userIds.size());
 		for (String id : userIds) {
 			String name = id;
-			if (id != null && id.chars().allMatch(Character::isDigit)) {
-				List<String> n = column("select username as \"v\" from " + BizTables.of("sys_user")
-					+ " where id = ? and is_deleted = 0", asLong(id));
-				if (!n.isEmpty()) {
-					name = n.get(0);
+			if (id != null && !id.isEmpty() && id.chars().allMatch(Character::isDigit)) {
+				String found = names.get(Long.valueOf(id));
+				if (found != null && !found.isBlank()) {
+					name = found;
 				}
 			}
-			result.add(java.util.Map.of("id", id, "name", name));
+			result.add(Map.of("id", id, "name", name));
 		}
 		return result;
 	}
 
-	private List<String> column(String sql, Object arg) {
-		List<String> list = new ArrayList<>();
-		Db.selectListBySql(sql, arg).forEach(row -> {
-			String v = row.getString("v");
-			if (v != null && !v.isBlank()) {
-				list.add(v);
-			}
-		});
-		return list;
-	}
-
 	private Long asLong(String s) {
+		if (s == null || s.isBlank()) {
+			return -1L;
+		}
 		try {
 			return Long.valueOf(s.trim());
 		} catch (NumberFormatException e) {

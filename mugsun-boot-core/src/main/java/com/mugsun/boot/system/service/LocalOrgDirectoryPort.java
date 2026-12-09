@@ -1,6 +1,7 @@
 package com.mugsun.boot.system.service;
 
 import com.mugsun.boot.common.constant.RoleConstants;
+import com.mugsun.boot.config.BizTables;
 import com.mugsun.boot.system.entity.SysDept;
 import com.mugsun.boot.system.entity.SysRole;
 import com.mugsun.boot.system.entity.SysUser;
@@ -14,6 +15,8 @@ import com.mugsun.boot.system.spi.UserOption;
 import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.row.Db;
+import com.mybatisflex.core.row.Row;
 import org.springframework.stereotype.Service;
 
 import java.util.Collection;
@@ -122,6 +125,101 @@ public class LocalOrgDirectoryPort implements OrgDirectoryPort {
 			return userMapper.selectListByQuery(QueryWrapper.create().in("id", userIds).eq("status", 1))
 				.stream().map(SysUser::getId).toList();
 		});
+	}
+
+	@Override
+	public List<Long> findUserIdsByRole(String roleCode, String tenantId) {
+		if (roleCode == null || roleCode.isBlank()) {
+			return List.of();
+		}
+		List<Row> rows = tenantId == null || tenantId.isBlank()
+			? Db.selectListBySql("select u.id as \"v\" from " + BizTables.of("sys_user") + " u "
+				+ "join " + BizTables.of("sys_user_role") + " ur on ur.user_id = u.id and ur.is_deleted = 0 "
+				+ "join " + BizTables.of("sys_role") + " r on r.id = ur.role_id and r.is_deleted = 0 "
+				+ "where r.role_code = ? and u.is_deleted = 0", roleCode)
+			: Db.selectListBySql("select u.id as \"v\" from " + BizTables.of("sys_user") + " u "
+				+ "join " + BizTables.of("sys_user_role") + " ur on ur.user_id = u.id and ur.is_deleted = 0 "
+				+ "join " + BizTables.of("sys_role") + " r on r.id = ur.role_id and r.is_deleted = 0 "
+				+ "where r.role_code = ? and u.is_deleted = 0 and u.tenant_id = ?", roleCode, tenantId);
+		return extractLongIds(rows);
+	}
+
+	@Override
+	public List<Long> findUserIdsByDept(Long deptId, String tenantId) {
+		if (deptId == null) {
+			return List.of();
+		}
+		List<Row> rows = tenantId == null || tenantId.isBlank()
+			? Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
+				+ " where dept_id = ? and is_deleted = 0", deptId)
+			: Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
+				+ " where dept_id = ? and is_deleted = 0 and tenant_id = ?", deptId, tenantId);
+		return extractLongIds(rows);
+	}
+
+	@Override
+	public List<Long> findUserIdsByPost(Long postId, String tenantId) {
+		if (postId == null) {
+			return List.of();
+		}
+		List<Row> rows = tenantId == null || tenantId.isBlank()
+			? Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
+				+ " where post_id = ? and is_deleted = 0", postId)
+			: Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
+				+ " where post_id = ? and is_deleted = 0 and tenant_id = ?", postId, tenantId);
+		return extractLongIds(rows);
+	}
+
+	@Override
+	public List<Long> findDeptLeaderIdsByUser(Long userId) {
+		if (userId == null) {
+			return List.of();
+		}
+		List<Row> rows = Db.selectListBySql("select d.leader_id as \"v\" from " + BizTables.of("sys_user") + " u "
+			+ "join " + BizTables.of("sys_dept") + " d on d.id = u.dept_id and d.is_deleted = 0 "
+			+ "where u.id = ? and u.is_deleted = 0 and d.leader_id is not null", userId);
+		return extractLongIds(rows);
+	}
+
+	@Override
+	public boolean existsUserInTenant(Long userId, String tenantId) {
+		if (userId == null || tenantId == null || tenantId.isBlank()) {
+			return false;
+		}
+		return TenantContext.ignore(() -> userMapper.selectCountByQuery(
+			QueryWrapper.create().eq("id", userId).eq("tenant_id", tenantId))) > 0;
+	}
+
+	@Override
+	public List<Long> findUserIdsByTenant(String tenantId) {
+		if (tenantId == null || tenantId.isBlank()) {
+			return List.of();
+		}
+		return TenantContext.ignore(() -> userMapper.selectListByQuery(
+				QueryWrapper.create().select("id").eq("tenant_id", tenantId))
+			.stream().map(SysUser::getId).toList());
+	}
+
+	@Override
+	public Map<Long, String> findUsernamesByIds(Collection<Long> userIds) {
+		if (userIds == null || userIds.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, String> map = new HashMap<>();
+		TenantContext.ignore(() -> userMapper.selectListByQuery(QueryWrapper.create().in("id", userIds)))
+			.forEach(u -> map.put(u.getId(), u.getUsername()));
+		return map;
+	}
+
+	private static List<Long> extractLongIds(List<Row> rows) {
+		return rows.stream()
+			.map(r -> {
+				Long v = r.getLong("v");
+				return v != null ? v : r.getLong("V");
+			})
+			.filter(java.util.Objects::nonNull)
+			.distinct()
+			.toList();
 	}
 
 	private static UserProfile toProfile(SysUser u) {
