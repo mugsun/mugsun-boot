@@ -79,3 +79,14 @@ regexTarget = "secret"
 regexes = [
   '''^aB3dE5fG7hJ9kL1mN3pQ5rS7tU$''',
 ]
+
+[[allowlists]]
+description = "测试假值：a41e81e AiChannelSendTest 脱敏单测里的固定假 webhook key 与假 access_token（generic-api-key）"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^mugsun-boot-ai/src/test/java/com/mugsun/boot/ai/service/AiChannelSendTest\.java$''']
+regexTarget = "secret"
+regexes = [
+  '''^693a91f6-7b1e-4bc4-97a0-0ec2c1f05aaa$''',
+  '''^0123456789abcdef0123$''',
+]
