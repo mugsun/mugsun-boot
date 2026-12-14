@@ -31,7 +31,8 @@ public class ApiScopeRuleLoader implements CommandLineRunner {
 	public void reload() {
 		ApiScopeSnapshot snapshot = lookupPort.loadSnapshot();
 		if (snapshot == null) {
-			ApiScopeIndex.replace(List.of(), Map.of());
+			// 没加载到（远端实现返回 null 表示这次没取到）：保持未加载态，
+			// 守卫会拒绝而非放行；不能用空清单覆盖，否则「没加载」被伪装成「已加载且无规则」
 			return;
 		}
 		List<ApiScopeIndex.Rule> rules = (snapshot.rules() == null ? List.<com.mugsun.boot.security.spi.ApiScopeRuleEntry>of() : snapshot.rules())

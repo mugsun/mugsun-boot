@@ -16,6 +16,13 @@ public final class ApiScopeIndex {
 	private static volatile List<Rule> rules = List.of();
 	/** 规则 id → 已授权的「租户编号 + 角色编码」 */
 	private static volatile Map<Long, Set<String>> grants = Map.of();
+	/**
+	 * 是否已成功加载过至少一轮快照。false = 还没加载成功（启动期系统服务不可达等），
+	 * 此时快照为空不代表「没有规则」，守卫必须拒绝而不是放行（架构第 6 项）。
+	 * replace() 调用后为 true——空规则清单若是真加载来的（确实没启用任何规则），
+	 * loaded 同样为 true，放行行为不变。
+	 */
+	private static volatile boolean loaded = false;
 
 	private ApiScopeIndex() {
 	}
@@ -23,6 +30,12 @@ public final class ApiScopeIndex {
 	public static synchronized void replace(List<Rule> enabled, Map<Long, Set<String>> granted) {
 		rules = enabled == null ? List.of() : List.copyOf(enabled);
 		grants = granted == null ? Map.of() : Map.copyOf(granted);
+		loaded = true;
+	}
+
+	/** 快照是否至少成功加载过一轮；false 时按未就绪处理（拒绝），不能当作「无规则=全放行」 */
+	public static boolean isLoaded() {
+		return loaded;
 	}
 
 	public static String grantKey(String tenantId, String roleCode) {

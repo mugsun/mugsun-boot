@@ -26,6 +26,11 @@ public class ApiScopeGuard implements HandlerInterceptor {
 		if (!loggedIn || TenantContext.isPlatformSuperAdmin()) {
 			return true;
 		}
+		if (!ApiScopeIndex.isLoaded()) {
+			// 规则快照还没加载成功（启动期系统服务不可达时是空集）：不能当作「无规则」放行，
+			// 否则窗口期内任何登录用户都绕过接口权限。明确拒绝并提示稍后重试。
+			throw new ForbiddenException(I18n.get("接口权限规则尚未加载完成，请稍后再试"));
+		}
 		ApiScopeIndex.Rule rule = ApiScopeIndex.match(UrlPathHelper.defaultInstance.getLookupPathForRequest(request));
 		if (rule == null) {
 			return true;

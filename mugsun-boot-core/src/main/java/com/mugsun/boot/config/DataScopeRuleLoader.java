@@ -29,7 +29,11 @@ public class DataScopeRuleLoader implements CommandLineRunner {
 
 	public void reload() {
 		List<DataScopeRule> rows = lookupPort.listEnabledRules();
-		DataScopeRuleIndex.replace((rows == null ? List.<DataScopeRule>of() : rows).stream()
+		if (rows == null) {
+			// 没加载到（远端实现返回 null 表示这次没取到）：保持未加载态，引擎拒绝放行
+			return;
+		}
+		DataScopeRuleIndex.replace(rows.stream()
 			.map(row -> new DataScopeRuleIndex.Hit(
 				row.tableName(), row.deptColumn(), row.userColumn(),
 				row.scopeType() == null ? 1 : row.scopeType()))

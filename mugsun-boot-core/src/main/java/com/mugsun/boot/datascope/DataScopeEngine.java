@@ -30,6 +30,12 @@ public class DataScopeEngine {
 		if (!DataScopeContext.isActive()) {
 			return;
 		}
+		if (!DataScopeRuleIndex.isLoaded()) {
+			// 规则快照还没加载成功（启动期系统服务不可达）：受控表清单本身也还没注册，
+			// 按未就绪拒绝而不是当作不受控表放行（架构第 6 项）
+			query.and(new RawQueryCondition("1 = 0"));
+			return;
+		}
 		DataScopeTables.Columns cols = DataScopeTables.of(tableName);
 		if (cols == null) {
 			return;

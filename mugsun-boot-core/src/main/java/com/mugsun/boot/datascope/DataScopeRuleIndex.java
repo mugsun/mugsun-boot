@@ -17,6 +17,8 @@ public final class DataScopeRuleIndex {
 	}
 
 	private static volatile Map<String, Hit> hits = Map.of();
+	/** 是否已成功加载过至少一轮启用规则（语义同 ApiScopeIndex.loaded）：未加载时引擎拒绝放行 */
+	private static volatile boolean loaded = false;
 	private static final Set<String> managed = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	private DataScopeRuleIndex() {
@@ -62,6 +64,12 @@ public final class DataScopeRuleIndex {
 			DataScopeTables.register("sys_user", "dept_id", "id");
 		}
 		hits = Map.copyOf(next);
+		loaded = true;
+	}
+
+	/** 规则是否至少成功加载过一轮；false 时引擎按拒绝处理（见 DataScopeEngine.apply） */
+	public static boolean isLoaded() {
+		return loaded;
 	}
 
 	public static int rank(int scope) {
