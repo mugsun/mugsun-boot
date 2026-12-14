@@ -280,6 +280,10 @@
     OAuth 客户端查看全部时拒建；反馈删除只删独占附件且先删存储对象；
     动态限流/节假日启动建表删除（只留基线一份定义，达梦补唯一索引）
 
+- 0.4.0 前冻结两个 core starter（规划第 9 项）：根 pom enforcer 新增
+  freeze-starter-xss-holidays 执行，构建期拦下 mugsun-starter-xss 与
+  mugsun-starter-holidays 的直接/传递引入；探针脚本补两例负向验证
+
 - XSS 跳过 /inner 核定补测试证据（规划第 7 项）：开关打开时内部接口整段原样透传，
   默认关闭且默认跳过清单含 /inner/** 不变
 

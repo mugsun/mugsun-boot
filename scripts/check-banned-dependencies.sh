@@ -52,7 +52,7 @@ POM
 			echo "FAIL ${name}：应通过，实际退出码 ${code}"; tail -40 "$log"; failures=$((failures + 1))
 		fi
 	else
-		if [ $code -ne 0 ] && grep -q "$MARKER" "$log"; then
+		if [ $code -ne 0 ] && grep -q "${PROBE_MARKER:-$MARKER}" "$log"; then
 			echo "OK   ${name}：被拦下"; grep -E "banned|Found Banned|$MARKER" "$log" | grep -v "^\[INFO\]" | head -4 | sed 's/^/       /'
 		else
 			echo "FAIL ${name}：应被 bannedDependencies 拦下（退出码 ${code}）"; tail -40 "$log"; failures=$((failures + 1))
@@ -139,6 +139,10 @@ probe spring-ai-mcp-server-starter fail "$(dep org.springframework.ai spring-ai-
 probe mcp-sdk fail "$(dep io.modelcontextprotocol.sdk mcp 0.17.0)" "${shift_args[@]}"
 probe mcp-json-only fail "$(dep io.modelcontextprotocol.sdk mcp-json 0.17.0)" "${shift_args[@]}"
 probe_transitive "${shift_args[@]}"
+# 规划第 9 项冻结探针：两个 starter 直接引入都必须被 freeze 执行拦下（负向证据）
+FREEZE_MARKER="FROZEN-STARTERS"
+PROBE_MARKER="$FREEZE_MARKER" probe starter-xss-frozen fail "$(dep com.mugsun mugsun-starter-xss '${mugsun.version}')" "${shift_args[@]}"
+PROBE_MARKER="$FREEZE_MARKER" probe starter-holidays-frozen fail "$(dep com.mugsun mugsun-starter-holidays '${mugsun.version}')" "${shift_args[@]}"
 
 if [ $failures -ne 0 ]; then
 	echo "bannedDependencies 规则验证失败：${failures} 项"

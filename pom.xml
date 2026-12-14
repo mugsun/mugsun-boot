@@ -208,6 +208,28 @@
 							<fail>true</fail>
 						</configuration>
 					</execution>
+					<!-- 规划第 9 项冻结（0.4.0 发布前）：core 的 XSS starter 与节假日 starter 不得引入。
+					     boot 已有自己的实现（security.xss 过滤器、common/holiday 日历与基线建表），
+					     同时启用 starter 会双过滤/双建表类冲突。0.4.0 时再连同 core 版本一起评审解冻。 -->
+					<execution>
+						<id>freeze-starter-xss-holidays</id>
+						<goals>
+							<goal>enforce</goal>
+						</goals>
+						<configuration>
+							<rules>
+								<bannedDependencies>
+									<searchTransitive>true</searchTransitive>
+									<excludes>
+										<exclude>com.mugsun:mugsun-starter-xss</exclude>
+										<exclude>com.mugsun:mugsun-starter-holidays</exclude>
+									</excludes>
+									<message>FROZEN-STARTERS：0.4.0 发布前冻结，不引入 core 的 mugsun-starter-xss 与 mugsun-starter-holidays。boot 已有自己的 XSS 过滤器与节假日实现，同时启用 starter 会双过滤/双建表类冲突；解冻须过评审并同步改本规则与 scripts/check-banned-dependencies.sh。</message>
+								</bannedDependencies>
+							</rules>
+							<fail>true</fail>
+						</configuration>
+					</execution>
 				</executions>
 			</plugin>
 		</plugins>
