@@ -138,13 +138,14 @@ class GisSpatialQueryServiceTest {
 	void rejectsBadArguments() {
 		assertThatThrownBy(() -> service.bbox(vector(), 116.39, 39.92, 116.41, 39.9, 0, false))
 			.hasMessage(GisConstants.MSG_SPATIAL_BBOX);
-		assertThatThrownBy(() -> service.bbox(vector(), -200, 39.9, 116.39, 39.92, 0, false))
+		// 审计核-53 后经度先归一（-200 → 160 同一地点），改用纬度越界验证拒绝路径
+		assertThatThrownBy(() -> service.bbox(vector(), 116.39, 39.9, 116.41, 99, 0, false))
 			.hasMessage(GisConstants.MSG_SPATIAL_BBOX);
 		assertThatThrownBy(() -> service.radius(vector(), 116.4, 39.9, 0, 0, false))
 			.hasMessage(GisConstants.MSG_SPATIAL_RADIUS);
 		assertThatThrownBy(() -> service.radius(vector(), 116.4, 39.9, GisConstants.RADIUS_MAX_M + 1, 0, false))
 			.hasMessage(GisConstants.MSG_SPATIAL_RADIUS);
-		assertThatThrownBy(() -> service.nearest(vector(), 999, 39.9, 5, false))
+		assertThatThrownBy(() -> service.nearest(vector(), 116.4, 999, 5, false))
 			.hasMessage(GisConstants.MSG_SPATIAL_POINT);
 		assertThatThrownBy(() -> service.intersects(vector(), Map.of("type", "Polygon"), 0, false))
 			.hasMessage(GisConstants.MSG_SPATIAL_GEOM);

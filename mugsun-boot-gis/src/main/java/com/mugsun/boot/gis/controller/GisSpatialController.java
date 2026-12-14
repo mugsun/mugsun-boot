@@ -175,7 +175,8 @@ public class GisSpatialController {
 		byte[] pbf = tileService.tile(require(layerId), z, x, y);
 		return ResponseEntity.ok()
 			.contentType(MediaType.parseMediaType(GisConstants.MVT_CONTENT_TYPE))
-			.cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES))
+			// 审计核-8：带 Authorization 的响应加 private，共享代理不得存储（防不守规范的中间缓存串用户）
+			.cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePrivate())
 			.body(pbf);
 	}
 

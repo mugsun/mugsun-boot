@@ -732,6 +732,7 @@ public class FlowService {
 	}
 
 	/** 通过：可携带办理阶段表单数据合并进流程变量（经 skip 内部 mergeVariable 持久化；写门控剔除只读/隐藏字段） */
+	@Transactional(rollbackFor = Exception.class)
 	public String pass(Long taskId, String message, Map<String, Object> variable) {
 		return taskLocked(taskId, () -> {
 			Task task = requireTaskInTenant(taskId);
@@ -782,6 +783,7 @@ public class FlowService {
 	}
 
 	/** 退回上一步（实例存活、回退，非终止作废） */
+	@Transactional(rollbackFor = Exception.class)
 	public String rejectLast(Long taskId, String message) {
 		return taskLocked(taskId, () -> {
 			requireTaskInTenant(taskId);
@@ -792,6 +794,7 @@ public class FlowService {
 	}
 
 	/** 退回指定节点：引擎对 REJECT 加 nodeCode 不看方向，目标是结束节点时直接办结，所以只放行 backNodes 规则内的节点 */
+	@Transactional(rollbackFor = Exception.class)
 	public String rejectToNode(Long taskId, String nodeCode, String message) {
 		return taskLocked(taskId, () -> {
 			Task task = requireTaskInTenant(taskId);
@@ -810,6 +813,7 @@ public class FlowService {
 	}
 
 	/** 撤回（仅发起人，引擎校验 handler == 实例 createBy） */
+	@Transactional(rollbackFor = Exception.class)
 	public String revoke(Long instanceId, String message) {
 		Instance ins = FlowEngine.insService().getById(instanceId);
 		if (ins == null) {
@@ -822,6 +826,7 @@ public class FlowService {
 	}
 
 	/** 作废（终止整个实例，语义独立于退回） */
+	@Transactional(rollbackFor = Exception.class)
 	public String terminate(Long taskId, String message) {
 		requireTaskInTenant(taskId);
 		Instance ins = FlowEngine.taskService().termination(taskId,

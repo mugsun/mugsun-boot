@@ -45,7 +45,8 @@ public class GenSchemeSchemaRunner implements CommandLineRunner {
 				+ "author VARCHAR(32) NOT NULL,"
 				+ "parent_menu_id BIGINT,"
 				+ "remark VARCHAR(200),"
-				+ "status INT NOT NULL DEFAULT 0,"
+				// 审计核-21：达梦要求 DEFAULT 在 NOT NULL 之前（与 is_deleted 同口径），PG 序在达梦会被拒
+				+ "status " + deleted + ","
 				+ "create_time TIMESTAMP,"
 				+ "update_time TIMESTAMP,"
 				+ "is_deleted " + deleted

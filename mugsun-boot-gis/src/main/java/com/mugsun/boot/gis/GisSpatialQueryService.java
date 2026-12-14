@@ -65,6 +65,8 @@ public class GisSpatialQueryService {
 	public Map<String, Object> bbox(GisLayer layer, double minLon, double minLat,
 									double maxLon, double maxLat, int limit, boolean forceJava) {
 		requireIndexable(layer);
+		minLon = wrapLon(minLon);
+		maxLon = wrapLon(maxLon);
 		if (!valid(minLon, minLat) || !valid(maxLon, maxLat) || minLon == maxLon || minLat >= maxLat) {
 			throw new ServiceException(GisConstants.MSG_SPATIAL_BBOX);
 		}
@@ -100,6 +102,8 @@ public class GisSpatialQueryService {
 	private Map<String, Object> radiusQuery(GisLayer layer, double lon, double lat, double meters,
 											int limit, boolean forceJava) {
 		requireIndexable(layer);
+		lon = wrapLon(lon);
+		final double lonF = lon;
 		if (!valid(lon, lat)) {
 			throw new ServiceException(GisConstants.MSG_SPATIAL_POINT);
 		}
@@ -148,7 +152,7 @@ public class GisSpatialQueryService {
 			if (boxes.stream().noneMatch(b -> b.intersects(env)) && !GisAntimeridian.wraps(geom)) {
 				return null;
 			}
-			double d = GisGeodesic.distanceLenient(geom, lon, lat);
+			double d = GisGeodesic.distanceLenient(geom, lonF, lat);
 			if (Double.isNaN(d)) {
 				skips.add(feat);
 				return null;
@@ -181,6 +185,8 @@ public class GisSpatialQueryService {
 
 	private Map<String, Object> nearestQuery(GisLayer layer, double lon, double lat, int limit, boolean forceJava) {
 		requireIndexable(layer);
+		lon = wrapLon(lon);
+		final double lonF = lon;
 		if (!valid(lon, lat)) {
 			throw new ServiceException(GisConstants.MSG_SPATIAL_POINT);
 		}
@@ -210,7 +216,7 @@ public class GisSpatialQueryService {
 			if (best.size() >= cap && GisGeodesic.lowerBound(geom.getEnvelopeInternal(), lat) > best.peek()) {
 				return null;
 			}
-			double d = GisGeodesic.distanceLenient(geom, lon, lat);
+			double d = GisGeodesic.distanceLenient(geom, lonF, lat);
 			if (Double.isNaN(d)) {
 				skips.add(feat);
 				return null;
@@ -619,6 +625,12 @@ public class GisSpatialQueryService {
 
 	private static boolean valid(double lon, double lat) {
 		return lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
+	}
+
+	/** 经度归一到 [-180, 180]（审计 53）：前端地图展开坐标（如 190）与同一地点的 -170 等价，先归一再校验与查询 */
+	static double wrapLon(double lon) {
+		double x = lon - Math.floor((lon + 180d) / 360d) * 360d;
+		return x > 180d ? x - 360d : x;
 	}
 
 	private static int clampLimit(int limit) {

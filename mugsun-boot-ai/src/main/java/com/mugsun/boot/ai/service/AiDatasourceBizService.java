@@ -4,6 +4,7 @@ import com.mugsun.boot.ai.AiConstants;
 import com.mugsun.boot.ai.AiModuleService;
 import com.mugsun.boot.ai.entity.AiDatasource;
 import com.mugsun.boot.ai.mapper.AiDatasourceMapper;
+import com.mugsun.boot.security.JdbcUrlValidator;
 import com.mugsun.boot.ai.support.SqlQueryRunner;
 import com.mugsun.boot.ai.support.SqlReadOnlyChecker;
 import com.mugsun.boot.tenant.TenantContext;
@@ -105,6 +106,8 @@ public class AiDatasourceBizService {
 		if (!urlMatches(type, url)) {
 			throw new ServiceException("JDBC 地址需要和所选类型一致。PostgreSQL 用 jdbc:postgresql://，MySQL 用 jdbc:mysql://");
 		}
+		// 审计核-22：与租户数据源同一把关——拦截 socketFactory/allowLoadLocalInfile 等高危查询参数
+		url = JdbcUrlValidator.validate(url);
 		String username = body.getUsername() == null ? "" : body.getUsername().trim();
 		if (username.length() > 64) {
 			throw new ServiceException("用户名请控制在 64 个字以内");
@@ -248,7 +251,9 @@ public class AiDatasourceBizService {
 		if (row.getDriverClass() != null && !row.getDriverClass().isBlank()) {
 			Class.forName(row.getDriverClass());
 		}
-		return DriverManager.getConnection(row.getJdbcUrl(), connectionProperties(row, timeoutSeconds));
+		// 连接时再验一次：修复前保存的历史行也拦得住（核-22 纵深）
+		return DriverManager.getConnection(JdbcUrlValidator.validate(row.getJdbcUrl()),
+			connectionProperties(row, timeoutSeconds));
 	}
 
 	/**
@@ -278,7 +283,7 @@ public class AiDatasourceBizService {
 		if (row.getDriverClass() != null && !row.getDriverClass().isBlank()) {
 			Class.forName(row.getDriverClass());
 		}
-		Connection connection = DriverManager.getConnection(row.getJdbcUrl(),
+		Connection connection = DriverManager.getConnection(JdbcUrlValidator.validate(row.getJdbcUrl()),
 			row.getUsername() == null ? "" : row.getUsername(),
 			row.getPassword() == null ? "" : row.getPassword());
 		if (Integer.valueOf(AiConstants.FLAG_YES).equals(row.getReadOnlyFlag())) {

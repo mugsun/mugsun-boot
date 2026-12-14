@@ -116,7 +116,10 @@ public class AiChatBizService {
 		}
 		AiSession s = new AiSession();
 		s.sanitizeForInsert();
-		s.setTenantId(TenantContext.current());
+		// 审计核-25：平台超管「查看全部」下 current() 为空，显式落默认租户，
+		// 与异步线程的透传口径一致（避免会话行租户为空、消息落 000000 的不一致）
+		String curTenant = TenantContext.current();
+		s.setTenantId(curTenant == null || curTenant.isBlank() ? "000000" : curTenant);
 		s.setUserId(StpUtil.getLoginIdAsLong());
 		s.setTitle(name);
 		s.setSource(from);
@@ -225,7 +228,7 @@ public class AiChatBizService {
 		AiMessage userMsg = new AiMessage();
 		userMsg.sanitizeForInsert();
 		userMsg.setSessionId(sessionId);
-		userMsg.setTenantId(TenantContext.current());
+		userMsg.setTenantId(sessionTenant(session));
 		userMsg.setUserId(StpUtil.getLoginIdAsLong());
 		userMsg.setRole(AiConstants.ROLE_USER);
 		userMsg.setContent(text);
@@ -236,7 +239,7 @@ public class AiChatBizService {
 		AiMessage asst = new AiMessage();
 		asst.sanitizeForInsert();
 		asst.setSessionId(sessionId);
-		asst.setTenantId(TenantContext.current());
+		asst.setTenantId(sessionTenant(session));
 		asst.setUserId(StpUtil.getLoginIdAsLong());
 		asst.setRole(AiConstants.ROLE_ASSISTANT);
 		asst.setModelId(model.getId());
@@ -752,6 +755,15 @@ public class AiChatBizService {
 		if (!AiConstants.MODEL_TYPE_CHAT.equals(model.getModelType())) {
 			throw new ServiceException("请选择对话模型。向量模型不能用来聊天");
 		}
+	}
+
+	/** 消息落库租户：优先会话租户（超管全租户会话已在创建时落默认租户），其次当前上下文，兜底默认租户 */
+	private static String sessionTenant(AiSession session) {
+		if (session != null && session.getTenantId() != null && !session.getTenantId().isBlank()) {
+			return session.getTenantId();
+		}
+		String cur = TenantContext.current();
+		return cur == null || cur.isBlank() ? "000000" : cur;
 	}
 
 	private AiSession requireSession(Long id) {

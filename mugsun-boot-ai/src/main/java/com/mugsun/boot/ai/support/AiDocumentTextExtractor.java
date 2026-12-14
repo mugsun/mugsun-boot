@@ -66,6 +66,11 @@ public class AiDocumentTextExtractor {
 				effectiveMime = AiKbDocumentTypes.mimeOf(ext);
 			}
 		}
+		// 审计核-23：不依赖 Tika 版本默认的外部实体策略——XML/OOXML 里出现 DOCTYPE 声明直接拒绝解析
+		// （正常 Office 文档部件从不需要 DTD；带 DTD 的就是冲着 XXE 来的）
+		if (containsDoctype(bytes)) {
+			throw new IOException("文档包含 DTD 声明，已拒绝解析");
+		}
 		AutoDetectParser parser = new AutoDetectParser();
 		BodyContentHandler handler = new BodyContentHandler(WRITE_LIMIT);
 		Metadata metadata = new Metadata();
@@ -82,5 +87,59 @@ public class AiDocumentTextExtractor {
 		}
 		String text = handler.toString();
 		return text == null ? "" : text.replace('\u0000', ' ').trim();
+	}
+
+	/** 扫描字节（OOXML 包则解压看 XML 部件）里有没有不区分大小写的 {@code <!DOCTYPE} */
+	private static boolean containsDoctype(byte[] bytes) {
+		if (bytes.length >= 2 && bytes[0] == 'P' && bytes[1] == 'K') {
+			try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(new ByteArrayInputStream(bytes))) {
+				java.util.zip.ZipEntry entry;
+				byte[] buf = new byte[8192];
+				while ((entry = zip.getNextEntry()) != null) {
+					String name = entry.getName().toLowerCase(java.util.Locale.ROOT);
+					if (!(name.endsWith(".xml") || name.endsWith(".rels") || name.endsWith(".vml"))) {
+						continue;
+					}
+					// 只看每部件前 256KiB：DOCTYPE 必在 XML 声明之后不久，超限部分不读防解压炸弹
+					int budget = 256 * 1024;
+					java.io.ByteArrayOutputStream part = new java.io.ByteArrayOutputStream();
+					int n;
+					while (budget > 0 && (n = zip.read(buf, 0, Math.min(buf.length, budget))) > 0) {
+						part.write(buf, 0, n);
+						budget -= n;
+					}
+					if (indexOfDoctype(part.toByteArray()) >= 0) {
+						return true;
+					}
+				}
+				return false;
+			} catch (IOException ignored) {
+				// 不是合法 zip 时回退到对原始字节的扫描
+				return indexOfDoctype(bytes) >= 0;
+			}
+		}
+		int limit = Math.min(bytes.length, 512 * 1024);
+		return indexOfDoctype(bytes, limit) >= 0;
+	}
+
+	private static int indexOfDoctype(byte[] data) {
+		return indexOfDoctype(data, data.length);
+	}
+
+	private static int indexOfDoctype(byte[] data, int limit) {
+		String needle = "<!doctype";
+		for (int i = 0; i + needle.length() <= limit; i++) {
+			boolean match = true;
+			for (int j = 0; j < needle.length(); j++) {
+				if (Character.toLowerCase((char) data[i + j]) != needle.charAt(j)) {
+					match = false;
+					break;
+				}
+			}
+			if (match) {
+				return i;
+			}
+		}
+		return -1;
 	}
 }

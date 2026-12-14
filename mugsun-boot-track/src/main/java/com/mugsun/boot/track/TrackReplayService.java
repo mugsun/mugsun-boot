@@ -184,8 +184,16 @@ public class TrackReplayService {
 			return Map.of("accepted", true, "duplicated", true);
 		}
 
-		// 8) 会话累计体积（解压后口径）：超限 → 置封禁键 + 413；该会话后续块由步骤 4 一律丢弃
-		if (!accountSize(sessionId, raw.length)) {
+		// 8) 会话累计体积（解压后口径）：超限 → 置封禁键 + 413；该会话后续块由步骤 4 一律丢弃。
+		// 记账 Redis 故障抛 503（打磨15 故障关闭口径）：先撤销幂等键，同一块在恢复后还能重发
+		boolean withinSize;
+		try {
+			withinSize = accountSize(sessionId, raw.length);
+		} catch (TrackCollectException e) {
+			unmark(seqKey);
+			throw e;
+		}
+		if (!withinSize) {
 			metrics.dropped("replay_session_oversize", 1);
 			long maxBytes = paramLong(TrackConstants.PARAM_REPLAY_SESSION_MAX, TrackConstants.DEFAULT_REPLAY_SESSION_MAX_BYTES);
 			throw new TrackCollectException(413, "单会话回放体积超限。这个会话已经超过 {0} 字节，后面的内容不再接收，请换一个新会话再录", maxBytes);
@@ -280,7 +288,7 @@ public class TrackReplayService {
 	/**
 	 * 会话累计体积记账：INCRBY replay-size:{session}（解压后字节）首置 EXPIRE 25h；
 	 * 超 sys_param 上限（默认 {@value TrackConstants#DEFAULT_REPLAY_SESSION_MAX_BYTES}）置封禁键并返回 false。
-	 * Redis 故障 fail-open 放行（上限保护失效但对象存储写入仍受单块 1MB 约束）。
+	 * Redis 故障抛 503 故障关闭（打磨15 定案，同存储配额一套口径）：放行会让单会话无界写入。
 	 */
 	private boolean accountSize(String sessionId, int decompressedBytes) {
 		long maxBytes = paramLong(TrackConstants.PARAM_REPLAY_SESSION_MAX, TrackConstants.DEFAULT_REPLAY_SESSION_MAX_BYTES);
@@ -297,8 +305,8 @@ public class TrackReplayService {
 			}
 			return true;
 		} catch (RuntimeException e) {
-			log.warn("回放体积记账 Redis 不可用，本次放行：{}", e.getMessage());
-			return true;
+			log.warn("回放体积记账 Redis 不可用，本次拒收（503）：{}", e.getMessage());
+			throw new TrackCollectException(503, "回放服务暂不可用，请稍后重试");
 		}
 	}
 

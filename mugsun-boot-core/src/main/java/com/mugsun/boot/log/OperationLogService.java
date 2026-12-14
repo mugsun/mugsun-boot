@@ -264,18 +264,18 @@ public class OperationLogService implements OperLogSink {
 	 */
 	public Map<String, Object> verify(Integer limit) {
 		boolean windowed = limit != null && limit > 0;
-		List<SysOperLog> logs;
+		List<SysOperLog> logs = null;
 		if (windowed) {
 			List<SysOperLog> recent = TenantContext.ignore(() -> operLogMapper.selectListByQuery(
 				QueryWrapper.create().orderBy("id", false).limit(limit)));
 			java.util.Collections.reverse(recent);
 			logs = recent;
-		} else {
-			logs = TenantContext.ignore(() -> operLogMapper.selectListByQuery(
-				QueryWrapper.create().orderBy("id", true)));
 		}
+		// 全量模式不再整表载入内存（审计核-19）：按 id 游标分批拉取，内存恒定约一批的大小
 		String expectedPrev = GENESIS;
-		// 截断锚点：保留期清理后全量验签自锚点续起（锚点前记录已被合法清除，不再误报断链）
+		// 截断锚点「边界id:哈希」：保留期清理后全量验签自锚点续起；id ≤ 边界id 的残留行
+		// （时钟偏差未被删净，审计 87）一并跳过，不再误报断链
+		long anchorId = Long.MIN_VALUE;
 		if (!windowed) {
 			String anchor = paramService.getValue(
 				com.mugsun.boot.common.constant.MonitorConstants.PARAM_CHAIN_ANCHOR);
@@ -284,13 +284,35 @@ public class OperationLogService implements OperLogSink {
 				if (!hash.isBlank()) {
 					expectedPrev = hash;
 				}
+				try {
+					anchorId = Long.parseLong(anchor.substring(0, anchor.indexOf(':')).trim());
+				} catch (NumberFormatException ignored) {
+					anchorId = Long.MIN_VALUE;
+				}
 			}
 		}
 		boolean firstHashed = true;
 		int verified = 0;
-		for (SysOperLog log : logs) {
+		Long cursor = null;
+		while (true) {
+			List<SysOperLog> batch;
+			if (windowed) {
+				batch = logs;
+			} else {
+				final Long cur = cursor;
+				batch = TenantContext.ignore(() -> operLogMapper.selectListByQuery(
+					QueryWrapper.create().gt("id", cur, cur != null).orderBy("id", true).limit(1000)));
+			}
+			if (batch.isEmpty()) {
+				break;
+			}
+			for (SysOperLog log : batch) {
 			// 未加固的历史记录（V52 前）不入链，跳过
 			if (log.getRecordHash() == null) {
+				continue;
+			}
+			// 锚点边界内的残留行已由锚点哈希代表，跳过续链校验（审计 87）
+			if (!windowed && log.getId() != null && log.getId() <= anchorId) {
 				continue;
 			}
 			// 窗口模式首条：接受其边界 prev_hash（无法回溯窗口外前驱）
@@ -310,6 +332,11 @@ public class OperationLogService implements OperLogSink {
 			}
 			expectedPrev = log.getRecordHash();
 			verified++;
+			}
+			if (windowed || batch.size() < 1000) {
+				break;
+			}
+			cursor = batch.get(batch.size() - 1).getId();
 		}
 		Map<String, Object> ok = new LinkedHashMap<>();
 		ok.put("valid", true);

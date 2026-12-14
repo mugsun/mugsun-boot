@@ -36,8 +36,17 @@ public class LocalLogCleanPort implements LogCleanPort {
 			"SELECT id, record_hash FROM " + BizTables.of("sys_oper_log")
 				+ " WHERE create_time < ? AND record_hash IS NOT NULL "
 				+ "ORDER BY id DESC" + DbDialects.current().limitOne(), operDeadline);
-		int oper = Db.deleteBySql("DELETE FROM " + BizTables.of("sys_oper_log")
-			+ " WHERE create_time < ?", operDeadline);
+		// 审计 87：删除范围收敛到锚点 id 之内——「按时间删」会漏掉 id ≤ 锚点但 create_time
+		// 因时钟偏差未到期的残留行，验签全量续链（从锚点 hash 起）时它们变成假「断链」。
+		// 先定边界 id、删除 id ≤ 边界、锚点存「边界id:哈希」，验签侧据此跳过边界内残留行。
+		int oper;
+		if (anchor != null && anchor.getLong("id") != null) {
+			oper = Db.deleteBySql("DELETE FROM " + BizTables.of("sys_oper_log")
+				+ " WHERE create_time < ? AND id <= ?", operDeadline, anchor.getLong("id"));
+		} else {
+			oper = Db.deleteBySql("DELETE FROM " + BizTables.of("sys_oper_log")
+				+ " WHERE create_time < ?", operDeadline);
+		}
 		if (oper > 0 && anchor != null && anchor.getString("record_hash") != null) {
 			paramService.setValue(MonitorConstants.PARAM_CHAIN_ANCHOR,
 				anchor.getLong("id") + ":" + anchor.getString("record_hash"));

@@ -43,8 +43,14 @@ public class GoogleEngine implements GisMapEngine {
 
 	@Override
 	public List<Map<String, Object>> search(String q, Double wgsLon, Double wgsLat, String key) throws Exception {
-		JsonNode root = get("https://maps.googleapis.com/maps/api/geocode/json?address="
-			+ URLEncoder.encode(q, StandardCharsets.UTF_8) + "&key=" + key);
+		String url = "https://maps.googleapis.com/maps/api/geocode/json?address="
+			+ URLEncoder.encode(q, StandardCharsets.UTF_8) + "&key=" + key;
+		// 审计 57：带地图中心时附 bounds 偏置（中心 ±0.5°），与高德 location 偏置同思路，避免同名地名跳到异国
+		String bounds = viewportBounds(wgsLon, wgsLat);
+		if (bounds != null) {
+			url += "&bounds=" + bounds;
+		}
+		JsonNode root = get(url);
 		assertGeocode(root);
 		List<Map<String, Object>> list = new ArrayList<>();
 		JsonNode rows = root.path("results");
@@ -109,6 +115,19 @@ public class GoogleEngine implements GisMapEngine {
 			return;
 		}
 		throw new ServiceException(GisConstants.MSG_SEARCH_UPSTREAM);
+	}
+
+	/** 中心 ±0.5° 的 Geocoding bounds 参数（SW|NE，纬度钳 [-90,90]、经度钳 [-180,180]）；中心缺失返回 null */
+	static String viewportBounds(Double lon, Double lat) {
+		if (lon == null || lat == null || !Double.isFinite(lon) || !Double.isFinite(lat)) {
+			return null;
+		}
+		double r = 0.5d;
+		double swLat = Math.max(-90d, lat - r);
+		double neLat = Math.min(90d, lat + r);
+		double swLon = Math.max(-180d, lon - r);
+		double neLon = Math.min(180d, lon + r);
+		return GisGeoHits.fmt(swLat) + "," + GisGeoHits.fmt(swLon) + "|" + GisGeoHits.fmt(neLat) + "," + GisGeoHits.fmt(neLon);
 	}
 
 	private static double[] geoLocation(JsonNode loc) {

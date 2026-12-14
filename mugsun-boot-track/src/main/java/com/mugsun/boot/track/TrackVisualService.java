@@ -529,12 +529,26 @@ public class TrackVisualService {
 		return key;
 	}
 
-	/** inspect URL 拼接：targetUrl 非空按 ?/& 追加圈选激活参数；空返回 null（前端自拼 origin） */
+	/**
+	 * inspect URL 拼接：targetUrl 非空按 ?/&amp; 追加圈选激活参数；空返回 null（前端自拼 origin）。
+	 * 审计核-4：非 http(s) 绝对地址直接拒绝——令牌不能拼进 javascript:/data: 等任意 scheme 的地址
+	 * 被 window.open 打开；目标站点本身由创建令牌的管理员填写（自己的接入站点），令牌作用域只限草稿上报。
+	 */
 	private String inspectUrl(String targetUrl, String token) {
 		if (targetUrl == null || targetUrl.isBlank()) {
 			return null;
 		}
 		String url = targetUrl.trim();
+		java.net.URI uri;
+		try {
+			uri = java.net.URI.create(url);
+		} catch (RuntimeException e) {
+			throw new ServiceException("圈选目标地址写错了。请填写完整的 http(s) 地址，例如 https://example.com/page");
+		}
+		String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+		if (!"http".equals(scheme) && !"https".equals(scheme) || uri.getHost() == null) {
+			throw new ServiceException("圈选目标地址要以 http:// 或 https:// 开头并带主机名");
+		}
 		return url + (url.contains("?") ? "&" : "?") + TrackConstants.VISUAL_INSPECT_PARAM + "=" + token;
 	}
 

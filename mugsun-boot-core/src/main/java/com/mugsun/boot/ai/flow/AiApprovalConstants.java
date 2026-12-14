@@ -53,6 +53,8 @@ public final class AiApprovalConstants {
 	public static final String ERR_CAPABILITY_DENIED = "AI_CAPABILITY_DENIED";
 	public static final String ERR_TIMEOUT = "AI_TIMEOUT";
 	public static final String ERR_EXECUTE = "AI_EXECUTE_ERROR";
+	/** 执行成功但业务结论未通过（ai_pass=false）：与执行失败同走 onFailure 策略，不再静默 PASS（审计核-13） */
+	public static final String ERR_NOT_PASSED = "AI_NOT_PASSED";
 
 	public static boolean isAllowedOutputKey(String key) {
 		if (key == null || key.isBlank()) {

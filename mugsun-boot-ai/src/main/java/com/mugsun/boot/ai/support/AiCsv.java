@@ -27,6 +27,12 @@ public final class AiCsv {
 
 	public static String cell(Object value) {
 		String text = value == null ? "" : String.valueOf(value);
+		// 审计核-27（CSV 公式注入）：以 =,+,-,@（或前导空白后接这些）开头的单元格在电子表格里
+		// 会被当作公式执行，会话标题等用户可控文本直接导出——加单引号文本前缀 neutralization
+		String stripped = text.stripLeading();
+		if (!stripped.isEmpty() && "=+-@".indexOf(stripped.charAt(0)) >= 0) {
+			text = "'" + text;
+		}
 		if (text.contains(",") || text.contains("\"") || text.contains("\n")) {
 			return "\"" + text.replace("\"", "\"\"") + "\"";
 		}

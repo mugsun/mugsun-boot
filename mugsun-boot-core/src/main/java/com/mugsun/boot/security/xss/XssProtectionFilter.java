@@ -34,9 +34,12 @@ import java.util.Map;
  * 全局入站 XSS 防护过滤器：紧随 {@code RequestBodyCacheFilter}(-100) 执行。
  * <ul>
  *   <li>默认关闭（{@code mugsun.security.xss.enabled=false}），保持纯文本原样落库；</li>
- *   <li>开启后同时覆盖 Query/Form 参数与 JSON 请求体字符串，不污染全局 {@link ObjectMapper}；</li>
+ *   <li>开启后同时覆盖 Query/Form 参数、multipart 文本字段与 JSON 请求体字符串，不污染全局 {@link ObjectMapper}；</li>
  *   <li>支持 {@link XssIgnore} 注解（类或方法级）和 {@code skip-paths} 路径豁免；</li>
  *   <li>{@link XssMode#REJECT} 命中恶意负载时直接返回 HTTP 400 与国际化提示。</li>
+ *   <li><b>开关只有一个</b>（打磨7 收口）：boot/cloud 进程以本过滤器的 {@code mugsun.security.xss.*} 为准；
+ *       core 的 {@code starter-xss}（{@code mugsun.xss.*}）是给直接嵌入 core 的独立应用用的，
+ *       boot/cloud 类路径上没有它，误配 {@code mugsun.xss.enabled=true} 不会生效——启动时检测并告警。</li>
  * </ul>
  */
 @Component
@@ -50,6 +53,18 @@ public class XssProtectionFilter extends OncePerRequestFilter {
 	private final XssProperties properties;
 	private final ObjectMapper objectMapper;
 	private final ObjectProvider<RequestMappingHandlerMapping> handlerMappingProvider;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private org.springframework.core.env.Environment environment;
+
+	/** 双开关收口（打磨7）：误配 core starter-xss 的 {@code mugsun.xss.enabled=true} 时明确告警，避免「以为开了其实没开」 */
+	@jakarta.annotation.PostConstruct
+	void warnForeignXssSwitch() {
+		if (environment != null && "true".equalsIgnoreCase(environment.getProperty("mugsun.xss.enabled"))) {
+			log.warn("检测到 mugsun.xss.enabled=true：boot/cloud 进程不装配 core starter-xss，该开关不生效；"
+				+ "入站 XSS 防护请使用 mugsun.security.xss.enabled，本过滤器为唯一开关");
+		}
+	}
 
 	public XssProtectionFilter(
 			XssProperties properties,
@@ -68,10 +83,8 @@ public class XssProtectionFilter extends OncePerRequestFilter {
 			return;
 		}
 		String contentType = request.getContentType();
-		if (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/")) {
-			chain.doFilter(request, response);
-			return;
-		}
+		// 打磨7：multipart 不再整段跳过——包装器 body=null 时不碰文件流，只覆盖 getParameterMap，
+		// 文本表单字段照常清洗/拦截，文件部件由容器部件缓存继续供 MultipartResolver 读取
 		String path = UrlPathHelper.defaultInstance.getLookupPathForRequest(request);
 		if (isSkippedPath(path) || isHandlerIgnored(request)) {
 			chain.doFilter(request, response);

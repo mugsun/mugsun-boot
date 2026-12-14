@@ -155,8 +155,12 @@ public class TrackStorageGuard {
 		} catch (TrackCollectException e) {
 			throw e;
 		} catch (RuntimeException e) {
-			log.warn("埋点存储配额计数 Redis 不可用，本次放行：{}", e.getMessage());
-			return Reservation.NONE;
+			// 审计·打磨15 定案：配额记账故障关闭（503），不再 fail-open 放行——匿名写入端点
+			// 在 Redis 故障窗口内若无界放行，攻击者可刷爆对象存储；SDK 对 503 会稍后重试。
+			// 分钟窗限流仍 fail-open（有队列/配额兜底），只有「记账」类故障关闭，一套规则全端点一致。
+			log.warn("埋点存储配额计数 Redis 不可用，本次拒收（503）：{}", e.getMessage());
+			metrics.dropped("storage_quota_unavailable", 1);
+			throw new TrackCollectException(503, "存储配额服务暂不可用，请稍后重试", TrackRejectReason.STORAGE_FULL);
 		}
 	}
 

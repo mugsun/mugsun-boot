@@ -84,9 +84,8 @@ public class GisLayerController {
 		moduleService.requireEnabled();
 		List<GisLayer> rows = layerMapper.selectListByQuery(
 			QueryWrapper.create().eq("status", GisConstants.STATUS_ENABLE).orderBy("id", false));
-		if (rows.size() > 200) {
-			rows = rows.subList(0, 200);
-		}
+		// 审计 55：不再截断 200——目录树以本列表为全集做父子组装，静默截断会让超量图层
+		// 在工作台里凭空消失且无任何提示；行已剥离大载荷（stripPayload），返回全部启用图层是可接受的元数据量。
 		rows.forEach(this::stripPayload);
 		return R.data(rows);
 	}

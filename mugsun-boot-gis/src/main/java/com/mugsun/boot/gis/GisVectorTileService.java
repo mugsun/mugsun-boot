@@ -17,6 +17,12 @@ import org.springframework.stereotype.Service;
 @Service
 public class GisVectorTileService {
 
+	/**
+	 * 跨 ±180° 要素（wraps_antimeridian）单独走一支：先 ShiftLongitude 把几何在 0..360 空间展开连续，
+	 * 再按世界宽度（40075016.88 米）的 -1/0/+1 倍平移出三份拷贝，逐份裁到当前瓦片——
+	 * 横跨整个世界宽度的原始几何直接裁会画成横贯每块瓦片的长条（审计 52）。
+	 * 平移量取 3857 世界宽常量，与 ST_TileEnvelope 的世界范围一致。
+	 */
 	private static final String SQL = """
 		WITH bounds AS (
 			SELECT ST_TileEnvelope(?, ?, ?) AS merc
@@ -25,8 +31,15 @@ public class GisVectorTileService {
 			       f.id,
 			       f.props_json AS props
 			FROM gis_feature f, bounds
-			WHERE f.layer_id = ? AND f.is_deleted = 0
+			WHERE f.layer_id = ? AND f.is_deleted = 0 AND NOT f.wraps_antimeridian
 			  AND f.geom && ST_Transform(bounds.merc, 4326)
+		UNION ALL
+			SELECT ST_AsMVTGeom(ST_Translate(ST_Transform(ST_ShiftLongitude(f.geom), 3857), s.dx, 0),
+bounds.merc, ?, ?, true) AS geom,
+			       f.id,
+			       f.props_json AS props
+			FROM gis_feature f, bounds, (VALUES (-40075016.88), (0.0), (40075016.88)) AS s(dx)
+			WHERE f.layer_id = ? AND f.is_deleted = 0 AND f.wraps_antimeridian
 		)
 		SELECT ST_AsMVT(src, ?, ?, 'geom') FROM src WHERE geom IS NOT NULL
 		""";
@@ -61,6 +74,8 @@ public class GisVectorTileService {
 		ensureRows(layer);
 		byte[] pbf = support.jdbc().queryForObject(SQL, byte[].class,
 			z, x, y,
+			GisConstants.MVT_EXTENT, GisConstants.MVT_BUFFER,
+			layer.getId(),
 			GisConstants.MVT_EXTENT, GisConstants.MVT_BUFFER,
 			layer.getId(),
 			GisConstants.MVT_LAYER_NAME, GisConstants.MVT_EXTENT);

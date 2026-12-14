@@ -57,10 +57,11 @@ class OssAndSmsMultiVendorTest {
 			OssConstants.CATEGORY_QINIU,
 			OssConstants.CATEGORY_S3
 		}) {
-			// 华为/腾讯端点必须带地域（虚拟主机风格按地域签名），其余厂商用通用示例端点
+			// 华为/腾讯/七牛端点必须带地域（核-1：七牛不再用 us-east-1 默认探测），其余厂商用通用示例端点
 			String endpoint = switch (category) {
 				case OssConstants.CATEGORY_HUAWEI -> "https://obs.cn-north-4.myhuaweicloud.com";
 				case OssConstants.CATEGORY_TENCENT -> "https://cos.ap-guangzhou.myqcloud.com";
+				case OssConstants.CATEGORY_QINIU -> "https://s3.cn-east-1.qiniucs.com";
 				default -> "https://s3.example.com";
 			};
 			SysOss cfg = cloudOss("s3-" + category, category, endpoint);

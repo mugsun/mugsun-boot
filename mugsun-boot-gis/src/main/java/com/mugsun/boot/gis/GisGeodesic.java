@@ -831,53 +831,6 @@ public final class GisGeodesic {
 		return out;
 	}
 
-	/**
-	 * 缓冲用的等纬 RFC 极冠近似：把边界采样压到同一纬度再接到极点。
-	 * 仅 {@link #bufferPolar} 使用；入库走 {@link #toRfcPolar}，不要把等纬近似硬塞进规范化。
-	 */
-	static Geometry buildRfcCap(double edgeLat, boolean north, List<Coordinate> samples) {
-		double poleLat = north ? 90d : -90d;
-		List<Coordinate> lons = new ArrayList<>();
-		if (samples != null) {
-			for (Coordinate s : samples) {
-				lons.add(new Coordinate(normalizeLon180(s.x), edgeLat));
-			}
-		}
-		for (double lon : new double[] { -180d, -90d, 0d, 90d, 180d }) {
-			lons.add(new Coordinate(lon, edgeLat));
-		}
-		lons.sort((a, b) -> Double.compare(a.x, b.x));
-		List<Coordinate> ring = new ArrayList<>();
-		double prev = Double.NaN;
-		for (Coordinate c : lons) {
-			if (!Double.isNaN(prev) && Math.abs(c.x - prev) < 1e-9) {
-				continue;
-			}
-			ring.add(new Coordinate(c.x, edgeLat));
-			prev = c.x;
-		}
-		if (ring.isEmpty() || ring.get(0).x > -180d + 1e-9) {
-			ring.add(0, new Coordinate(-180d, edgeLat));
-		}
-		if (ring.get(ring.size() - 1).x < 180d - 1e-9) {
-			ring.add(new Coordinate(180d, edgeLat));
-		}
-		if (ring.size() > 37) {
-			List<Coordinate> sparse = new ArrayList<>();
-			sparse.add(ring.get(0));
-			double step = (ring.size() - 1) / 32.0;
-			for (int i = 1; i < 32; i++) {
-				sparse.add(ring.get(Math.min(ring.size() - 1, (int) Math.round(i * step))));
-			}
-			sparse.add(ring.get(ring.size() - 1));
-			ring = sparse;
-		}
-		ring.add(new Coordinate(180d, poleLat));
-		ring.add(new Coordinate(-180d, poleLat));
-		ring.add(new Coordinate(ring.get(0).x, ring.get(0).y));
-		return FACTORY.createPolygon(ring.toArray(new Coordinate[0]));
-	}
-
 	/** 经度归一到 (-180, 180] */
 	private static double normalizeLon180(double lon) {
 		double x = lon - Math.rint(lon / 360d) * 360d;
@@ -910,31 +863,9 @@ public final class GisGeodesic {
 			if (!(inv.getGeometryN(i) instanceof Polygon poly) || poly.isEmpty()) {
 				continue;
 			}
-			double edgeLat = north ? 90d : -90d;
-			List<Coordinate> samples = new ArrayList<>();
-			for (Coordinate c : poly.getExteriorRing().getCoordinates()) {
-				if (Math.abs(c.y) >= 90d - POLE_LAT_EPS) {
-					continue;
-				}
-				samples.add(c);
-				if (north) {
-					edgeLat = Math.min(edgeLat, c.y);
-				} else {
-					edgeLat = Math.max(edgeLat, c.y);
-				}
-			}
-			Geometry cap = buildRfcCap(edgeLat, north, samples);
-			if (!(cap instanceof Polygon capPoly) || poly.getNumInteriorRing() == 0) {
-				parts.add(cap);
-				continue;
-			}
-			LinearRing shell = capPoly.getExteriorRing();
-			LinearRing[] holes = new LinearRing[poly.getNumInteriorRing()];
-			for (int h = 0; h < holes.length; h++) {
-				holes[h] = FACTORY.createLinearRing(
-					normalizeRingLons(poly.getInteriorRingN(h).getCoordinates()));
-			}
-			parts.add(FACTORY.createPolygon(shell, holes));
+			// 审计 62：直接对反投影后的真实多边形走既有切口（rfcPolarCut 保留真实边界纬度，
+			// 仅在跨 ±180° 处经极点切口），不再用等纬极冠近似（会把真实边界压成常量纬度圈）。
+			parts.add(rfcPolarCut(poly, north));
 		}
 		if (parts.isEmpty()) {
 			return FACTORY.createPolygon();

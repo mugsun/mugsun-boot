@@ -83,7 +83,7 @@ public class GisAnalyzeService {
 		return switch (op) {
 			case GisConstants.OP_BUFFER -> buffer(source, geoms, distance, limit);
 			case GisConstants.OP_CENTROID -> perFeature(source, geoms, GisConstants.OP_CENTROID,
-				g -> codec.toWgs84(codec.toMercator(g).getCentroid()));
+				this::centroidWgs84);
 			case GisConstants.OP_BBOX -> envelope(source, geoms);
 			case GisConstants.OP_AREA -> metricsOnly(source, GisConstants.OP_AREA, measure(geoms));
 			case GisConstants.OP_LENGTH -> metricsOnly(source, GisConstants.OP_LENGTH, measure(geoms));
@@ -272,6 +272,31 @@ public class GisAnalyzeService {
 			feats.add(codec.toFeature(next, props, idOf(source, i)));
 		}
 		return envelopeResult(op, feats, measure(codec.fromCollection(wrapTemp(feats))));
+	}
+
+	/**
+	 * 椭球面质心（审计 56）：墨卡托平面质心在高纬严重偏移、跨 ±180° 几何更会横贯全球。
+	 * 按要素范围选 AEQD 局部等距投影（{@link GisProjection#forDistance}，极区自动极点投影），
+	 * 投影空间求质心再反投影；跨界几何先用既有“负经度东移”展开成连续体，投影中心取展开后范围中心。
+	 */
+	private Geometry centroidWgs84(Geometry g) {
+		Geometry continuous = GisAntimeridian.wraps(g) ? GisGeodesic.shiftNegativeLon(g) : g;
+		org.locationtech.jts.geom.Envelope env = continuous.getEnvelopeInternal();
+		GisProjection proj = GisProjection.forDistance(env);
+		Geometry centroid = proj.forward(continuous).getCentroid();
+		if (centroid.isEmpty()) {
+			return centroid;
+		}
+		Geometry back = proj.inverse(centroid);
+		double lon = back.getCentroid().getX();
+		while (lon <= -180d) {
+			lon += 360d;
+		}
+		while (lon > 180d) {
+			lon -= 360d;
+		}
+		double lat = back.getCentroid().getY();
+		return back.getFactory().createPoint(new org.locationtech.jts.geom.Coordinate(lon, lat));
 	}
 
 	private Map<String, Object> metricsOnly(Map<String, Object> source, String op, Map<String, Object> metrics) {

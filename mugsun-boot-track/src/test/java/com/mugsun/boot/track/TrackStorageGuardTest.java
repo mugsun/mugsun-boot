@@ -146,12 +146,14 @@ class TrackStorageGuardTest {
 	}
 
 	@Test
-	void redisFailureFailsOpen() {
+	void redisFailureFailsClosed() {
+		// 打磨15 定案：配额记账故障关闭（503），不再 fail-open 无界放行写入
 		when(ops.increment(anyString(), anyLong())).thenThrow(new RedisConnectionFailureException("down"));
-		TrackStorageGuard.Reservation reservation = guard.reserve(TrackStorageGuard.Channel.REPLAY, "ak1", 500);
-		guard.release(reservation);
-		verify(ops, never()).decrement(anyString(), anyLong());
-		verify(metrics, never()).dropped(anyString(), anyLong());
+		org.assertj.core.api.Assertions.assertThatThrownBy(
+			() -> guard.reserve(TrackStorageGuard.Channel.REPLAY, "ak1", 500))
+			.isInstanceOf(TrackCollectException.class)
+			.satisfies(e -> org.assertj.core.api.Assertions.assertThat(((TrackCollectException) e).getStatus()).isEqualTo(503));
+		verify(metrics).dropped("storage_quota_unavailable", 1);
 	}
 
 	@Test

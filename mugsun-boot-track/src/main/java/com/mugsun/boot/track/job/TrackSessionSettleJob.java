@@ -33,7 +33,9 @@ public class TrackSessionSettleJob {
 	 *  不依赖库会话时区）且未结算 → 定稿跳出/时长并置 settled=1 */
 	private static final String SETTLE_SQL = "UPDATE track_session SET"
 		+ " is_bounce = CASE WHEN pageviews <= 1 THEN 1 ELSE 0 END,"
-		+ " duration_ms = CAST(EXTRACT(EPOCH FROM (end_time - start_time)) * 1000 AS INT),"
+		// 审计核-3：时长超过 INT 上限（约 24.8 天）时饱和到列上限而非整句报错——单行坏数据
+		// 不该让整轮结算失败（会话可被异常客户端长期续命，end-start 无天然上界）
+		+ " duration_ms = CAST(LEAST(EXTRACT(EPOCH FROM (end_time - start_time)) * 1000, 2147483647) AS INT),"
 		+ " settled = 1, update_time = now()"
 		+ " WHERE settled = 0 AND is_deleted = 0 AND end_time < ?";
 

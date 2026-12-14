@@ -27,11 +27,12 @@ import java.util.Map;
  * <b>转化窗口</b> = 每层步骤须在前一步触达后 windowHours 小时内触达（§20.2 逐层 JOIN 链 SQL 形态：
  * {@code ts >= tK-1 AND ts <= tK-1 + make_interval(hours => ?)}）；窗口外/乱序不算。
  * 事件窗口 = [now-days, now]，明细扫描硬限 {@value TrackConstants#FUNNEL_DAYS_MAX} 天（§2「明细下钻限时分区」）。
- * <p><b>排序键 = ts（校时后发生时间），非 received_at</b>（G103 浏览器审查实证修正）：SDK 批量上报（5s/10 条
- * 触发）使同批事件 received_at 相同（服务端毫秒），严格 {@code received_at > t_prev} 会误杀同批内有序链条——
- * 真实短漏斗（注册→验证→完成 5s 内）必中招；§4.2 定义 ts 即「分析用发生时间（校时修正后，下钻口径）」，
- * 漏斗正是下钻。非紧邻语义下 tie 取 {@code >=}（同毫秒先后不可知，宽容转化与 PostHog 非严格序同款）；
- * received_at 仍用于事件窗口过滤（分区裁剪 + 服务端时间防客户端 ts 伪造逃逸窗口）。
+ * <p><b>排序键 = (received_at, id) 接收时序，非客户端 ts</b>（2026-12-14 审计 67 定案，取代 G103 旧口径）：
+ * ts 是客户端自报时间，可任意伪造——排序/转化窗口若认 ts，接入方（或被盗 appKey）能把窗口外事件
+ * 伪造成窗内、把乱序伪造成有序，转化率即可被刷。服务端接收时间不可伪造，故定序用它；
+ * G103 的同批误杀用复合序解决：同批事件在同一毫秒内到达时以雪花 id 定序（单次上报在同一节点
+ * 顺序处理、id 单调，批内即发生序），离线补发整批同窗同样保持因果；窗口条件为
+ * {@code (received_at, id) >= (t_prev, i_prev)} 的字典序。ts 仅作展示与会话时长等口径，不参与定序。
  * <p><b>SQL</b>（§20.2）：层数 = steps.size() 程序化生成 CTE 链（ev → s1 → ... → sN，逐层 JOIN 键 actor），
  * 事件名/窗口/时间全部占位符参数化，禁字符串拼接；命中 idx_event_query (app_key, event_name, received_at)。
  * <p><b>租户隔离</b>：JdbcTemplate 原生 SQL + 显式租户条件（与 TrackAnalysisService 同语义：
@@ -85,9 +86,9 @@ public class TrackFunnelService {
 		OffsetDateTime from = TrackDayWindow.of(ZoneId.of(zoneId), now.toInstant(), days).fromOffset();
 
 		// ev CTE：窗口内 steps 事件全集（app_key + tenantFrag + received_at 窗 + event_name IN + identity LEFT JOIN）；
-		// 排序/转化窗口用 ts（校时后发生时间，下钻口径），received_at 仅作窗口过滤（分区裁剪），见类 javadoc
+		// 定序键 = (received_at, id) 接收时序（审计 67），不认客户端 ts，见类 javadoc
 		StringBuilder sql = new StringBuilder(
-			"WITH ev AS (SELECT coalesce(m.user_id::text, e.distinct_id) AS actor, e.event_name, e.ts"
+			"WITH ev AS (SELECT coalesce(m.user_id::text, e.distinct_id) AS actor, e.event_name, e.received_at, e.id"
 				+ " FROM track_event e" + IDENTITY_JOIN
 				+ " WHERE e.app_key = ? AND e.received_at >= ? AND e.received_at <= ?");
 		List<Object> args = new ArrayList<>(List.of(appKey, from, now));
@@ -95,16 +96,23 @@ public class TrackFunnelService {
 		sql.append(" AND e.event_name IN (").append("?, ".repeat(stepList.size() - 1)).append("?))");
 		args.addAll(stepList);
 
-		// s1 = 各 actor 首次触达 step1 时刻
-		sql.append(", s1 AS (SELECT actor, min(ts) AS t1 FROM ev WHERE event_name = ? GROUP BY actor)");
+		// s1 = 各 actor 首次触达 step1 的 (received_at, id)（同刻以 id 最小者为首触达）
+		sql.append(", s1 AS (SELECT actor, min(received_at) AS t1,"
+			+ " (array_agg(id ORDER BY received_at ASC, id ASC))[1] AS i1"
+			+ " FROM ev WHERE event_name = ? GROUP BY actor)");
 		args.add(stepList.get(0));
-		// sK = 在 sK-1 触达后窗口小时内首次触达 stepK 的 actor（有序非紧邻；窗口外/乱序不进层）
+		// sK = 在 sK-1 触达后窗口小时内首次触达 stepK 的 actor（有序非紧邻；（received_at,id) 字典序 ≥ 前步，窗口外/乱序不进层）
 		for (int k = 2; k <= stepList.size(); k++) {
-			sql.append(", s").append(k).append(" AS (SELECT ev.actor, min(ev.ts) AS t").append(k)
+			sql.append(", s").append(k).append(" AS (SELECT ev.actor, min(ev.received_at) AS t").append(k)
+				.append(", (array_agg(ev.id ORDER BY ev.received_at ASC, ev.id ASC))[1] AS i").append(k)
 				.append(" FROM ev JOIN s").append(k - 1).append(" ON ev.actor = s").append(k - 1).append(".actor")
-				.append(" WHERE ev.event_name = ? AND ev.ts >= s").append(k - 1).append(".t").append(k - 1)
-				.append(" AND ev.ts <= s").append(k - 1).append(".t").append(k - 1)
-				.append(" + make_interval(hours => ?) GROUP BY ev.actor)");
+				.append(" WHERE ev.event_name = ?")
+				.append(" AND ev.received_at >= s").append(k - 1).append(".t").append(k - 1)
+				.append(" AND ev.received_at <= s").append(k - 1).append(".t").append(k - 1)
+				.append(" + make_interval(hours => ?)")
+				.append(" AND (ev.received_at > s").append(k - 1).append(".t").append(k - 1)
+				.append(" OR ev.id >= s").append(k - 1).append(".i").append(k - 1).append(")")
+				.append(" GROUP BY ev.actor)");
 			args.add(stepList.get(k - 1));
 			args.add((int) windowHours);
 		}

@@ -127,17 +127,18 @@ public class TrackJourneyService {
 		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 		OffsetDateTime from = TrackDayWindow.of(ZoneId.of(zoneId), now.toInstant(), days).fromOffset();
 
-		// seq：每次会话的页面序列。先去掉没有页面地址的，再把连着重复的同一个页面合成一次，最后从 1 开始编号
-		StringBuilder sql = new StringBuilder("WITH pv AS (SELECT e.session_id, " + PAGE_EXPR + " AS page, e.ts, e.id"
+		// seq：每次会话的页面序列。先去掉没有页面地址的，再把连着重复的同一个页面合成一次，最后从 1 开始编号。
+		// 页序定序键改 (received_at, id) 接收时序（审计 67，与漏斗同口径）：ts 客户端可伪造，不认它排序
+		StringBuilder sql = new StringBuilder("WITH pv AS (SELECT e.session_id, " + PAGE_EXPR + " AS page, e.received_at, e.id"
 			+ " FROM track_event e WHERE e.app_key = ? AND e.received_at >= ? AND e.received_at <= ?");
 		List<Object> args = new ArrayList<>(List.of(appKey, from, now));
 		sql.append(tenantFrag("e", tenant, args));
 		sql.append(" AND e.event_name = ?)");
 		args.add(TrackConstants.EVENT_PAGEVIEW);
-		sql.append(", marked AS (SELECT session_id, page, ts, id,"
-			+ " lag(page) OVER (PARTITION BY session_id ORDER BY ts, id) AS prev FROM pv WHERE page <> '')");
+		sql.append(", marked AS (SELECT session_id, page, received_at, id,"
+			+ " lag(page) OVER (PARTITION BY session_id ORDER BY received_at, id) AS prev FROM pv WHERE page <> '')");
 		sql.append(", seq AS (SELECT session_id, page,"
-			+ " row_number() OVER (PARTITION BY session_id ORDER BY ts, id) AS pos"
+			+ " row_number() OVER (PARTITION BY session_id ORDER BY received_at, id) AS pos"
 			+ " FROM marked WHERE prev IS DISTINCT FROM page)");
 
 		if (n == 0) {

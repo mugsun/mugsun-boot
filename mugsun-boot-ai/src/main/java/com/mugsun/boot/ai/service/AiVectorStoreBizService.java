@@ -4,6 +4,7 @@ import com.mugsun.boot.ai.AiConstants;
 import com.mugsun.boot.ai.AiModuleService;
 import com.mugsun.boot.ai.entity.AiVectorStore;
 import com.mugsun.boot.ai.mapper.AiVectorStoreMapper;
+import com.mugsun.boot.security.JdbcUrlValidator;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -182,6 +183,8 @@ public class AiVectorStoreBizService {
 		}
 		String url = "jdbc:postgresql://" + host + ":" + row.getPort() + "/"
 			+ (row.getDatabaseName() == null ? "" : row.getDatabaseName());
+		// 核-22：主机/库名字段拼串也过校验，防把 ?socketFactory= 塞进主机名
+		url = JdbcUrlValidator.validate(url);
 		try (Connection connection = DriverManager.getConnection(url,
 			row.getUsername() == null ? "" : row.getUsername(),
 			row.getPassword() == null ? "" : row.getPassword())) {

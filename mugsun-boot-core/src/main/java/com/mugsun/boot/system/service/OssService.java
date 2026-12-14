@@ -261,19 +261,25 @@ public class OssService {
 		// 默认工厂只设端点和凭据、不设地域也不开虚拟风格（新桶的地域探测本身就是路径风格请求、探测就会失败），
 		// 所以这两个厂商在这里预建带地域的客户端并打开虚拟风格，塞进工厂（工厂懒建时直接用这一把）。
 		if (OssConstants.CATEGORY_HUAWEI.equals(oss.getCategory())
-			|| OssConstants.CATEGORY_TENCENT.equals(oss.getCategory())) {
+			|| OssConstants.CATEGORY_TENCENT.equals(oss.getCategory())
+			|| OssConstants.CATEGORY_QINIU.equals(oss.getCategory())) {
 			String region = regionOfEndpoint(oss.getEndpoint(), oss.getCategory());
 			if (region == null) {
 				throw new ServiceException(OssConstants.CATEGORY_HUAWEI.equals(oss.getCategory())
 					? "华为云 OBS 的服务地址要写成带地域的 obs.地域.myhuaweicloud.com，例如 https://obs.cn-north-4.myhuaweicloud.com"
-					: "腾讯云 COS 的服务地址要写成带地域的 cos.地域.myqcloud.com，例如 https://cos.ap-guangzhou.myqcloud.com");
+					: OssConstants.CATEGORY_QINIU.equals(oss.getCategory())
+						? "七牛云 Kodo 的服务地址要写成带地域的 s3.地域.qiniucs.com，例如 https://s3.cn-east-1.qiniucs.com"
+						: "腾讯云 COS 的服务地址要写成带地域的 cos.地域.myqcloud.com，例如 https://cos.ap-guangzhou.myqcloud.com");
 			}
 			MinioClient client = MinioClient.builder()
 				.endpoint(oss.getEndpoint().trim())
 				.credentials(oss.getAccessKey(), oss.getSecretKey())
 				.region(region)
 				.build();
-			client.enableVirtualStyleEndpoint();
+			// 七牛两种风格都支持、保持默认路径风格；华为/腾讯强制虚拟主机（新桶只认它，旧桶同样支持虚拟主机风格）
+			if (!OssConstants.CATEGORY_QINIU.equals(oss.getCategory())) {
+				client.enableVirtualStyleEndpoint();
+			}
 			clientFactory.setClient(client);
 		}
 		return new MinioFileStorage(config, clientFactory);
@@ -307,6 +313,11 @@ public class OssService {
 		}
 		if (OssConstants.CATEGORY_TENCENT.equals(category)
 			&& labels.length >= 4 && "cos".equals(labels[0]) && "myqcloud".equals(labels[2])) {
+			return labels[1];
+		}
+		// 七牛：s3.<region>.qiniucs.com。显式地域避免客户端默认 us-east-1 探测（核-1）
+		if (OssConstants.CATEGORY_QINIU.equals(category)
+			&& labels.length >= 3 && "s3".equals(labels[0]) && "qiniucs".equals(labels[2])) {
 			return labels[1];
 		}
 		return null;

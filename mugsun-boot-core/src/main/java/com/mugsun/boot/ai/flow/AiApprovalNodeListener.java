@@ -31,7 +31,8 @@ import java.util.concurrent.TimeoutException;
 
 /**
  * warm-flow 节点 create 监听器：经 {@link AiFlowApprovalPort} 调用已发布 AiFlow，写回流程变量与 his.ext aiTrace；
- * 成功 skip PASS；失败按 onFailure 走 rejectLast / transfer:role / stay。
+ * 成功且 ai_pass≠false 时 skip PASS；执行失败、或执行成功但 ai_pass=false（审计核-13），按 onFailure
+ * 走 rejectLast / transfer:role / stay——业务未通过不再静默放行，下游无需再配条件节点兜底。
  * <p>保留 {@code com.mugsun.boot.ai.flow.AiApprovalNodeListener} 全限定名，兼容已有流程定义；
  * 具体 AI 执行由端口解耦，单体版由 AI 模块本地执行，微服务版由审批流服务经内部接口转给 AI 服务。
  */
@@ -133,6 +134,19 @@ public class AiApprovalNodeListener implements Listener {
 		aiTrace.put("errorCode", null);
 		aiTrace.put("errorMsg", null);
 		aiTrace.put("durationMs", System.currentTimeMillis() - t0);
+
+		// 审计核-13：执行成功 ≠ 业务通过。ai_pass 明确为 false 时按失败策略处置（默认退回上一步），
+		// 输出变量（ai_summary/ai_pass/ai_reason）仍合并进实例留痕；旧「执行成功就 PASS」会让
+		// 没有下游条件节点的流程直接放行未通过的单据。
+		if (Boolean.FALSE.equals(pass)) {
+			Map<String, Object> rejectExtra = inputSummaryMap(inputSummary);
+			rejectExtra.putAll(merge);
+			String why = reason == null || String.valueOf(reason).isBlank()
+				? "AI 预审未通过" : "AI 预审未通过：" + trimMsg(String.valueOf(reason));
+			fail(task, instance, variable, cfg.aiFlowId(), runId, AiApprovalConstants.ERR_NOT_PASSED,
+				why, t0, cfg.onFailure(), rejectExtra);
+			return;
+		}
 
 		try {
 			String hisExt = objectMapper.writeValueAsString(aiTrace);

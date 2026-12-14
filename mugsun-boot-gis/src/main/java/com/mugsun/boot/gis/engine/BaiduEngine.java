@@ -33,6 +33,11 @@ public class BaiduEngine implements GisMapEngine {
 
 	@Override
 	public String tileUri(String layer, int z, int x, int y, String key) {
+		// 审计核-5（外部阻塞留证，2026-12-14）：百度 vtile 的 x/y 编号体系与标准 slippy XYZ 是否一致，
+		// 需真实 AK 抓一组北京瓦片对照才能定论——无 AK 时 bdimg 对任何坐标都返回同一张占位图
+		// （实测：三组候选坐标文件大小/ MD5 完全相同），本机无可用百度 AK 与仓库内无样例凭据。
+		// 拿到 AK 后的验证法：固定上海/北京各一格，比较直传与「x-2^(z-1)、2^(z-1)-1-y」换算两组请求
+		// 哪组与 OL 视野叠加严丝合缝，再在此处落换算；在此之前保持直传（单测 GisMapEnginesTest 锁定现状）。
 		int s = Math.floorMod(x + y, 8) % 4;
 		if ("img".equals(GisGeoHits.normalizeLayer(layer))) {
 			return "https://maponline" + s + ".bdimg.com/starpic/?qt=satepc&u=x=" + x + ";y=" + y

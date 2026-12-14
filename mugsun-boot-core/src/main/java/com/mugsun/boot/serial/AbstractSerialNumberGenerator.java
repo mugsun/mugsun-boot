@@ -28,7 +28,10 @@ public abstract class AbstractSerialNumberGenerator implements SerialNumberGener
 
 	/** 从末值循环生成 count 个纯数字（跨周期回到 initNumber，随机步长累加） */
 	protected GenerateResult loop(Long lastNumber, LocalDateTime lastTime, SerialNumberInfo info, int count) {
-		long number = needReset(lastTime, info.ruleType()) ? info.initNumber() : lastNumber;
+		// 审计核-20：末值缺失（lastNumber 为空）时按初始号续生，不拆箱 NPE——
+		// 不重置规则（NONE）下 lastTime 有值而 lastNumber 为空的半成品行同样走这里
+		long number = lastNumber == null || needReset(lastTime, info.ruleType())
+			? info.initNumber() : lastNumber;
 		List<Long> numberList = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
 			number += info.stepRandomRange() > 1 ? ThreadLocalRandom.current().nextInt(1, info.stepRandomRange() + 1) : 1;
