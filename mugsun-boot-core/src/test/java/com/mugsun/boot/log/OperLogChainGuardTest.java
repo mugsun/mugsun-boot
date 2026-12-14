@@ -95,7 +95,7 @@ class OperLogChainGuardTest extends AbstractIntegrationTest {
 
 	@Test
 	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-	void anonymousAuditIsBoundedWhileAuthenticatedIsNot() throws Exception {
+	void anonymousOverflowFallsBackToSyncAppendWhileAuthenticatedIsUnbounded() throws Exception {
 		OperationLogService bounded = new OperationLogService(mapper, paramService, txManager, logRouter, 1);
 		long before = count();
 		CountDownLatch locked = new CountDownLatch(1);
@@ -110,15 +110,25 @@ class OperLogChainGuardTest extends AbstractIntegrationTest {
 			}
 		}));
 		assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-		for (int i = 0; i < 5; i++) {
-			bounded.saveAsync(entry(null, "/it/anon/" + i));
-		}
+		// 第 1 条占满排队名额（异步卡在链头锁上）
+		bounded.saveAsync(entry(null, "/it/anon/0"));
+		// 其余 4 条排队已满：转调用线程同步落库，同样卡在链头锁上（放新线程免得堵住测试线程），不丢弃
+		Thread overflow = Thread.ofVirtual().start(() -> {
+			for (int i = 1; i < 5; i++) {
+				bounded.saveAsync(entry(null, "/it/anon/" + i));
+			}
+		});
+		Thread.sleep(300);
 		for (int i = 0; i < 3; i++) {
 			TenantContext.execute(PLATFORM_TENANT, () -> bounded.saveAsync(entry("1", "/it/auth")));
 		}
-		assertThat(bounded.anonymousDroppedCount()).isEqualTo(4);
 		release.countDown();
 		holder.join();
-		awaitCount(before + 1 + 3);
+		overflow.join(30_000);
+		assertThat(overflow.isAlive()).isFalse();
+		// 5 条匿名审计一条不少：1 条排队 + 4 条同步兜底；同步兜底全程没有丢弃
+		assertThat(bounded.anonymousSyncFallbackCount()).isEqualTo(4);
+		assertThat(bounded.anonymousDroppedCount()).isEqualTo(0);
+		awaitCount(before + 5 + 3);
 	}
 }

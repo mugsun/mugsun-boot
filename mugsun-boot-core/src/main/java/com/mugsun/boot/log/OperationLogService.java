@@ -39,8 +39,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * 持锁者等数据库连接、持连接的虚拟线程又拿不到载体线程，会互相卡死（连接池耗尽）。
  * <p>多节点：本地锁只管单实例；落库在事务内先 {@code SELECT ... FOR UPDATE} 锁住链头行 {@code sys_oper_log_chain(id=1)}，
  * 跨实例串行化；{@code chain_prev} 唯一索引兜底，万一分叉直接撞唯一约束并重试一次。
- * <p>未登录请求的审计（operator 为空）限制同时排队数（{@code mugsun.audit.anonymous-max-pending}），超出即丢弃并告警计数，
- * 防匿名洪水把审计链串行点和连接池拖垮；已登录请求不受限。
+ * <p>未登录请求的审计（operator 为空）限制同时排队数（{@code mugsun.audit.anonymous-max-pending}），防匿名洪水把审计链串行点和连接池拖垮；
+ * 排队满时不再直接丢弃：调用线程同步落库兜底（架构「接下来在 main 上」第 5 项：满载补写、业务不失败），
+ * 同步落库也失败才计数告警丢弃；已登录请求不受排队上限约束。进程在同步落库完成前崩溃的瞬间条目仍可能丢失，这是当前硬边界。
  */
 @Service
 public class OperationLogService implements OperLogSink {
@@ -65,7 +66,10 @@ public class OperationLogService implements OperLogSink {
 	/** demo：等链头锁超过 lock_timeout 而丢弃的操作日志条数 */
 	private final AtomicLong demoLockTimeoutDropped = new AtomicLong();
 	private final Semaphore anonymousPermits;
+	/** 排队满后转同步落库也失败的条数（同步兜底本身不再丢弃，此计数才是真丢弃） */
 	private final AtomicLong anonymousDropped = new AtomicLong();
+	/** 排队满后由调用线程同步落库的条数 */
+	private final AtomicLong anonymousSyncFallback = new AtomicLong();
 	private final SimpleAsyncTaskExecutor executor;
 
 	public OperationLogService(SysOperLogMapper operLogMapper,
@@ -104,13 +108,22 @@ public class OperationLogService implements OperLogSink {
 		saveAsync(log);
 	}
 
-	/** 异步落库（虚拟线程 + 租户/MDC 透传）；未登录请求受排队上限保护，超出丢弃并计数 */
+	/**
+	 * 异步落库（虚拟线程 + 租户/MDC 透传）；未登录请求受排队上限保护，
+	 * 排队满时由调用线程同步落库兜底（不丢弃、业务不失败），同步落库失败才计数告警丢弃。
+	 */
 	public void saveAsync(SysOperLog log) {
 		boolean anonymous = log.getOperator() == null || log.getOperator().isBlank();
 		if (anonymous && !anonymousPermits.tryAcquire()) {
-			long n = anonymousDropped.incrementAndGet();
+			long n = anonymousSyncFallback.incrementAndGet();
 			if (n == 1 || n % 100 == 0) {
-				LOG.warn("未登录请求审计排队已满，已丢弃 {} 条（uri={}）", n, log.getRequestUri());
+				LOG.warn("未登录请求审计排队已满，改由调用线程同步落库（累计 {} 条，uri={}）", n, log.getRequestUri());
+			}
+			try {
+				append(log);
+			} catch (RuntimeException e) {
+				long d = anonymousDropped.incrementAndGet();
+				LOG.warn("未登录请求审计同步落库也失败，已丢弃 {} 条（uri={}）：{}", d, log.getRequestUri(), e.getMessage());
 			}
 			return;
 		}
@@ -132,9 +145,14 @@ public class OperationLogService implements OperLogSink {
 		return demoLockTimeoutDropped.get();
 	}
 
-	/** 运维/测试：累计丢弃的未登录审计条数 */
+	/** 运维/测试：排队满后同步落库也失败而丢弃的未登录审计条数 */
 	public long anonymousDroppedCount() {
 		return anonymousDropped.get();
+	}
+
+	/** 运维/测试：排队满后由调用线程同步落库兜底的条数 */
+	public long anonymousSyncFallbackCount() {
+		return anonymousSyncFallback.get();
 	}
 
 	/** 串行化：算链哈希 + 签名 + 落库，保证哈希链一致 */
