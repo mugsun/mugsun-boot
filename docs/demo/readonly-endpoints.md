@@ -217,6 +217,9 @@ GET/HEAD/OPTIONS 全部放行（`/open/**`、`/oauth2/**`、`/v1/**`、`/system/
 | POST | `/system/help/doc/remove` | HelpController#docRemove | 拒绝 |
 | POST | `/system/help/doc/submit` | HelpController#docSubmit | 拒绝 |
 | POST | `/system/help/view/{id}` | HelpController#view | 拒绝 |
+| POST | `/system/holiday/init-year` | HolidayController#initYear | 拒绝 |
+| POST | `/system/holiday/remove` | HolidayController#remove | 拒绝 |
+| POST | `/system/holiday/submit` | HolidayController#submit | 拒绝 |
 | POST | `/system/job-server/remove` | SysJobServerController#remove | 拒绝 |
 | POST | `/system/job-server/save` | SysJobServerController#save | 拒绝 |
 | POST | `/system/job-server/sync` | SysJobServerController#sync | 拒绝 |
@@ -261,6 +264,11 @@ GET/HEAD/OPTIONS 全部放行（`/open/**`、`/oauth2/**`、`/v1/**`、`/system/
 | POST | `/system/param/submit` | SysParamController#submit | 拒绝 |
 | POST | `/system/post/remove` | SysPostController#remove | 拒绝 |
 | POST | `/system/post/submit` | SysPostController#submit | 拒绝 |
+| POST | `/system/rate-limit/disable/{id}` | RateLimitController#disable | 拒绝 |
+| POST | `/system/rate-limit/enable/{id}` | RateLimitController#enable | 拒绝 |
+| POST | `/system/rate-limit/log/clear` | RateLimitController#clearLogs | 拒绝 |
+| POST | `/system/rate-limit/remove` | RateLimitController#remove | 拒绝 |
+| POST | `/system/rate-limit/submit` | RateLimitController#submit | 拒绝 |
 | POST | `/system/region/import` | SysRegionController#importData | 拒绝 |
 | POST | `/system/region/remove/{id}` | SysRegionController#remove | 拒绝 |
 | POST | `/system/region/submit` | SysRegionController#submit | 拒绝 |

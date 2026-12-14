@@ -27,7 +27,14 @@ public class SysOssController {
 
 	/** category 固定键白名单（禁类名入库：仅允许 OssService 可映射的类别） */
 	private static final Set<String> CATEGORIES = Set.of(
-		OssConstants.CATEGORY_LOCAL, OssConstants.CATEGORY_MINIO, OssConstants.CATEGORY_ALIYUN);
+		OssConstants.CATEGORY_LOCAL,
+		OssConstants.CATEGORY_MINIO,
+		OssConstants.CATEGORY_ALIYUN,
+		OssConstants.CATEGORY_TENCENT,
+		OssConstants.CATEGORY_HUAWEI,
+		OssConstants.CATEGORY_QINIU,
+		OssConstants.CATEGORY_S3
+	);
 
 	private final SysOssMapper ossMapper;
 	private final OssService ossService;
@@ -70,7 +77,7 @@ public class SysOssController {
 		String name = requireText(oss.getName(), "请填写存储名称", "存储名称请控制在 64 字以内", 64);
 		String code = requireCode(oss.getOssCode(), "请填写存储标识。用字母开头，只能包含字母、数字、下划线或连字符");
 		if (oss.getCategory() == null || !CATEGORIES.contains(oss.getCategory())) {
-			throw new ServiceException("请选择本地存储、MinIO 或阿里云");
+			throw new ServiceException("不支持的存储类型。请选择本地存储、MinIO、阿里云、腾讯云、华为云、七牛云或 S3 兼容存储");
 		}
 		if (oss.getSecretKey() != null && oss.getSecretKey().isBlank()) {
 			oss.setSecretKey(null);

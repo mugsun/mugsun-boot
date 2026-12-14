@@ -3825,3 +3825,143 @@ FROM (
 ) g
 WHERE NOT EXISTS (SELECT 1 FROM sys_role_menu x
                   WHERE x.role_id = g.role_id AND x.menu_id = g.menu_id AND x.is_deleted = 0);
+
+-- ====================================================================
+-- 原 V24__rate_limit_and_holiday.sql
+-- ====================================================================
+-- pg2dm: manual
+-- 动态限流规则/触发日志 + 节假日与工作日日历表及菜单种子（达梦）。幂等。
+
+CREATE TABLE sys_rate_limit (
+	id             BIGINT PRIMARY KEY,
+	rule_name      VARCHAR(64)  NOT NULL,
+	rule_code      VARCHAR(64)  NOT NULL,
+	path_pattern   VARCHAR(128) NOT NULL,
+	http_method    VARCHAR(16)  DEFAULT 'ALL' NOT NULL,
+	limit_type     VARCHAR(16)  DEFAULT 'IP' NOT NULL,
+	limit_count    INT          NOT NULL,
+	window_seconds INT          NOT NULL,
+	status         INT          DEFAULT 1 NOT NULL,
+	remark         VARCHAR(255),
+	create_time    TIMESTAMP    DEFAULT SYSDATE,
+	update_time    TIMESTAMP,
+	is_deleted     INT          DEFAULT 0 NOT NULL
+);
+CREATE INDEX idx_sys_rate_limit_code ON sys_rate_limit (rule_code);
+CREATE INDEX idx_sys_rate_limit_status ON sys_rate_limit (status, is_deleted);
+COMMENT ON TABLE sys_rate_limit IS '动态限流规则（平台级）';
+
+CREATE TABLE sys_rate_limit_log (
+	id             BIGINT PRIMARY KEY,
+	rule_id        BIGINT,
+	rule_code      VARCHAR(64),
+	rule_name      VARCHAR(64),
+	request_path   VARCHAR(255),
+	http_method    VARCHAR(16),
+	limit_type     VARCHAR(16),
+	limit_key      VARCHAR(128),
+	client_ip      VARCHAR(64),
+	user_id        BIGINT,
+	tenant_id      VARCHAR(32),
+	limit_count    INT,
+	window_seconds INT,
+	user_agent     VARCHAR(255),
+	create_time    TIMESTAMP    DEFAULT SYSDATE,
+	update_time    TIMESTAMP,
+	is_deleted     INT          DEFAULT 0 NOT NULL
+);
+CREATE INDEX idx_sys_rate_limit_log_time ON sys_rate_limit_log (create_time DESC);
+CREATE INDEX idx_sys_rate_limit_log_rule ON sys_rate_limit_log (rule_code);
+COMMENT ON TABLE sys_rate_limit_log IS '动态限流触发日志（平台级）';
+
+CREATE TABLE sys_holiday (
+	id           BIGINT PRIMARY KEY,
+	holiday_date DATE        NOT NULL,
+	holiday_year INT         NOT NULL,
+	holiday_name VARCHAR(64) NOT NULL,
+	day_type     VARCHAR(16) NOT NULL,
+	remark       VARCHAR(255),
+	create_time  TIMESTAMP   DEFAULT SYSDATE,
+	update_time  TIMESTAMP,
+	is_deleted   INT         DEFAULT 0 NOT NULL
+);
+CREATE INDEX idx_sys_holiday_date ON sys_holiday (holiday_date);
+CREATE INDEX idx_sys_holiday_year ON sys_holiday (holiday_year, is_deleted);
+COMMENT ON TABLE sys_holiday IS '法定节假日与调休补班配置（平台级）';
+
+-- 2026 年法定节假日与调休补班默认种子（达梦）
+INSERT INTO sys_holiday (id, holiday_date, holiday_year, holiday_name, day_type, remark, create_time, is_deleted)
+SELECT v.id, v.d, 2026, v.name, v.dtype, '内置法定节假日', SYSDATE, 0
+FROM (
+	SELECT 1240000000000002601 AS id, DATE '2026-01-01' AS d, '元旦' AS name, 'HOLIDAY' AS dtype FROM DUAL UNION ALL
+	SELECT 1240000000000002602, DATE '2026-01-02', '元旦', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002603, DATE '2026-01-03', '元旦', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002604, DATE '2026-01-04', '元旦调休补班', 'WORKDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002605, DATE '2026-02-14', '春节调休补班', 'WORKDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002606, DATE '2026-02-15', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002607, DATE '2026-02-16', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002608, DATE '2026-02-17', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002609, DATE '2026-02-18', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002610, DATE '2026-02-19', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002611, DATE '2026-02-20', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002612, DATE '2026-02-21', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002613, DATE '2026-02-22', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002614, DATE '2026-02-23', '春节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002615, DATE '2026-02-28', '春节调休补班', 'WORKDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002616, DATE '2026-04-04', '清明节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002617, DATE '2026-04-05', '清明节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002618, DATE '2026-04-06', '清明节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002619, DATE '2026-05-01', '劳动节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002620, DATE '2026-05-02', '劳动节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002621, DATE '2026-05-03', '劳动节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002622, DATE '2026-05-04', '劳动节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002623, DATE '2026-05-05', '劳动节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002624, DATE '2026-05-09', '劳动节调休补班', 'WORKDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002625, DATE '2026-06-19', '端午节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002626, DATE '2026-06-20', '端午节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002627, DATE '2026-06-21', '端午节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002628, DATE '2026-09-20', '国庆节调休补班', 'WORKDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002629, DATE '2026-09-25', '中秋节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002630, DATE '2026-09-26', '中秋节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002631, DATE '2026-09-27', '中秋节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002632, DATE '2026-10-01', '国庆节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002633, DATE '2026-10-02', '国庆节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002634, DATE '2026-10-03', '国庆节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002635, DATE '2026-10-04', '国庆节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002636, DATE '2026-10-05', '国庆节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002637, DATE '2026-10-06', '国庆节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002638, DATE '2026-10-07', '国庆节', 'HOLIDAY' FROM DUAL UNION ALL
+	SELECT 1240000000000002639, DATE '2026-10-10', '国庆节调休补班', 'WORKDAY' FROM DUAL
+) v
+WHERE NOT EXISTS (SELECT 1 FROM sys_holiday x WHERE x.holiday_date = v.d AND x.is_deleted = 0);
+
+INSERT INTO sys_menu (id, parent_id, menu_name, path, component, menu_type, permission, sort, icon, is_public, create_time, is_deleted)
+SELECT 1200000000000000181, p.id, '限流规则', '/system/rate-limit', '/system/rate-limit', 'C', 'sys:rate-limit:list', 47, 'ri:speed-line', 0, SYSDATE, 0
+FROM sys_menu p
+WHERE p.path = '/system' AND p.is_deleted = 0
+  AND NOT EXISTS (SELECT 1 FROM sys_menu WHERE path = '/system/rate-limit' AND is_deleted = 0);
+
+INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, permission, sort, create_time, is_deleted)
+SELECT v.id, p.id, v.name, 'F', v.perm, v.sort, SYSDATE, 0
+FROM (
+	SELECT 1200000000000000182 AS id, '保存限流规则' AS name, 'sys:rate-limit:save' AS perm, 1 AS sort FROM DUAL UNION ALL
+	SELECT 1200000000000000183, '启停限流规则', 'sys:rate-limit:edit', 2 FROM DUAL UNION ALL
+	SELECT 1200000000000000184, '删除限流规则', 'sys:rate-limit:remove', 3 FROM DUAL
+) v
+JOIN sys_menu p ON p.path = '/system/rate-limit' AND p.is_deleted = 0
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu x WHERE x.permission = v.perm AND x.is_deleted = 0);
+
+INSERT INTO sys_menu (id, parent_id, menu_name, path, component, menu_type, permission, sort, icon, is_public, create_time, is_deleted)
+SELECT 1200000000000000185, p.id, '节假日', '/system/holiday', '/system/holiday', 'C', 'sys:holiday:list', 48, 'ri:calendar-line', 0, SYSDATE, 0
+FROM sys_menu p
+WHERE p.path = '/system' AND p.is_deleted = 0
+  AND NOT EXISTS (SELECT 1 FROM sys_menu WHERE path = '/system/holiday' AND is_deleted = 0);
+
+INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, permission, sort, create_time, is_deleted)
+SELECT v.id, p.id, v.name, 'F', v.perm, v.sort, SYSDATE, 0
+FROM (
+	SELECT 1200000000000000186 AS id, '保存节假日' AS name, 'sys:holiday:save' AS perm, 1 AS sort FROM DUAL UNION ALL
+	SELECT 1200000000000000187, '删除节假日', 'sys:holiday:remove', 2 FROM DUAL
+) v
+JOIN sys_menu p ON p.path = '/system/holiday' AND p.is_deleted = 0
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu x WHERE x.permission = v.perm AND x.is_deleted = 0);

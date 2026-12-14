@@ -83,6 +83,8 @@ public class DataInitializer implements CommandLineRunner {
 			seedGenSchemePage();
 			seedSerialNumberPage();
 			seedNotifyPages();
+			seedRateLimitPage();
+			seedHolidayPage();
 			return null;
 		});
 	}
@@ -508,6 +510,59 @@ public class DataInitializer implements CommandLineRunner {
 		}
 		seedMenuButton(template.getId(), 1200000000000000179L, "保存通知模板", "sys:notify:save", 1);
 		seedMenuButton(template.getId(), 1200000000000000180L, "删除通知模板", "sys:notify:remove", 2);
+	}
+
+	/** 动态限流规则与触发日志页。基线已灌过的库靠这里补菜单和按钮权限。 */
+	private void seedRateLimitPage() {
+		SysMenu parent = menuMapper.selectOneByQuery(QueryWrapper.create().eq("path", "/system"));
+		if (parent == null) {
+			return;
+		}
+		SysMenu page = menuMapper.selectOneByQuery(QueryWrapper.create().eq("path", "/system/rate-limit"));
+		if (page == null) {
+			page = new SysMenu();
+			page.setId(1200000000000000181L);
+			page.setParentId(parent.getId());
+			page.setMenuName("限流规则");
+			page.setPath("/system/rate-limit");
+			page.setComponent("/system/rate-limit");
+			page.setMenuType("C");
+			page.setPermission("sys:rate-limit:list");
+			page.setSort(47);
+			page.setIcon("ri:speed-line");
+			page.setIsPublic(0);
+			page.setIsHide(0);
+			menuMapper.insert(page);
+		}
+		seedMenuButton(page.getId(), 1200000000000000182L, "保存限流规则", "sys:rate-limit:save", 1);
+		seedMenuButton(page.getId(), 1200000000000000183L, "启停限流规则", "sys:rate-limit:edit", 2);
+		seedMenuButton(page.getId(), 1200000000000000184L, "删除限流规则", "sys:rate-limit:remove", 3);
+	}
+
+	/** 节假日与工作日日历页。基线已灌过的库靠这里补菜单和按钮权限。 */
+	private void seedHolidayPage() {
+		SysMenu parent = menuMapper.selectOneByQuery(QueryWrapper.create().eq("path", "/system"));
+		if (parent == null) {
+			return;
+		}
+		SysMenu page = menuMapper.selectOneByQuery(QueryWrapper.create().eq("path", "/system/holiday"));
+		if (page == null) {
+			page = new SysMenu();
+			page.setId(1200000000000000185L);
+			page.setParentId(parent.getId());
+			page.setMenuName("节假日");
+			page.setPath("/system/holiday");
+			page.setComponent("/system/holiday");
+			page.setMenuType("C");
+			page.setPermission("sys:holiday:list");
+			page.setSort(48);
+			page.setIcon("ri:calendar-line");
+			page.setIsPublic(0);
+			page.setIsHide(0);
+			menuMapper.insert(page);
+		}
+		seedMenuButton(page.getId(), 1200000000000000186L, "保存节假日", "sys:holiday:save", 1);
+		seedMenuButton(page.getId(), 1200000000000000187L, "删除节假日", "sys:holiday:remove", 2);
 	}
 
 	private void seedMenuButton(Long parentId, Long id, String name, String permission, int sort) {

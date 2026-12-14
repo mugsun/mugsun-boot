@@ -87,7 +87,7 @@ public class OssService {
 	}
 
 	/**
-	 * 平台所属类别（local/minio/aliyun）：DB 注册平台查 sys_oss 行；
+	 * 平台所属类别（local/minio/aliyun/tencent/huawei/qiniu/s3）：DB 注册平台查 sys_oss 行；
 	 * yaml 默认平台及配置行已删的历史平台按 local 处理（本地下载语义兜底）。
 	 */
 	public String categoryOf(String platform) {
@@ -140,16 +140,24 @@ public class OssService {
 	}
 
 	/** 按 category 固定键构建存储平台（禁类名入库：库表只存类别键，Java 类映射收敛于此） */
-	private FileStorage buildStorage(SysOss oss) {
+	FileStorage buildStorage(SysOss oss) {
 		switch (oss.getCategory() == null ? "" : oss.getCategory()) {
 			case OssConstants.CATEGORY_LOCAL:
 				return buildLocal(oss);
 			case OssConstants.CATEGORY_MINIO:
-				return buildMinio(oss);
+				return buildS3Compatible(oss, "MinIO");
 			case OssConstants.CATEGORY_ALIYUN:
 				return buildAliyun(oss);
+			case OssConstants.CATEGORY_TENCENT:
+				return buildS3Compatible(oss, "腾讯云 COS");
+			case OssConstants.CATEGORY_HUAWEI:
+				return buildS3Compatible(oss, "华为云 OBS");
+			case OssConstants.CATEGORY_QINIU:
+				return buildS3Compatible(oss, "七牛云 Kodo");
+			case OssConstants.CATEGORY_S3:
+				return buildS3Compatible(oss, "S3 兼容存储");
 			default:
-				throw new ServiceException("请选择本地存储、MinIO 或阿里云");
+				throw new ServiceException("不支持的存储类型。请选择本地存储、MinIO、阿里云、腾讯云、华为云、七牛云或 S3 兼容存储");
 		}
 	}
 
@@ -224,11 +232,19 @@ public class OssService {
 		return new LocalPlusFileStorage(config);
 	}
 
-	private FileStorage buildMinio(SysOss oss) {
-		require(oss.getEndpoint(), "MinIO 请填写服务地址。写成 http://主机:端口 后再保存");
-		require(oss.getBucketName(), "MinIO 请填写桶名后再保存");
-		require(oss.getAccessKey(), "MinIO 请填写 AccessKey 后再保存");
-		require(oss.getSecretKey(), "MinIO 请填写 SecretKey 后再保存");
+	/** 构建 MinIO 及标准 S3v4 兼容存储平台（MinIO / RustFS / AWS S3 / 腾讯云 COS / 华为云 OBS / 七牛云 Kodo） */
+	private FileStorage buildS3Compatible(SysOss oss, String vendorLabel) {
+		if (OssConstants.CATEGORY_MINIO.equals(oss.getCategory())) {
+			require(oss.getEndpoint(), "MinIO 请填写服务地址。写成 http://主机:端口 后再保存");
+			require(oss.getBucketName(), "MinIO 请填写桶名后再保存");
+			require(oss.getAccessKey(), "MinIO 请填写 AccessKey 后再保存");
+			require(oss.getSecretKey(), "MinIO 请填写 SecretKey 后再保存");
+		} else {
+			require(oss.getEndpoint(), "请填写服务地址后再保存");
+			require(oss.getBucketName(), "请填写桶名后再保存");
+			require(oss.getAccessKey(), "请填写 AccessKey 后再保存");
+			require(oss.getSecretKey(), "请填写 SecretKey 后再保存");
+		}
 		FileStorageProperties.MinioConfig config = new FileStorageProperties.MinioConfig();
 		config.setPlatform(oss.getOssCode());
 		config.setEndPoint(oss.getEndpoint());
@@ -238,6 +254,7 @@ public class OssService {
 		config.setBasePath("");
 		// 平台 url = domain + basePath + path + filename 直接拼接，domain 必须空串兜底（null 会拼出 "null" 前缀）
 		config.setDomain(oss.getDomain() == null ? "" : oss.getDomain());
+		log.debug("构建 S3 兼容对象存储平台 platform={}, vendor={}", oss.getOssCode(), vendorLabel);
 		return new MinioFileStorage(config, new MinioFileStorageClientFactory(config));
 	}
 

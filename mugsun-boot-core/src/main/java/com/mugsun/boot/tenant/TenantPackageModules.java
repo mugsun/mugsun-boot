@@ -95,6 +95,7 @@ public final class TenantPackageModules {
 		"/system/job-server",
 		"/system/job",
 		"/system/api-key",
+		"/system/rate-limit",
 		"/system/client",
 		"/system/sms",
 		// 平台全局配置（表无 tenant_id）
@@ -132,6 +133,7 @@ public final class TenantPackageModules {
 		"/system/menu",
 		"/system/dict",
 		"/system/param",
+		"/system/holiday",
 		"/system/client"
 	);
 
