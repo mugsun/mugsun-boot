@@ -128,6 +128,45 @@ class XssProtectionFilterTest {
 		assertThat(passed.get()).isTrue();
 	}
 
+	@Test
+	@DisplayName("开关打开时 /inner 内部接口整段跳过：正文与参数原样透传（架构第 7 项）")
+	void innerPathBypassesEvenWhenEnabledStrict() throws Exception {
+		XssProperties props = new XssProperties();
+		props.setEnabled(true);
+		props.setMode(XssMode.REJECT);
+		XssProtectionFilter filter = filterOf(props, null);
+
+		String body = "{\"html\":\"<script>alert(1)</script>\",\"expr\":\"a < 10\"}";
+		MockHttpServletRequest req = new MockHttpServletRequest("POST", "/inner/ai/flow/approval");
+		req.setContentType("application/json");
+		req.setContent(body.getBytes(StandardCharsets.UTF_8));
+		req.setParameter("q", "<img src=x onerror=alert(1)>");
+		MockHttpServletResponse resp = new MockHttpServletResponse();
+		AtomicReference<Object> seenRequest = new AtomicReference<>();
+		AtomicReference<String> seenBody = new AtomicReference<>();
+		AtomicReference<String> seenParam = new AtomicReference<>();
+
+		// 跳过路径不包装请求、直接原样放行：内部调用正文先过验签、再按原文给业务方，改写会让两者不一致
+		filter.doFilter(req, resp, (r, s) -> {
+			seenRequest.set(r);
+			seenBody.set(new String(r.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+			seenParam.set(r.getParameter("q"));
+		});
+
+		assertThat(resp.getStatus()).isEqualTo(200);
+		assertThat(seenRequest.get()).isSameAs(req);
+		assertThat(seenBody.get()).isEqualTo(body);
+		assertThat(seenParam.get()).isEqualTo("<img src=x onerror=alert(1)>");
+	}
+
+	@Test
+	@DisplayName("默认形态：开关关闭，且默认跳过清单包含 /inner/**")
+	void defaultsAreDisabledAndSkipInner() {
+		XssProperties props = new XssProperties();
+		assertThat(props.isEnabled()).isFalse();
+		assertThat(props.getSkipPaths()).contains("/inner/**");
+	}
+
 	static class DummyController {
 		@XssIgnore
 		public void ignored() {
