@@ -422,7 +422,10 @@ public class GenRenderService {
 			case "Timestamp" -> "LocalDateTime";
 			case "Date" -> "LocalDate";
 			case "Time" -> "LocalTime";
-			default -> javaType;
+			// 名单外类型不原样进源码（保存层已拦，这里兜底）：回落 String，避免生成物里出现任意文本
+			case "String", "Integer", "Long", "BigDecimal", "Double", "Float", "Short", "Boolean",
+				 "LocalDateTime", "LocalDate", "LocalTime", "byte[]" -> javaType;
+			default -> "String";
 		};
 	}
 

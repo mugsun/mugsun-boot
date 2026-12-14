@@ -95,7 +95,14 @@ public class GisLayerController {
 	@SaCheckPermission(value = { GisConstants.PERM_LAYER_LIST, GisConstants.PERM_WORKSPACE }, mode = SaMode.OR)
 	public R<GisLayer> detail(@PathVariable Long id) {
 		moduleService.requireEnabled();
-		return R.data(require(id));
+		GisLayer row = require(id);
+		// 停用图层详情只给有保存权限的管理者（要能打开改回去），只看图层/进工作台的人按不存在处理——
+		// 场景叠加与工作台也走这个口子，停用后在这里就断了，几何不再经详情回流
+		if (Integer.valueOf(GisConstants.STATUS_DISABLE).equals(row.getStatus())
+			&& !cn.dev33.satoken.stp.StpUtil.hasPermission(GisConstants.PERM_LAYER_SAVE)) {
+			throw new ServiceException("这个图层未启用。请到图层管理里启用后再使用");
+		}
+		return R.data(row);
 	}
 
 	@PostMapping(value = "/ingest", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -214,16 +221,24 @@ public class GisLayerController {
 		row.setFeatureCount(featureCount);
 		row.setBbox(bbox);
 		row.setRemark(remark.isEmpty() ? null : remark);
-		Integer status = body.get("status") instanceof Number s ? s.intValue() : GisConstants.STATUS_ENABLE;
-		row.setStatus(status == 0 ? GisConstants.STATUS_DISABLE : GisConstants.STATUS_ENABLE);
+		// 更新不带 status 时保持原值（缺省按启用只适用于新建）；此前一律写启用会把停用图层保存一次就改回启用
+		if (body.get("status") instanceof Number s) {
+			row.setStatus(s.intValue() == 0 ? GisConstants.STATUS_DISABLE : GisConstants.STATUS_ENABLE);
+		} else if (row.getStatus() == null) {
+			row.setStatus(GisConstants.STATUS_ENABLE);
+		}
 		if (row.getId() == null) {
 			layerMapper.insertSelective(row);
 		} else {
 			row.sanitizeForUpdate();
 			layerMapper.update(row);
 		}
-		// 要素行是空间查询的加速副本，同步失败只降级不报错（见 GisFeatureStore）
-		featureStore.sync(row.getId(), row.getTenantId(), row.getKind(), row.getDataJson());
+		// 要素行是空间查询的加速副本，同步失败只降级不报错（见 GisFeatureStore）：
+		// PostGIS 可用但同步失败时在回执里说清（查询行数对不上会回落正文计算）；PostGIS 不可用是预期降级，不提
+		int synced = featureStore.sync(row.getId(), row.getTenantId(), row.getKind(), row.getDataJson());
+		String syncFailMsg = featureStore.available() && synced < 0
+			? I18n.translate("空间查询副本同步失败，查询会回落到图层正文计算（结果不受影响，可能较慢）")
+			: null;
 		R<GisLayer> res = R.data(row);
 		if (!warnings.isEmpty()) {
 			row.setWarnings(warnings);
@@ -231,6 +246,9 @@ public class GisLayerController {
 				warnings.size(), Sentences.join(warnings.subList(0, Math.min(5, warnings.size())))));
 		} else {
 			res.setMsg(creating ? "已新增。列表里可以打开，也能叠加到地图" : "已保存。地图会用这份图层");
+		}
+		if (syncFailMsg != null) {
+			res.setMsg(res.getMsg() + " " + syncFailMsg);
 		}
 		return res;
 	}

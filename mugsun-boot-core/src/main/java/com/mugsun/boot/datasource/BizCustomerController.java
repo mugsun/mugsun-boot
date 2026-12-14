@@ -70,8 +70,9 @@ public class BizCustomerController {
 			throw new ServiceException("备注请控制在 255 个字以内");
 		}
 		param.setName(name);
-		param.setPhone(phone.isEmpty() ? null : phone);
-		param.setRemark(remark.isEmpty() ? null : remark);
+		// 清空写空串而不是 null：mapper.update 跳过 null 列，写 null 的话清空电话/备注会提示成功但库里仍是旧值
+		param.setPhone(phone);
+		param.setRemark(remark);
 		QueryWrapper duplicated = QueryWrapper.create().eq("name", name);
 		if (param.getId() != null) {
 			duplicated.ne("id", param.getId());

@@ -2,6 +2,7 @@ package com.mugsun.boot.log;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.spi.OperLogEntry;
 import com.mugsun.boot.log.spi.OperLogSink;
 import jakarta.servlet.http.HttpServletRequest;
@@ -51,7 +52,7 @@ public class AutoAuditAspect {
 		long start = System.currentTimeMillis();
 		String method = point.getSignature().getDeclaringTypeName() + "." + point.getSignature().getName();
 		String requestUri = req.getRequestURI();
-		String ip = req.getRemoteAddr();
+		String ip = ClientIpResolver.clientIp(req);
 		String params = AuditMask.maskAndTruncate(objectMapper, point.getArgs());
 		String operator = currentOperator();
 		int status = 1;

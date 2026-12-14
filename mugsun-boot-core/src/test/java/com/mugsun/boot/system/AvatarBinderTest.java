@@ -34,7 +34,8 @@ class AvatarBinderTest {
 	void setUp() {
 		mapper = mock(SysAttachMapper.class);
 		writer = mock(UserAvatarWriter.class);
-		binder = new AvatarBinder(new com.mugsun.boot.system.service.AttachService(mapper), writer);
+		binder = new AvatarBinder(new com.mugsun.boot.system.service.AttachService(mapper,
+			mock(org.dromara.x.file.storage.core.FileStorageService.class)), writer);
 	}
 
 	private SysAttach stored(Long owner, String tenant, String access, String path) {

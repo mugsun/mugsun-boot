@@ -88,9 +88,9 @@ class Sm4KeyMigrationToolTest extends AbstractIntegrationTest {
 	}
 
 	@Test
-	@DisplayName("字段清单正好 15 个")
-	void fifteenFields() {
-		assertThat(Sm4KeyMigrationTool.FIELDS.values().stream().mapToInt(java.util.List::size).sum()).isEqualTo(15);
+	@DisplayName("字段清单正好 19 个")
+	void nineteenFields() {
+		assertThat(Sm4KeyMigrationTool.FIELDS.values().stream().mapToInt(java.util.List::size).sum()).isEqualTo(19);
 	}
 
 	private static String idCard(Connection c) throws Exception {

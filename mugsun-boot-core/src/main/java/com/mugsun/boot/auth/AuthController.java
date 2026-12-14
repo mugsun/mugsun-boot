@@ -165,17 +165,11 @@ public class AuthController {
 		// 停用账号禁止登录（停用=封号语义，全通道统一）
 		assertUserLoginable(user, username, request, client.clientId());
 		loginLockService.clear(lockKey);
-		// 双因子登录（默认关闭）：密码通过后下发二次验证码，暂不发 token
-		if (twoFactorService.isEnabled()) {
-			String[] challenge = twoFactorService.challenge(user.id(), twoFactorContact(user));
-			authLoginService.saveLoginLog(username, request, client.clientId(), user.tenantId(), 1, "登录待二次验证", "password");
-			java.util.Map<String, Object> resp = new java.util.HashMap<>();
-			resp.put("twoFactorRequired", true);
-			resp.put("twoFactorToken", challenge[0]);
-			if (challenge[1] != null) {
-				resp.put("twoFactorCode", challenge[1]);
-			}
-			return R.data(resp);
+		// 双因子登录（默认关闭）：密码通过后下发二次验证码，暂不发 token。三条登录通道共用这一道挑战
+		Map<String, Object> challengeResp =
+			twoFactorChallengeIfEnabled(user, request, client.clientId(), "password");
+		if (challengeResp != null) {
+			return R.data(challengeResp);
 		}
 		// 按 client 策略：令牌有效期 + 设备类型；登录 IP/UA 落终端扩展数据（在线用户展示用，机制不动仅补展示）
 		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
@@ -212,14 +206,43 @@ public class AuthController {
 		Long userId = twoFactorService.verify(body.get("twoFactorToken"), body.get("code"));
 		AuthAccount user = authAccountPort.findById(userId);
 		assertUserLoginable(user, user.username(), request, ClientConstants.DEFAULT_CLIENT_ID);
-		StpUtil.login(userId, new cn.dev33.satoken.stp.parameter.SaLoginParameter()
-			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, com.mugsun.boot.common.web.ClientIpResolver.clientIp(request))
+		finishLogin(user, ClientConstants.DEFAULT_CLIENT_ID, request);
+		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "双因子登录成功", "password");
+		return R.data(Map.of("token", StpUtil.getTokenValue()));
+	}
+
+	/**
+	 * 双因子挑战收口：策略开启时给已通过第一道校验的用户下发二次验证码并返回待验证响应，
+	 * 未开启返回 null 由调用方继续发会话。账密、短信、社交三条登录通道都先过这道关——
+	 * 以前短信/社交绕过它直接发完整会话，等于双因子只挡一道门。
+	 * 通道选择同账密登录：sms 渠道发到手机号、其余发到邮箱（邮箱渠道下光持有手机号已进不来）。
+	 */
+	private Map<String, Object> twoFactorChallengeIfEnabled(AuthAccount user, HttpServletRequest request,
+			String clientId, String loginType) {
+		if (!twoFactorService.isEnabled()) {
+			return null;
+		}
+		String[] challenge = twoFactorService.challenge(user.id(), twoFactorContact(user));
+		authLoginService.saveLoginLog(user.username(), request, clientId, user.tenantId(), 1, "登录待二次验证", loginType);
+		Map<String, Object> resp = new java.util.HashMap<>();
+		resp.put("twoFactorRequired", true);
+		resp.put("twoFactorToken", challenge[0]);
+		if (challenge[1] != null) {
+			resp.put("twoFactorCode", challenge[1]);
+		}
+		return resp;
+	}
+
+	/** 发会话收尾收口：三条登录通道与双因子通过后共用（终端 IP/UA + 租户与改密标记进会话） */
+	private void finishLogin(AuthAccount user, String deviceType, HttpServletRequest request) {
+		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
+			.setDeviceType(deviceType)
+			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP,
+				com.mugsun.boot.common.web.ClientIpResolver.clientIp(request))
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
 		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
 			SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
-		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "双因子登录成功", "password");
-		return R.data(Map.of("token", StpUtil.getTokenValue()));
 	}
 
 	/** 双因子收件地址解析：sms 渠道取手机号，其余取邮箱（V53 起 sys_user 有 email 列） */
@@ -355,7 +378,13 @@ public class AuthController {
 			authLoginService.saveLoginLog(phone, request, ClientConstants.DEFAULT_CLIENT_ID, TenantConstants.DEFAULT_TENANT_ID, 0, "短信验证码错误", "sms");
 			throw new ServiceException("手机号或验证码错误。请核对手机号和验证码后再登录");
 		}
-		AuthAccount user = authAccountPort.findLatestByPhone(phone);
+		// 带了租户就按 tenant_id+phone 定位：同一手机号在多个租户都有账号时不许「最新建号的独占短信登录」。
+		// 没带租户的历史调用方仍按手机号取最新一条（过渡：新前端都带 tenantId 同账密登录的口径）。
+		String requestedTenant = body.get("tenantId");
+		AuthAccount user = requestedTenant != null && !requestedTenant.isBlank()
+			? authAccountPort.findByTenantAndPhone(
+				com.mugsun.boot.captcha.CaptchaGate.normalizeTenant(requestedTenant), phone)
+			: authAccountPort.findLatestByPhone(phone);
 		// 话术归一：未注册/其他失败同质，防手机号枚举
 		if (user == null) {
 			loginLockService.recordFail(lockKey);
@@ -370,12 +399,13 @@ public class AuthController {
 		}
 		assertUserLoginable(user, user.username(), request, ClientConstants.DEFAULT_CLIENT_ID);
 		loginLockService.clear(lockKey);
-		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
-			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, com.mugsun.boot.common.web.ClientIpResolver.clientIp(request))
-			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
-		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
-			SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
+		// 双因子开启时短信登录同样先停在二次验证码，不直接发完整会话
+		Map<String, Object> challengeResp = twoFactorChallengeIfEnabled(
+			user, request, ClientConstants.DEFAULT_CLIENT_ID, "sms");
+		if (challengeResp != null) {
+			return R.data(challengeResp);
+		}
+		finishLogin(user, ClientConstants.DEFAULT_CLIENT_ID, request);
 		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "短信登录成功", "sms");
 		return R.data(Map.of("token", StpUtil.getTokenValue()));
 	}
@@ -434,7 +464,13 @@ public class AuthController {
 		response.sendRedirect(redirectUri + sep + "code=" + code + "&state=" + state);
 	}
 
-	/** 社交登录：只收 source+code+state，openId 由服务端凭 code 换取（杜绝越权）。clientType=app 走 C 端自动注册，默认管理端禁自动开户 */
+	/**
+	 * 社交登录：只收 source+code+state，openId 由服务端凭 code 换取（杜绝越权）。
+	 * 未绑定账号的自动开户跟自助注册同一个闸门（{@link RegisterGate#isOpen()}）：
+	 * 注册关闭时只许已绑定账号登录，不认请求体里自填的 clientType——那没有任何凭证，
+	 * 任意未绑定第三方身份自填 app 就能在平台租户建号拿会话，等于注册关闭也没关。
+	 * 解析出用户后先过双因子挑战（开启时），通过才发会话，与账密/短信同一道收口。
+	 */
 	@PostMapping("/social/login")
 	public R<Map<String, Object>> socialLogin(@RequestBody Map<String, String> body, HttpServletRequest request) {
 		String source = body.get("source");
@@ -443,15 +479,18 @@ public class AuthController {
 		if (source == null || source.isBlank() || code == null || code.isBlank()) {
 			throw new ServiceException("社交来源与授权码不能为空。请填上来源和授权码后再登录或绑定");
 		}
-		boolean autoRegister = "app".equalsIgnoreCase(body.get("clientType"));
-		String token = socialService.loginByCode(source, code, state, autoRegister);
-		AuthAccount socialUser = authAccountPort.findById(StpUtil.getLoginIdAsLong());
-		if (socialUser != null) {
-			authLoginService.saveLoginLog(socialUser.username(), request,
-				autoRegister ? "app" : ClientConstants.DEFAULT_CLIENT_ID,
-				socialUser.tenantId(), 1, "社交登录成功", "social");
+		boolean autoRegister = registerGate != null && registerGate.isOpen();
+		com.mugsun.boot.auth.spi.AuthAccount socialUser =
+			socialService.resolveLoginUser(source, code, state, autoRegister);
+		Map<String, Object> challengeResp = twoFactorChallengeIfEnabled(
+			socialUser, request, ClientConstants.DEFAULT_CLIENT_ID, "social");
+		if (challengeResp != null) {
+			return R.data(challengeResp);
 		}
-		return R.data(Map.of("token", token));
+		finishLogin(socialUser, ClientConstants.DEFAULT_CLIENT_ID, request);
+		authLoginService.saveLoginLog(socialUser.username(), request,
+			ClientConstants.DEFAULT_CLIENT_ID, socialUser.tenantId(), 1, "社交登录成功", "social");
+		return R.data(Map.of("token", StpUtil.getTokenValue()));
 	}
 
 	/** 当前登录用户绑定社交账号：同样只收 code+state，服务端换 openId；state 必须是本人从 /social/bind-render 发起的 */
@@ -565,8 +604,9 @@ public class AuthController {
 			return null;
 		}
 		java.util.Set<String> keys = tenantValidator.loadPackageKeys(tenant.packageId());
+		// 已绑套餐但停用/不存在（null）或空菜单：返回空名单（登录后无菜单），不再当不限放行全部菜单
 		if (keys == null || keys.isEmpty()) {
-			return null;
+			return java.util.List.of();
 		}
 		return new java.util.ArrayList<>(keys);
 	}

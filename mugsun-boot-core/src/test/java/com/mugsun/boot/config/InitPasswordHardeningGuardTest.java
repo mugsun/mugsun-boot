@@ -46,6 +46,27 @@ class InitPasswordHardeningGuardTest {
 	}
 
 	@org.junit.jupiter.api.Test
+	void refusesBlankOrDefaultValueEvenWhenInjected() {
+		// 审计项：只看配置项在不在会放行空串与内置默认值 123456——空库首启会种出可被抢登的 admin
+		MockEnvironment blank = new MockEnvironment();
+		blank.setActiveProfiles("prod");
+		blank.setProperty("mugsun.security.init-password", "");
+		assertThatThrownBy(() -> new InitPasswordHardeningGuard(blank).run())
+			.isInstanceOf(IllegalStateException.class);
+
+		MockEnvironment defaults = new MockEnvironment();
+		defaults.setActiveProfiles("prod");
+		defaults.setProperty("MUGSUN_INIT_PASSWORD", "123456");
+		assertThatThrownBy(() -> new InitPasswordHardeningGuard(defaults).run())
+			.isInstanceOf(IllegalStateException.class);
+
+		MockEnvironment custom = new MockEnvironment();
+		custom.setActiveProfiles("prod");
+		custom.setProperty("MUGSUN_INIT_PASSWORD", "Custom-Pw-9");
+		assertThatCode(() -> new InitPasswordHardeningGuard(custom).run()).doesNotThrowAnyException();
+	}
+
+	@org.junit.jupiter.api.Test
 	void refusesWhenOnlyDefaultProfileIsDev() {
 		MockEnvironment env = new MockEnvironment();
 		env.setDefaultProfiles("dev");

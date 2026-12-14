@@ -40,7 +40,7 @@ public class GenDatasourceSchemaRunner implements CommandLineRunner {
 				+ "ds_name VARCHAR(64) NOT NULL,"
 				+ "jdbc_url VARCHAR(300) NOT NULL,"
 				+ "username VARCHAR(64) NOT NULL,"
-				+ "password VARCHAR(128) NOT NULL,"
+				+ "password VARCHAR(512) NOT NULL,"
 				+ "driver_class VARCHAR(128),"
 				+ "remark VARCHAR(200),"
 				+ "connect_status INT,"

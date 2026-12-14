@@ -297,6 +297,10 @@ public class AiFlowExecutor {
 							}
 						}
 					}
+					// 白名单为空不等于不限表：这条路径走原始 JDBC、不经过租户条件，空名单直接拒绝执行
+					if (allowed.isEmpty()) {
+						throw new ServiceException("db 节点未配置任何表白名单（数据源与节点都为空），已拒绝执行");
+					}
 					// 变量不拼进 SQL：模板先按语法检查，${名字} 的位置换成 ?，值交给 PreparedStatement 绑定
 					SqlReadOnlyChecker.Plan plan = SqlReadOnlyChecker.checkTemplate(data.path("sql").asText(""), allowed);
 					Map<String, Object> values = new HashMap<>();
@@ -319,6 +323,11 @@ public class AiFlowExecutor {
 				case "http" -> {
 					String url = UrlSafetyGate.guard(render(data.path("url").asText(), vars));
 					String method = data.path("method").asText("GET");
+					// 只允许 GET（设计器表单也只有 URL、默认 GET）：/dsl/save 接受任意 JSON 却能让管理端运行
+					// 向公网发出 DELETE/PUT/PATCH 写请求，审批侧早已把 http 列进禁节点，管理端运行不该更宽
+					if (!"GET".equalsIgnoreCase(method.trim())) {
+						throw new ServiceException("http 节点只支持 GET 请求，请把编排改成 GET 或去掉该节点");
+					}
 					WebClient client = outboundWebClients.createStrict();
 					if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
 						String body = data.path("body").asText("{}");
@@ -443,6 +452,8 @@ public class AiFlowExecutor {
 			if (e instanceof AiFlowNodeException afe) {
 				out.put("errorCode", afe.getErrorCode());
 			}
+			// 失败也把节点输出落库（parallel 的分支明细在 out 里），排查不用猜
+			nr.setOutputJson(out.toString());
 			throw e;
 		} finally {
 			nr.setDurationMs(System.currentTimeMillis() - t0);
@@ -732,6 +743,12 @@ public class AiFlowExecutor {
 			out.set("parallelResults", parallelResults);
 			out.put("partial", partial);
 			out.put("output", output);
+			// 任一分支失败或超时即整节点失败（与 foreach 失败即中断同一口径）：此前只标 partial 还当成功，
+			// 下游（如 AI 预审）按成功放行等于失败被洗成通过。分支明细已写进 out 供排查
+			if (partial) {
+				throw new AiFlowNodeException(AiFlowControlConstants.ERR_PARALLEL_BRANCH_FAILED,
+					"parallel 有分支失败或超时，整次运行按失败计");
+			}
 		} finally {
 			es.shutdownNow();
 		}

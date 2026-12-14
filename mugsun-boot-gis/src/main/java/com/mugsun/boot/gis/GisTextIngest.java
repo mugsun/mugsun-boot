@@ -49,31 +49,39 @@ public class GisTextIngest {
 		this.codec = codec;
 	}
 
+	/** 解析结果：要素外带非致命警告（例如多段 WKT 里被跳过的坏块），供入站响应回显，不静默吞 */
+	public record ParseResult(List<Map<String, Object>> features, List<String> warnings) {
+	}
+
 	public List<Map<String, Object>> parse(String raw) {
+		return parseWithWarnings(raw).features();
+	}
+
+	public ParseResult parseWithWarnings(String raw) {
 		if (raw == null) {
-			return List.of();
+			return new ParseResult(List.of(), List.of());
 		}
 		if (raw.length() > GisConstants.TEXT_MAX_CHARS) {
 			throw new ServiceException(GisConstants.MSG_TEXT_TOO_LARGE);
 		}
 		String text = raw.trim();
 		if (text.isEmpty()) {
-			return List.of();
+			return new ParseResult(List.of(), List.of());
 		}
 		String lower = text.toLowerCase(Locale.ROOT);
 		if (looksWkt(text)) {
 			return wkt(text);
 		}
 		if (lower.contains("<kml") || lower.contains("<placemark")) {
-			return kml(text);
+			return new ParseResult(kml(text), List.of());
 		}
 		if (lower.contains("<gpx") || lower.contains("<wpt") || lower.contains("<trkpt")) {
-			return gpx(text);
+			return new ParseResult(gpx(text), List.of());
 		}
 		if (looksCsv(text)) {
-			return csv(text);
+			return new ParseResult(csv(text), List.of());
 		}
-		return List.of();
+		return new ParseResult(List.of(), List.of());
 	}
 
 	private static boolean looksWkt(String text) {
@@ -94,9 +102,10 @@ public class GisTextIngest {
 	 * 一段文本里可以有多个 WKT：每行一个。WKTReader 只认第一个几何，所以先按行首的
 	 * 几何关键字切块，再逐块解析——跨行书写的单个几何不会被切开（续行以坐标开头）。
 	 */
-	private List<Map<String, Object>> wkt(String text) {
+	private ParseResult wkt(String text) {
 		WKTReader reader = new WKTReader(factory);
 		List<Map<String, Object>> out = new ArrayList<>();
+		int skipped = 0;
 		for (String chunk : WKT_HEAD.split(text)) {
 			String one = chunk.trim();
 			if (one.isEmpty()) {
@@ -105,6 +114,7 @@ public class GisTextIngest {
 			try {
 				Geometry geom = reader.read(one);
 				if (geom == null || geom.isEmpty()) {
+					skipped++;
 					continue;
 				}
 				Map<String, Object> props = new LinkedHashMap<>();
@@ -112,10 +122,14 @@ public class GisTextIngest {
 				props.put("kind", kindOf(geom));
 				out.add(codec.toFeature(geom, props, null));
 			} catch (Exception ignored) {
-				// 单块解析不了就跳过，别拖累其它几何
+				// 单块解析不了就跳过，别拖累其它几何——但要计数回显，不能静默少要素还报成功
+				skipped++;
 			}
 		}
-		return out;
+		List<String> warnings = skipped > 0 && !out.isEmpty()
+			? List.of(I18n.get("有 {0} 段无法解析，已跳过。保存后请核对要素数量", skipped))
+			: List.of();
+		return new ParseResult(out, warnings);
 	}
 
 	private List<Map<String, Object>> csv(String text) {
@@ -160,37 +174,79 @@ public class GisTextIngest {
 		return out;
 	}
 
+	private static final Pattern KML_PLACEMARK_HEAD = Pattern.compile("<placemark\\b", Pattern.CASE_INSENSITIVE);
+
 	private List<Map<String, Object>> kml(String text) {
 		List<Map<String, Object>> out = new ArrayList<>();
-		Matcher names = KML_NAME.matcher(text);
-		String fallbackName = names.find() ? names.group(1).trim() : "KML";
-		Matcher m = KML_COORD.matcher(text);
-		int idx = 0;
-		while (m.find()) {
-			Geometry geom = parseCoordBlock(m.group(1));
+		// 按 Placemark 成对取自己的 name 与 coordinates：此前 name 只取全文第一个，
+		// 多个地标时后面的全套上第一个名字再加序号（景山公园、北海公园会变成景山公园、景山公园-2）
+		List<String> segments = new ArrayList<>();
+		Matcher heads = KML_PLACEMARK_HEAD.matcher(text);
+		int from = -1;
+		while (heads.find()) {
+			if (from >= 0) {
+				segments.add(text.substring(from, heads.start()));
+			}
+			from = heads.start();
+		}
+		if (from >= 0) {
+			segments.add(text.substring(from));
+		}
+		if (segments.isEmpty()) {
+			segments.add(text);
+		}
+		Map<String, Integer> usedNames = new LinkedHashMap<>();
+		for (String segment : segments) {
+			Matcher coord = KML_COORD.matcher(segment);
+			if (!coord.find()) {
+				continue;
+			}
+			Geometry geom = parseCoordBlock(coord.group(1), geometryTagBefore(segment, coord.start()));
 			if (geom == null || geom.isEmpty()) {
 				continue;
 			}
+			String baseName = "KML";
+			Matcher name = KML_NAME.matcher(segment);
+			if (name.find() && !name.group(1).trim().isEmpty()) {
+				baseName = name.group(1).trim();
+			}
+			int seen = usedNames.merge(baseName, 1, Integer::sum);
 			Map<String, Object> props = new LinkedHashMap<>();
-			props.put("name", fallbackName + (idx == 0 ? "" : "-" + (idx + 1)));
+			props.put("name", seen == 1 ? baseName : baseName + "-" + seen);
 			props.put("kind", kindOf(geom));
 			out.add(codec.toFeature(geom, props, null));
-			idx++;
 		}
 		return out;
 	}
 
+	/** coordinates 之前最近的几何标签（point/linestring/polygon），没有为 null */
+	private static String geometryTagBefore(String segment, int coordStart) {
+		String head = segment.substring(0, coordStart).toLowerCase(Locale.ROOT);
+		int point = head.lastIndexOf("<point");
+		int line = head.lastIndexOf("<linestring");
+		int polygon = head.lastIndexOf("<polygon");
+		int nearest = Math.max(point, Math.max(line, polygon));
+		if (nearest < 0) {
+			return null;
+		}
+		if (nearest == polygon) {
+			return "polygon";
+		}
+		return nearest == line ? "linestring" : "point";
+	}
+
+	private static final Pattern GPX_TRKSEG_HEAD = Pattern.compile("<trkseg\\b[^>]{0,256}+>", Pattern.CASE_INSENSITIVE);
+
 	private List<Map<String, Object>> gpx(String text) {
 		List<Map<String, Object>> out = new ArrayList<>();
-		List<Coordinate> track = new ArrayList<>();
+		// 航点独立成要素（与轨迹段无关，全文扫一遍）
 		Matcher tag = GPX_POINT.matcher(text);
 		while (tag.find()) {
-			Coordinate c = gpxCoordinate(tag.group(2));
-			if (c == null) {
+			if (!"wpt".equalsIgnoreCase(tag.group(1))) {
 				continue;
 			}
-			if ("trkpt".equalsIgnoreCase(tag.group(1))) {
-				track.add(c);
+			Coordinate c = gpxCoordinate(tag.group(2));
+			if (c == null) {
 				continue;
 			}
 			Map<String, Object> props = new LinkedHashMap<>();
@@ -198,9 +254,42 @@ public class GisTextIngest {
 			props.put("kind", "point");
 			out.add(codec.toFeature(factory.createPoint(c), props, null));
 		}
-		if (track.size() >= 2) {
+		// 每个 trkseg 单独成一条线：此前各段按出现顺序拼成一条折线，多段之间凭空多出一条没走过的边。
+		// 没有 trkseg 标签的宽松文本（直接一串 trkpt）按整段一条处理，与旧行为兼容；不足 2 点的段丢掉不报错
+		List<String> segments = new ArrayList<>();
+		Matcher segs = GPX_TRKSEG_HEAD.matcher(text);
+		int from = -1;
+		while (segs.find()) {
+			if (from >= 0) {
+				segments.add(text.substring(from, segs.start()));
+			}
+			from = segs.end();
+		}
+		if (from >= 0) {
+			segments.add(text.substring(from));
+		}
+		if (segments.isEmpty()) {
+			segments.add(text);
+		}
+		int trackIdx = 0;
+		for (String segment : segments) {
+			List<Coordinate> track = new ArrayList<>();
+			Matcher pt = GPX_POINT.matcher(segment);
+			while (pt.find()) {
+				if (!"trkpt".equalsIgnoreCase(pt.group(1))) {
+					continue;
+				}
+				Coordinate c = gpxCoordinate(pt.group(2));
+				if (c != null) {
+					track.add(c);
+				}
+			}
+			if (track.size() < 2) {
+				continue;
+			}
+			trackIdx++;
 			Map<String, Object> props = new LinkedHashMap<>();
-			props.put("name", I18n.translate("轨迹"));
+			props.put("name", trackIdx == 1 ? I18n.translate("轨迹") : I18n.translate("轨迹") + "-" + trackIdx);
 			props.put("kind", "line");
 			out.add(codec.toFeature(factory.createLineString(track.toArray(Coordinate[]::new)), props, null));
 		}
@@ -222,6 +311,14 @@ public class GisTextIngest {
 	}
 
 	private Geometry parseCoordBlock(String raw) {
+		return parseCoordBlock(raw, null);
+	}
+
+	/**
+	 * 按父级几何标签定类型（标签决定类型，不看坐标首尾）：闭合的线不再被当多边形，
+	 * 没重复首点的多边形环由这里补上闭合点。无标签时退回旧启发式（首尾相同且 >=4 点当多边形）。
+	 */
+	private Geometry parseCoordBlock(String raw, String geometryTag) {
 		String[] tuples = raw.trim().split("\\s+");
 		List<Coordinate> pts = new ArrayList<>();
 		for (String tuple : tuples) {
@@ -238,8 +335,19 @@ public class GisTextIngest {
 		if (pts.isEmpty()) {
 			return null;
 		}
-		if (pts.size() == 1) {
+		if ("point".equals(geometryTag) || pts.size() == 1) {
 			return factory.createPoint(pts.get(0));
+		}
+		if ("polygon".equals(geometryTag)) {
+			if (!pts.get(0).equals2D(pts.get(pts.size() - 1))) {
+				pts.add(new Coordinate(pts.get(0)));
+			}
+			return pts.size() >= 4
+				? factory.createPolygon(factory.createLinearRing(pts.toArray(Coordinate[]::new)))
+				: factory.createLineString(pts.toArray(Coordinate[]::new));
+		}
+		if ("linestring".equals(geometryTag)) {
+			return factory.createLineString(pts.toArray(Coordinate[]::new));
 		}
 		Coordinate first = pts.get(0);
 		Coordinate last = pts.get(pts.size() - 1);

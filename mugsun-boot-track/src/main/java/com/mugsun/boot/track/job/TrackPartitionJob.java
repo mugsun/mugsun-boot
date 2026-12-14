@@ -74,7 +74,9 @@ public class TrackPartitionJob {
 
 	/** 供 PowerJob 处理器/集成测试手动触发：立即执行一轮（不经节流；带分布式锁），返回执行摘要 */
 	public String maintainNow() {
-		return guard.withLock(TrackConstants.LOCK_PARTITION, this::doMaintain, "未获调度锁（他节点执行中），跳过本轮");
+		// 分区预建/清理并发执行不安全（两实例同时撤离 default 同一切片会把同一批行插两遍）：
+		// 锁服务不可用时跳过本轮，等下轮再跑，而不是无锁执行
+		return guard.withLockFailClosed(TrackConstants.LOCK_PARTITION, this::doMaintain, "未获调度锁（他节点执行中或锁服务不可用），跳过本轮");
 	}
 
 	/** 一轮维护（package-private 供测试直调）：预建 → 清理 → 默认分区巡检 */
@@ -213,9 +215,57 @@ public class TrackPartitionJob {
 			if (monthEnd.isAfter(cutoff)) {
 				continue;
 			}
-			jdbc.execute("ALTER TABLE " + parentTable + " DETACH PARTITION \"" + name + "\"");
-			jdbc.execute("DROP TABLE IF EXISTS \"" + name + "\"");
+			detachAndDrop(parentTable, name);
 			log.info("到期分区已清理：{}（分区上界 {}，到期线 {}）", name, monthEnd, cutoff);
+			dropped++;
+		}
+		// 孤儿表扫除：已 DETACH 但 DROP 没赶上（进程退出/上轮中断在两句之间）的月表还挂在库里，
+		// 不再是父表分区、pg_inherits 列不到它，下一轮正常清理永远找不着——按命名模式 + 到期线直接 DROP
+		dropped += dropOrphanTables(parentTable, namePattern, cutoff);
+		return dropped;
+	}
+
+	/** DETACH 与 DROP 同一事务：中途失败整体回滚还挂在父表上，下轮重试；不再出现「已摘下又删不掉」的孤儿死角 */
+	private void detachAndDrop(String parentTable, String name) {
+		jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) conn -> {
+			boolean prev = conn.getAutoCommit();
+			conn.setAutoCommit(false);
+			try (java.sql.Statement st = conn.createStatement()) {
+				st.execute("ALTER TABLE " + parentTable + " DETACH PARTITION \"" + name + "\"");
+				st.execute("DROP TABLE IF EXISTS \"" + name + "\"");
+				conn.commit();
+			} catch (Exception e) {
+				conn.rollback();
+				if (e instanceof RuntimeException re) {
+					throw re;
+				}
+				throw new IllegalStateException("清理到期分区失败：" + name, e);
+			} finally {
+				conn.setAutoCommit(prev);
+			}
+			return null;
+		});
+	}
+
+	/** 扫除已脱离父表、名字仍符合月分区规则且已到期的孤儿普通表 */
+	private int dropOrphanTables(String parentTable, Pattern namePattern, LocalDate cutoff) {
+		List<String> names = jdbc.queryForList(
+			"SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+				+ " WHERE n.nspname = current_schema() AND c.relkind = 'r'"
+				+ " AND c.oid NOT IN (SELECT inhrelid FROM pg_inherits)"
+				+ " AND c.relname NOT IN (?, ?)", String.class, parentTable, parentTable + "_default");
+		int dropped = 0;
+		for (String name : names) {
+			Matcher matcher = namePattern.matcher(name);
+			if (!matcher.matches()) {
+				continue;
+			}
+			YearMonth month = YearMonth.of(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)));
+			if (month.plusMonths(1).atDay(1).isAfter(cutoff)) {
+				continue;
+			}
+			jdbc.execute("DROP TABLE IF EXISTS \"" + name + "\"");
+			log.info("到期孤儿月表已清理：{}（已脱离父表残留）", name);
 			dropped++;
 		}
 		return dropped;

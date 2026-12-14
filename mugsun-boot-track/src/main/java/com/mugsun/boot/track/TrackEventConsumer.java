@@ -124,13 +124,8 @@ public class TrackEventConsumer {
 			enrich(batch);
 			// 跨租户混合批写：显式 ignore 租户上下文（JdbcTemplate 原生 SQL 本不过租户插件，双保险）；
 			// 数据源路由由 TrackEventStore 类级 @TrackDS 切面压栈
-			stored = TenantContext.ignore(() -> persistEvents(batch));
+			stored = TenantContext.ignore(() -> persistBatch(batch));
 			List<TrackIngestEvent> rows = stored;
-			TenantContext.ignore(() -> {
-				store.upsertSessions(aggregateSessions(rows));
-				store.upsertIdentities(bindingsOf(rows));
-				store.upsertEventDefs(eventDefsOf(rows));
-			});
 			long now = System.currentTimeMillis();
 			for (TrackIngestEvent e : rows) {
 				metrics.lag(Duration.ofMillis(Math.max(0, now - e.getReceivedAtMs())));
@@ -149,14 +144,13 @@ public class TrackEventConsumer {
 	}
 
 	/**
-	 * 事件批量插入；整批因数据本身被库拒收（重试也不会成功）时对半拆开重插，单条仍被拒收的计 persist_failed 丢弃，
-	 * 不拖累同批其他事件。返回已落库的事件；连接断开、超时等异常原样抛出，由调用方整批重试。
-	 * 重插靠 ON CONFLICT (event_id, received_at) DO NOTHING 保证不重复。
+	 * 一批落库（事件+会话+身份+事件定义）走单个事务：中途失败整体回滚，整批重试不会重复计数。
+	 * 整批因数据本身被库拒收（重试也不会成功）时对半拆开重插，单条仍被拒收的计 persist_failed 丢弃，
+	 * 不拖累同批其他事件；连接断开、超时等异常原样抛出，由调用方整批重试（事务已回滚，无半截状态）。
 	 */
-	List<TrackIngestEvent> persistEvents(List<TrackIngestEvent> events) {
+	List<TrackIngestEvent> persistBatch(List<TrackIngestEvent> events) {
 		try {
-			store.insertEvents(events);
-			return events;
+			return store.persistAll(events);
 		} catch (RuntimeException e) {
 			String state = rejectedDataState(e);
 			if (state == null) {
@@ -169,10 +163,15 @@ public class TrackEventConsumer {
 				return List.of();
 			}
 			int mid = events.size() / 2;
-			List<TrackIngestEvent> stored = new ArrayList<>(persistEvents(events.subList(0, mid)));
-			stored.addAll(persistEvents(events.subList(mid, events.size())));
+			List<TrackIngestEvent> stored = new ArrayList<>(persistBatch(events.subList(0, mid)));
+			stored.addAll(persistBatch(events.subList(mid, events.size())));
 			return stored;
 		}
+	}
+
+	/** 兼容旧名（单测在用）：等价于 {@link #persistBatch} */
+	List<TrackIngestEvent> persistEvents(List<TrackIngestEvent> events) {
+		return persistBatch(events);
 	}
 
 	/** 数据本身被库拒收时返回 SQLState（22 数据异常、23 约束冲突）；连接、超时等可重试的返回 null */
@@ -263,82 +262,6 @@ public class TrackEventConsumer {
 			return TrackConstants.DEVICE_TABLET;
 		}
 		return agent.isMobile() ? TrackConstants.DEVICE_MOBILE : TrackConstants.DEVICE_DESKTOP;
-	}
-
-	/** 批内同 session 聚合（appKey+sessionId 分组；极值/计数/置位一口径，与 TrackEventStore upsert 语义咬合） */
-	private List<TrackEventStore.SessionAggregate> aggregateSessions(List<TrackIngestEvent> batch) {
-		Map<String, List<TrackIngestEvent>> bySession = new LinkedHashMap<>();
-		for (TrackIngestEvent e : batch) {
-			bySession.computeIfAbsent(e.getAppKey() + "" + e.getSessionId(), k -> new ArrayList<>()).add(e);
-		}
-		List<TrackEventStore.SessionAggregate> out = new ArrayList<>(bySession.size());
-		for (List<TrackIngestEvent> group : bySession.values()) {
-			TrackIngestEvent earliest = null;
-			TrackIngestEvent latest = null;
-			int pageviews = 0;
-			int hasError = 0;
-			int settled = 0;
-			Long userId = null;
-			for (TrackIngestEvent e : group) {
-				if (earliest == null || e.getTsMs() < earliest.getTsMs()) {
-					earliest = e;
-				}
-				// 出口取"最晚"事件：同刻后到者胜（同一毫秒多事件时以批内靠后者为出口）
-				if (latest == null || e.getTsMs() >= latest.getTsMs()) {
-					latest = e;
-				}
-				if (TrackConstants.EVENT_PAGEVIEW.equals(e.getEventName())) {
-					pageviews++;
-				}
-				if (TrackConstants.EVENT_ERROR.equals(e.getEventName())) {
-					hasError = 1;
-				}
-				if (TrackConstants.EVENT_SESSION_END.equals(e.getEventName())) {
-					settled = 1;
-				}
-				if (userId == null && e.getUserId() != null) {
-					userId = e.getUserId();
-				}
-			}
-			TrackIngestEvent first = group.get(0);
-			long duration = latest.getTsMs() - earliest.getTsMs();
-			out.add(new TrackEventStore.SessionAggregate(
-				first.getSessionId(), first.getAppKey(), first.getTenantId(), first.getDistinctId(), userId,
-				localTs(earliest.getTsMs()), localTs(latest.getTsMs()),
-				(int) Math.min(duration, Integer.MAX_VALUE), pageviews, group.size(),
-				earliest.getUrlPath(), latest.getUrlPath(),
-				earliest.getReferrerDomain(), earliest.getUtmSource(), earliest.getBrowser(), earliest.getOs(),
-				earliest.getDevice(), earliest.getIpRegion(), hasError, settled));
-		}
-		return out;
-	}
-
-	/** 批内 $identify 待绑定（identifyUserId 非空 = 已过 token 一致性核对）；同 distinct_id 批内去重保先出现者 */
-	private List<TrackEventStore.IdentityBinding> bindingsOf(List<TrackIngestEvent> batch) {
-		Map<String, TrackEventStore.IdentityBinding> bindings = new LinkedHashMap<>();
-		for (TrackIngestEvent e : batch) {
-			if (e.getIdentifyUserId() == null) {
-				continue;
-			}
-			bindings.putIfAbsent(e.getAppKey() + "" + e.getDistinctId(),
-				new TrackEventStore.IdentityBinding(e.getAppKey(), e.getDistinctId(), e.getIdentifyUserId(), e.getTenantId()));
-		}
-		return new ArrayList<>(bindings.values());
-	}
-
-	/** 批内事件名去重（自动注册 first/last_seen） */
-	private List<TrackEventStore.EventDefSeen> eventDefsOf(List<TrackIngestEvent> batch) {
-		Map<String, TrackEventStore.EventDefSeen> defs = new LinkedHashMap<>();
-		for (TrackIngestEvent e : batch) {
-			defs.putIfAbsent(e.getAppKey() + "" + e.getEventName(),
-				new TrackEventStore.EventDefSeen(e.getAppKey(), e.getEventName(), e.getTenantId()));
-		}
-		return new ArrayList<>(defs.values());
-	}
-
-	/** epoch 毫秒 → UTC 墙钟（TIMESTAMP 列绑定规约，见 TrackEventStore javadoc） */
-	private static LocalDateTime localTs(long epochMs) {
-		return LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), ZoneOffset.UTC);
 	}
 
 	/** 停机：退出循环 → 等 in-flight → 残余队列尽力 flush 一次（at-most-once 语义内的最后努力） */

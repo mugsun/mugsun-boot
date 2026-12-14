@@ -21,8 +21,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 架构红线：业务域之间不得直连对方 Mapper，跨域读写必须经对方 Service。
- * <p>存量违规以 {@link #FROZEN} 冻结（G109 盘点结果，共 17 个文件），只允许变少不允许变多：
- * 新增违规会让本用例失败；还清一个就从冻结表里删一行。
+ * <p>存量违规以 {@link #FROZEN} 冻结（G109 盘点后 SPI 端口化还清一批，2026-12-14 按实际扫描同步，共 9 个文件），
+ * 只允许变少不允许变多：新增违规会让本用例失败；还清一个就从冻结表里删一行。
+ * 其中 {@code system/service/Local*Port} 是 SPI 端口的本地实现（跨域适配的指定落点，引用对方 Mapper 即其职责），
+ * <p>其余为初始化/在线表单/全局搜索等横切存量，拆解需连同 Service 门面一起做，另行还债。
  */
 class NoCrossDomainMapperTest {
 
@@ -32,25 +34,18 @@ class NoCrossDomainMapperTest {
 	private static final Pattern MAPPER_IMPORT = Pattern.compile("import com\\.mugsun\\.boot\\.([a-z]+)\\.mapper\\.(\\w+)");
 
 	/**
-	 * 存量违规冻结表：相对 {@link #SOURCE_ROOT} 的文件路径。
-	 * 这些文件多为登录、数据权限、全局搜索等横切能力，拆解需连同 Service 门面一起做，另行还债。
+	 * 存量违规冻结表：相对 {@link #SOURCE_ROOT} 的文件路径（与 scanViolations 实际扫描结果一致，2026-12-14 同步）。
 	 */
 	private static final Set<String> FROZEN = new TreeSet<>(List.of(
 		"app/AppInboxService.java",
-		"app/AppUserReader.java",
-		"auth/AuthController.java",
-		"auth/AuthLoginService.java",
-		"auth/ForgetPasswordService.java",
-		"auth/MugsunStpInterface.java",
-		"auth/OnlineController.java",
 		"config/DataInitializer.java",
-		"datascope/DataScopeAspect.java",
-		"oauth/OpenApiController.java",
 		"online/OnlineService.java",
 		"search/GlobalSearchController.java",
-		"security/ForceChangePasswordConfig.java",
-		"security/ForceChangePasswordInterceptor.java",
-		"tenant/TenantValidator.java"
+		"system/service/LocalClientLookupPort.java",
+		"system/service/LocalFeedbackLookupPort.java",
+		"system/service/LocalPasswordPolicyPort.java",
+		"system/service/LocalTenantDatasourceLookupPort.java",
+		"system/service/LocalTenantLookupPort.java"
 	));
 
 	@Test

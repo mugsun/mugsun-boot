@@ -538,7 +538,11 @@ public class GisSpatialQueryService {
 		}
 		int rows = featureStore.count(layer.getId());
 		if (rows > 0) {
-			return true;
+			// 副本行数必须与正文计数一致才当查询源：同步中途失败/部分几何被跳过时副本是残缺的
+			// （详情里的 data_json 已是新数据，视野/半径/瓦片还走旧副本），对不上就回落 Java 正算，
+			// 结果正确只是慢；修法是重存图层触发重建（对账端点 /drift 能看到这类图层）
+			int expected = layer.getFeatureCount() == null ? 0 : layer.getFeatureCount();
+			return expected == 0 || rows == expected;
 		}
 		// 存量图层（PostGIS 之前入库的）第一次被查到时按需回填，省一次全库迁移任务
 		if (rows == 0 && layer.getFeatureCount() != null && layer.getFeatureCount() > 0) {

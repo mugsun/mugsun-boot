@@ -29,15 +29,22 @@ public class DataAuditSchemaRunner implements CommandLineRunner {
 	@Override
 	public void run(String... args) throws Exception {
 		try (Connection connection = dataSource.getConnection()) {
-			if (columnExists(connection, "sys_data_audit", "action")) {
-				return;
-			}
+			// 四列各自判断、各自补：只看 action 在不在的话，第一次补到一半失败退出后，
+			// 半成品会被当成已完成，剩下三列永远补不上，写审计时带这三列直接失败、变更审计静默丢失
 			boolean dameng = isDameng(connection);
 			String add = dameng ? "ADD " : "ADD COLUMN ";
-			execute(connection, "ALTER TABLE sys_data_audit " + add + "action VARCHAR(16)");
-			execute(connection, "ALTER TABLE sys_data_audit " + add + "http_method VARCHAR(16)");
-			execute(connection, "ALTER TABLE sys_data_audit " + add + "request_path VARCHAR(255)");
-			execute(connection, "ALTER TABLE sys_data_audit " + add + "client_ip VARCHAR(64)");
+			if (!columnExists(connection, "sys_data_audit", "action")) {
+				execute(connection, "ALTER TABLE sys_data_audit " + add + "action VARCHAR(16)");
+			}
+			if (!columnExists(connection, "sys_data_audit", "http_method")) {
+				execute(connection, "ALTER TABLE sys_data_audit " + add + "http_method VARCHAR(16)");
+			}
+			if (!columnExists(connection, "sys_data_audit", "request_path")) {
+				execute(connection, "ALTER TABLE sys_data_audit " + add + "request_path VARCHAR(255)");
+			}
+			if (!columnExists(connection, "sys_data_audit", "client_ip")) {
+				execute(connection, "ALTER TABLE sys_data_audit " + add + "client_ip VARCHAR(64)");
+			}
 		}
 	}
 

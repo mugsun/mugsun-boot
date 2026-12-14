@@ -66,16 +66,17 @@ public class TenantValidator {
 		tenantCache.remove(code);
 	}
 
-	/** 加载套餐允许的前端路由 name 集合。本地缓存 60s。 */
+	/**
+	 * 加载套餐允许的前端路由 name 集合。本地缓存 60s。
+	 * 返回 null = 套餐不存在或已停用（不可用）；空集 = 套餐启用但一个菜单都没勾（无授权）；
+	 * 调用方不得把 null/空集当「不限」——不限只属于未绑套餐（packageId 为 null，调用方根本不调本方法）。
+	 */
 	public Set<String> loadPackageKeys(Long packageId) {
 		Cached<Set<String>> hit = packageCache.get(packageId);
 		if (hit != null && hit.fresh()) {
 			return hit.value;
 		}
 		Set<String> keys = tenantLookup.findPackageMenuKeys(packageId);
-		if (keys == null) {
-			keys = Set.of();
-		}
 		packageCache.put(packageId, new Cached<>(keys));
 		return keys;
 	}

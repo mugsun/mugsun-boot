@@ -205,7 +205,8 @@ public class AiApprovalNodeListener implements Listener {
 			}
 			if (strategy.startsWith(AiApprovalConstants.ON_FAILURE_TRANSFER_ROLE_PREFIX)) {
 				String role = strategy.substring(AiApprovalConstants.ON_FAILURE_TRANSFER_ROLE_PREFIX.length()).trim();
-				List<String> people = selectService.byRole(role);
+				// 转办按角色选人同样收口到实例租户：平台管理员在「查看全部」下触发时不带租户会选进别租户的人
+				List<String> people = selectService.byRoleInTenant(role, instanceTenant(instance));
 				if (people.isEmpty()) {
 					log.warn("[ai-approval] transfer role {} empty → rejectLast", role);
 					rejectLast(task, instance, msg, hisExt);

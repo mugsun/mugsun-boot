@@ -143,11 +143,12 @@ class TrackSpatialApiTest extends AbstractTrackIntegrationTest {
 		assertThat(empty.path("geoCount").asLong()).isEqualTo(0L);
 		assertThat(empty.path("truncated").asBoolean()).isFalse();
 
-		JsonNode only = readBodyAssertOk(get(
+		// 只看转化尚未落地时明确报错而不是回空列表（此前有数据的地图被勾成空白且看不出原因）
+		ResponseEntity<String> only = get(
 			"/system/track/spatial?appKey=" + APP + "&days=7&mode=points&convertedOnly=true&funnelId=1",
-			adminToken));
-		assertThat(only.path("points").size()).isEqualTo(0);
-		assertThat(only.path("geoCount").asLong()).isEqualTo(0L);
+			adminToken);
+		assertThat(readBody(only).path("code").asInt()).isEqualTo(400);
+		assertThat(readBody(only).path("msg").asText()).contains("尚未支持");
 	}
 
 	@Test

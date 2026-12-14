@@ -89,8 +89,11 @@ public class MailNotifyChannel implements MessageChannel {
 
 	private String fingerprintOf(SysNotifyChannel cfg) {
 		JsonNode json = configJson(cfg);
-		return json.path("host").asText("") + "|" + json.path("port").asInt(25)
-			+ "|" + json.path("username").asText("") + "|" + (cfg.getSecret() == null ? "" : cfg.getSecret());
+		int port = json.path("port").asInt(25);
+		return json.path("host").asText("") + "|" + port
+			+ "|" + json.path("username").asText("") + "|" + json.path("ssl").asBoolean(port == 465)
+			+ "|" + json.path("starttls").asBoolean(port == 587 && !json.path("ssl").asBoolean(port == 465))
+			+ "|" + (cfg.getSecret() == null ? "" : cfg.getSecret());
 	}
 
 	private JavaMailSenderImpl build(SysNotifyChannel cfg) {
@@ -103,10 +106,21 @@ public class MailNotifyChannel implements MessageChannel {
 		this.from = json.path("from").asText(username.isBlank() ? "noreply@mugsun.com" : username);
 		JavaMailSenderImpl impl = new JavaMailSenderImpl();
 		impl.setHost(host);
-		impl.setPort(json.path("port").asInt(25));
+		int port = json.path("port").asInt(25);
+		impl.setPort(port);
 		Properties props = impl.getJavaMailProperties();
 		props.put("mail.smtp.connectiontimeout", String.valueOf(NotifyConstants.MAIL_TIMEOUT_MS));
 		props.put("mail.smtp.timeout", String.valueOf(NotifyConstants.MAIL_TIMEOUT_MS));
+		// 465 是隐式 TLS 端口（连上就要 SSL，明文连会被对端直接断开）；587 走 STARTTLS。
+		// 配置里可显式写 ssl/starttls 覆盖端口推断，非标端口的服务器不用改示例端口去迁就。
+		boolean ssl = json.path("ssl").asBoolean(port == 465);
+		boolean starttls = json.path("starttls").asBoolean(port == 587 && !ssl);
+		if (ssl) {
+			props.put("mail.smtp.ssl.enable", "true");
+		}
+		if (starttls) {
+			props.put("mail.smtp.starttls.enable", "true");
+		}
 		// 有用户名才启用 SMTP 认证（空用户名视为匿名中继/测试 SMTP）
 		if (!username.isBlank()) {
 			impl.setUsername(username);

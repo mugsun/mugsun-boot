@@ -50,6 +50,14 @@ public class AiChatBizService {
 
 	private final ConcurrentHashMap<String, AtomicBoolean> stopFlags = new ConcurrentHashMap<>();
 
+	/** 配额消耗记账（可选注入：单测构造时为空则不记账；Spring 装配时必有） */
+	private AiQuotaBizService quotaBizService;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	void setQuotaBizService(AiQuotaBizService quotaBizService) {
+		this.quotaBizService = quotaBizService;
+	}
+
 	public AiChatBizService(AiModuleService moduleService, AiSessionMapper sessionMapper,
 							AiMessageMapper messageMapper, AiBillMapper billMapper,
 							AiModelBizService modelBizService, AiKnowledgeBizService knowledgeBizService,
@@ -679,6 +687,12 @@ public class AiChatBizService {
 		bill.setBizType(session.getSource());
 		bill.setCallTime(LocalDateTime.now());
 		billMapper.insert(bill);
+		// 这次调用的消耗同步记进配额（与开放接口同一本账）：否则对话侧花掉的 token 永不入账，
+		// 已用数永远不动，配额闸门对最常用的这条路等于摆设。生成前的闸在 AiLlmClient 入口
+		if (quotaBizService != null) {
+			long total = msg.getTotalTokens() == null ? 0 : msg.getTotalTokens();
+			quotaBizService.consume(session.getTenantId(), total, amount);
+		}
 	}
 
 	private BigDecimal calcAmount(AiModel model, Integer prompt, Integer completion) {
@@ -712,7 +726,7 @@ public class AiChatBizService {
 	 * 给提问人看的失败原因：自己写的业务提示原样给（按提问人的语言查翻译），其它的换成一句通用的话。
 	 * 调模型失败的那句带着对方的原始报错，不给提问的人看。
 	 */
-	static String streamFailure(Throwable err, Locale locale) {
+	public static String streamFailure(Throwable err, Locale locale) {
 		Throwable cur = err;
 		while (cur != null) {
 			if (cur instanceof ServiceException && !(cur instanceof AiLlmClient.CallFailedException)) {

@@ -25,15 +25,25 @@ public final class ApiParamMask {
 	private static final Set<String> SENSITIVE = Set.of(
 		"password", "oldpassword", "newpassword", "initialpassword", "adminpassword", "onetimepassword",
 		"dspassword", "pwd", "passwd",
-		"secret", "clientsecret", "client_secret", "apikey", "accesstoken", "access_token",
+		"secret", "secretkey", "secret_key", "clientsecret", "client_secret", "apikey", "api_key",
+		"accesstoken", "access_token", "accesskey", "accesskeysecret",
+		"appsecret", "app_secret",
 		"refreshtoken", "refresh_token", "token",
 		"credential", "credentials", "privatekey", "sign", "paramssample", "params_sample",
 		"phone", "mobile", "idcard", "id_card", "code", "smscode", "captchacode", "captcha_code");
 
+	/** 解析不成 JSON 时的兜底脱敏：对原文按敏感键名遮值，不把明文整段留进日志（与 {@code AuditMask} 同源名单） */
+	private static final java.util.regex.Pattern RAW_MASK = java.util.regex.Pattern.compile(
+		"(?i)(\"(?:password|oldPassword|newPassword|initialPassword|adminPassword|oneTimePassword|dsPassword|pwd|passwd|"
+			+ "secret|secretKey|secret_key|clientSecret|client_secret|apiKey|api_key|apikey|appSecret|app_secret|"
+			+ "accessKeySecret|accessKey|accessToken|access_token|refreshToken|refresh_token|"
+			+ "token|credential|credentials|privateKey|sign|paramsSample|params_sample|"
+			+ "phone|mobile|idCard|idcard|id_card|code|smsCode|captchaCode|captcha_code)\"\\s*:\\s*)\"[^\"]*\"");
+
 	private ApiParamMask() {
 	}
 
-	/** JSON 原文递归脱敏 + 截断；非 JSON 原文直接截断（降级不脱敏，query/form 走 {@link #maskParams}） */
+	/** JSON 原文递归脱敏 + 截断；解析不成 JSON 时先按敏感键名对原文遮一遍再截断，query/form 走 {@link #maskParams} */
 	public static String maskJson(ObjectMapper om, String raw) {
 		if (raw == null || raw.isBlank()) {
 			return raw;
@@ -43,7 +53,7 @@ public final class ApiParamMask {
 			maskNode(null, tree);
 			return truncate(om.writeValueAsString(tree));
 		} catch (Exception e) {
-			return truncate(raw);
+			return truncate(RAW_MASK.matcher(raw).replaceAll("$1\"***\""));
 		}
 	}
 

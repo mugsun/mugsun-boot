@@ -131,13 +131,23 @@ public class FeedbackController {
 		}
 		List<Long> attachIds = new ArrayList<>();
 		for (SysFeedback row : rows) {
-			feedbackMapper.deleteById(row.getId());
-			if (row.getAttachId() != null) {
+			if (row.getAttachId() != null && !attachIds.contains(row.getAttachId())) {
 				attachIds.add(row.getAttachId());
 			}
 		}
+		// 只删本批反馈独占的附件：同一编号还被其他反馈引用、或是头像区文件（端口层跳过）时只删反馈不动附件；
+		// 先删附件（连存储对象）成功后再删反馈行，附件删除失败时反馈原样保留可重试
 		if (!attachIds.isEmpty()) {
-			attachPort.deleteBatchByIds(attachIds);
+			List<Long> referencedElsewhere = feedbackMapper.selectListByQuery(
+				QueryWrapper.create().in("attach_id", attachIds).notIn("id", ids))
+				.stream().map(SysFeedback::getAttachId).distinct().toList();
+			List<Long> exclusive = attachIds.stream().filter(id -> !referencedElsewhere.contains(id)).toList();
+			if (!exclusive.isEmpty()) {
+				attachPort.deleteBatchByIds(exclusive);
+			}
+		}
+		for (SysFeedback row : rows) {
+			feedbackMapper.deleteById(row.getId());
 		}
 		return R.success(I18n.get("已删除 {0} 条反馈。列表里不会再出现", rows.size()));
 	}

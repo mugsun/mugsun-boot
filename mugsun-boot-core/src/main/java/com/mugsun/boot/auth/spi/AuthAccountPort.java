@@ -17,8 +17,12 @@ public interface AuthAccountPort {
 	/** 按用户 ID 查账号（忽略租户过滤） */
 	AuthAccount findById(Long userId);
 
-	/** 按手机号查最新账号（按 id 倒序取首条，忽略租户过滤） */
+	/** 按手机号查最新账号（按 id 倒序取首条，忽略租户过滤）。同一手机号在多个租户都有账号时结果不确定，
+	 *  短信登录带了租户时不要用这条，改用 {@link #findByTenantAndPhone} */
 	AuthAccount findLatestByPhone(String phone);
+
+	/** 按租户与手机号查账号（忽略租户过滤，条件里自己带 tenant_id）；同租户同手机号应只有一条，取首条 */
+	AuthAccount findByTenantAndPhone(String tenantId, String phone);
 
 	/** 按用户 ID 集合批量查账号（忽略租户过滤，供在线会话列表使用） */
 	Map<Long, AuthAccount> findByIdsIgnoreTenant(Collection<Long> userIds);

@@ -76,6 +76,11 @@ public class GisSceneController {
 		if (scene == null) {
 			throw new ServiceException(GisConstants.MSG_SCENE_MISSING);
 		}
+		// 停用场景不可打开（列表页是管理入口照常列出，方便改回去启用）；有保存权限的管理者例外
+		if (Integer.valueOf(GisConstants.STATUS_DISABLE).equals(scene.getStatus())
+			&& !cn.dev33.satoken.stp.StpUtil.hasPermission(GisConstants.PERM_SCENE_SAVE)) {
+			throw new ServiceException("这个场景未启用。请启用后再打开");
+		}
 		return R.data(scene);
 	}
 
@@ -119,7 +124,8 @@ public class GisSceneController {
 		body.setName(name);
 		body.setRemark(remark.isEmpty() ? null : remark);
 		body.setSceneJson(json);
-		if (body.getStatus() == null) {
+		// 缺省启用只适用于新建；更新不带 status 时下面保持存量值，不再写回启用
+		if (creating && body.getStatus() == null) {
 			body.setStatus(GisConstants.STATUS_ENABLE);
 		}
 		if (creating) {
@@ -133,7 +139,9 @@ public class GisSceneController {
 			}
 			exist.setName(name);
 			exist.setSceneJson(json);
-			exist.setStatus(body.getStatus());
+			if (body.getStatus() != null) {
+				exist.setStatus(body.getStatus());
+			}
 			exist.setRemark(body.getRemark());
 			exist.sanitizeForUpdate();
 			sceneMapper.update(exist);

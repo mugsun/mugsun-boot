@@ -142,6 +142,19 @@ public class SmsService implements SmsGateway {
 		config.setAccessKeySecret(sms.getSecretKey());
 		config.setSignature(sms.getSignature());
 		config.setTemplateId(sms.getTemplateId());
+		// 厂商特有必填项：华为云要通道地址与发送方号码，七牛/云片/天翼要模板变量名（sms4j templateName）。
+		// 此前只写通用字段，这三个通道组出的请求缺关键参数、验证码永远发不出去，配置却能标启用。
+		switch (config) {
+			case HuaweiConfig huawei -> {
+				huawei.setUrl(sms.getEndpoint());
+				huawei.setSender(sms.getSender());
+			}
+			case QiNiuConfig qiniu -> qiniu.setTemplateName(sms.getTemplateVar());
+			case YunpianConfig yunpian -> yunpian.setTemplateName(sms.getTemplateVar());
+			case CtyunConfig ctyun -> ctyun.setTemplateName(sms.getTemplateVar());
+			default -> {
+			}
+		}
 		List<BaseConfig> list = List.of(config);
 		return new SmsReadConfig() {
 			@Override
@@ -154,6 +167,32 @@ public class SmsService implements SmsGateway {
 				return list;
 			}
 		};
+	}
+
+	/**
+	 * 通道必填项校验（保存与启用共用）：华为云缺通道地址或发送方、七牛/云片/天翼缺模板变量名时拒绝。
+	 * 阿里云、腾讯云没有额外必填项。校验在保存入口做，发送时配置行里必然齐全，不靠发送失败回显。
+	 */
+	public static void validateChannelRequired(SysSms sms) {
+		String category = sms.getCategory() == null ? "" : sms.getCategory().trim().toLowerCase(java.util.Locale.ROOT);
+		switch (category) {
+			case SupplierConstant.HUAWEI -> {
+				if (isBlank(sms.getEndpoint()) || isBlank(sms.getSender())) {
+					throw new ServiceException("华为云短信还要填通道地址和发送方号码。请补上后再保存或启用");
+				}
+			}
+			case SupplierConstant.QINIU, SupplierConstant.YUNPIAN, SupplierConstant.CTYUN -> {
+				if (isBlank(sms.getTemplateVar())) {
+					throw new ServiceException("这个通道还要填模板变量名（验证码在模板里对应的参数名）。请补上后再保存或启用");
+				}
+			}
+			default -> {
+			}
+		}
+	}
+
+	private static boolean isBlank(String v) {
+		return v == null || v.isBlank();
 	}
 
 	/**
@@ -207,6 +246,7 @@ public class SmsService implements SmsGateway {
 			|| sms.getTemplateId() == null || sms.getTemplateId().isBlank()) {
 			throw new ServiceException("请先填好短信签名和模板编号，再试发");
 		}
+		validateChannelRequired(sms);
 		try {
 			SmsFactory.createSmsBlend(readConfigOf(sms));
 			SmsResponse resp = SmsFactory.getSmsBlend(sms.getSmsCode()).sendMessage(phone.trim(), "000000");

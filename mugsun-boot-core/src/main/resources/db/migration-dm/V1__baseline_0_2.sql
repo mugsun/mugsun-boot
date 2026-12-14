@@ -525,10 +525,13 @@ CREATE TABLE sys_sms (
 	name        VARCHAR(64)  NOT NULL,
 	sms_code    VARCHAR(32)  NOT NULL,
 	category    VARCHAR(32)  DEFAULT 'alibaba' NOT NULL,
-	access_key  VARCHAR(255),
-	secret_key  VARCHAR(255),
+	access_key  VARCHAR(512),
+	secret_key  VARCHAR(512),
 	signature   VARCHAR(64),
 	template_id VARCHAR(64),
+	endpoint    VARCHAR(255),
+	sender      VARCHAR(64),
+	template_var VARCHAR(64),
 	status      INT          DEFAULT 0 NOT NULL,
 	remark      VARCHAR(255),
 	create_time TIMESTAMP,
@@ -2747,6 +2750,7 @@ CREATE TABLE ai_dataset (
 
 CREATE TABLE ai_dataset_table (
 	id              BIGINT PRIMARY KEY,
+	tenant_id       VARCHAR(12),
 	dataset_id      BIGINT NOT NULL,
 	datasource_id   BIGINT,
 	table_name      VARCHAR(64) NOT NULL,
@@ -3250,7 +3254,7 @@ CREATE TABLE sys_job_server (
 	server_name   VARCHAR(64)  NOT NULL,
 	server_url    VARCHAR(200) NOT NULL,
 	app_name      VARCHAR(64)  NOT NULL,
-	app_password  VARCHAR(128) NOT NULL,
+	app_password  VARCHAR(512) NOT NULL,
 	remark        VARCHAR(200),
 	sync_status   INT,
 	sync_msg      VARCHAR(255),
@@ -3268,7 +3272,7 @@ CREATE TABLE sys_gen_datasource (
 	ds_name         VARCHAR(64)  NOT NULL,
 	jdbc_url        VARCHAR(300) NOT NULL,
 	username        VARCHAR(64)  NOT NULL,
-	password        VARCHAR(128) NOT NULL,
+	password        VARCHAR(512) NOT NULL,
 	driver_class    VARCHAR(128),
 	remark          VARCHAR(200),
 	connect_status  INT,
@@ -3847,7 +3851,7 @@ CREATE TABLE sys_rate_limit (
 	update_time    TIMESTAMP,
 	is_deleted     INT          DEFAULT 0 NOT NULL
 );
-CREATE INDEX idx_sys_rate_limit_code ON sys_rate_limit (rule_code);
+CREATE UNIQUE INDEX idx_sys_rate_limit_code ON sys_rate_limit (rule_code);
 CREATE INDEX idx_sys_rate_limit_status ON sys_rate_limit (status, is_deleted);
 COMMENT ON TABLE sys_rate_limit IS '动态限流规则（平台级）';
 
@@ -3885,7 +3889,7 @@ CREATE TABLE sys_holiday (
 	update_time  TIMESTAMP,
 	is_deleted   INT         DEFAULT 0 NOT NULL
 );
-CREATE INDEX idx_sys_holiday_date ON sys_holiday (holiday_date);
+CREATE UNIQUE INDEX idx_sys_holiday_date ON sys_holiday (holiday_date);
 CREATE INDEX idx_sys_holiday_year ON sys_holiday (holiday_year, is_deleted);
 COMMENT ON TABLE sys_holiday IS '法定节假日与调休补班配置（平台级）';
 

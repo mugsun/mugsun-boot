@@ -409,7 +409,8 @@ public class SysRoleController {
 			return null;
 		}
 		Set<String> keys = tenantValidator.loadPackageKeys(tenant.packageId());
-		return keys == null || keys.isEmpty() ? null : keys;
+		// 已绑套餐时空集就是空集（不放行套餐外菜单）；null（停用/不存在）同样收口为空集
+		return keys == null ? Set.of() : keys;
 	}
 
 	/** 菜单（含无 path 的按钮）是否落在套餐外：与 TenantGuard 同口径。 */

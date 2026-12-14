@@ -107,6 +107,10 @@ public class GenAiDraftEnhancerImpl implements GenAiDraftEnhancer {
 						continue;
 					}
 					String javaType = n.path("javaType").asText("String");
+					// 模型给的类型不在允许名单内（含注入文本）时回落 String，不把模型原话带进源码类型位
+					if (!com.mugsun.boot.gen.GenMetaService.JAVA_TYPES.contains(javaType)) {
+						javaType = "String";
+					}
 					String htmlType = n.path("htmlType").asText("input");
 					columns.add(field(name, n.path("comment").asText(name), javaType, htmlType, sort++));
 				}

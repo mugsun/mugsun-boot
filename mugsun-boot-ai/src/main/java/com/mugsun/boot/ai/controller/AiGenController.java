@@ -82,9 +82,11 @@ public class AiGenController {
 					}
 				}, err -> {
 					try {
+						// 与对话同一套对外文案：模型原始报错（含对方地址与上游信息）不推给页面
+						String failure = com.mugsun.boot.ai.service.AiChatBizService.streamFailure(
+							err, org.springframework.context.i18n.LocaleContextHolder.getLocale());
 						emitter.send(SseEmitter.event().name(AiConstants.SSE_ERROR)
-							.data(objectMapper.writeValueAsString(Map.of("message",
-								err.getMessage() == null ? "error" : err.getMessage()))));
+							.data(objectMapper.writeValueAsString(Map.of("message", failure))));
 					} catch (Exception ignored) {
 					}
 					emitter.completeWithError(err);

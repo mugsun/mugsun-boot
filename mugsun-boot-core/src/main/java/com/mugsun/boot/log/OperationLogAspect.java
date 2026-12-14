@@ -1,6 +1,7 @@
 package com.mugsun.boot.log;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.spi.OperLogEntry;
 import com.mugsun.boot.log.spi.OperLogSink;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,7 +37,7 @@ public class OperationLogAspect {
 		HttpServletRequest req = currentRequest();
 		String requestMethod = req == null ? null : req.getMethod();
 		String requestUri = req == null ? null : req.getRequestURI();
-		String ip = req == null ? null : req.getRemoteAddr();
+		String ip = req == null ? null : ClientIpResolver.clientIp(req);
 		String operator = currentOperator();
 		int status = 1;
 		String error = null;

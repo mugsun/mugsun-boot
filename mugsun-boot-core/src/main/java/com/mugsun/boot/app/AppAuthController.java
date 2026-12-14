@@ -53,7 +53,8 @@ public class AppAuthController {
 
 	@PostMapping("/login")
 	public R<Map<String, Object>> login(@RequestBody AppLoginDTO dto, HttpServletRequest request) {
-		sliderCaptchaService.consumeTicket(dto == null ? null : dto.ticket());
+		sliderCaptchaService.consumeTicket(dto == null ? null : dto.ticket(),
+			com.mugsun.boot.common.web.ClientIpResolver.clientIp(request), request.getHeader("User-Agent"));
 		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
 		return R.data(authLoginService.loginByPassword(
 			dto == null ? null : dto.username(),

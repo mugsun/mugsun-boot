@@ -193,6 +193,7 @@ public class AiKnowledgeBizService {
 		return body;
 	}
 
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public List<AiKnowledge> remove(List<Long> ids) {
 		moduleService.requireEnabled();
 		if (ids == null || ids.isEmpty()) {
@@ -206,6 +207,17 @@ public class AiKnowledgeBizService {
 			rows.add(require(id));
 		}
 		for (AiKnowledge row : rows) {
+			// 资料与分段一并逻辑删除：此前只删知识库行并清向量，原 knowledgeId 的资料/分段列表仍能读出正文
+			List<AiKnowledgeSegment> segs = segmentMapper.selectListByQuery(
+				QueryWrapper.create().eq("knowledge_id", row.getId()));
+			for (AiKnowledgeSegment s : segs) {
+				segmentMapper.deleteById(s.getId());
+			}
+			List<AiKnowledgeAsset> assets = assetMapper.selectListByQuery(
+				QueryWrapper.create().eq("knowledge_id", row.getId()));
+			for (AiKnowledgeAsset a : assets) {
+				assetMapper.deleteById(a.getId());
+			}
 			vectorStore.deleteByKnowledge(row.getId());
 			knowledgeMapper.deleteById(row.getId());
 		}
@@ -549,6 +561,7 @@ public class AiKnowledgeBizService {
 
 	public List<AiKnowledgeAsset> assets(Long knowledgeId) {
 		moduleService.requireEnabled();
+		require(knowledgeId);
 		return assetMapper.selectListByQuery(
 			QueryWrapper.create().eq("knowledge_id", knowledgeId).orderBy("id", false));
 	}
@@ -701,6 +714,7 @@ public class AiKnowledgeBizService {
 
 	public List<AiKnowledgeSegment> segments(Long knowledgeId, Long assetId) {
 		moduleService.requireEnabled();
+		require(knowledgeId);
 		QueryWrapper q = QueryWrapper.create().eq("knowledge_id", knowledgeId).orderBy("seq", true);
 		if (assetId != null) {
 			q.eq("asset_id", assetId);

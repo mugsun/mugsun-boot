@@ -49,8 +49,8 @@ class TrackEventConsumerTest {
 					new SQLException("invalid byte sequence for encoding \"UTF8\": 0x00", "22021"));
 			}
 			events.forEach(e -> inserted.add(e.getEventId()));
-			return null;
-		}).when(store).insertEvents(anyList());
+			return events;
+		}).when(store).persistAll(anyList());
 
 		List<TrackIngestEvent> stored = consumer.persistEvents(batch("e1", "e2", "bad1", "e3", "e4", "e5", "bad2"));
 
@@ -62,11 +62,11 @@ class TrackEventConsumerTest {
 	@Test
 	void connectionErrorIsRethrownWithoutSplitting() {
 		doThrow(new DataAccessResourceFailureException("db down", new SQLException("connection refused", "08001")))
-			.when(store).insertEvents(anyList());
+			.when(store).persistAll(anyList());
 
 		assertThatThrownBy(() -> consumer.persistEvents(batch("e1", "e2", "e3")))
 			.isInstanceOf(DataAccessResourceFailureException.class);
-		verify(store, times(1)).insertEvents(anyList());
+		verify(store, times(1)).persistAll(anyList());
 		verify(metrics, never()).dropped(anyString(), anyLong());
 	}
 }

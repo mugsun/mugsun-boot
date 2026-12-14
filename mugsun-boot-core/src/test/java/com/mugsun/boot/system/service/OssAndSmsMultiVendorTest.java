@@ -26,6 +26,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
@@ -56,11 +57,26 @@ class OssAndSmsMultiVendorTest {
 			OssConstants.CATEGORY_QINIU,
 			OssConstants.CATEGORY_S3
 		}) {
-			SysOss cfg = cloudOss("s3-" + category, category, "https://s3.example.com");
+			// 华为/腾讯端点必须带地域（虚拟主机风格按地域签名），其余厂商用通用示例端点
+			String endpoint = switch (category) {
+				case OssConstants.CATEGORY_HUAWEI -> "https://obs.cn-north-4.myhuaweicloud.com";
+				case OssConstants.CATEGORY_TENCENT -> "https://cos.ap-guangzhou.myqcloud.com";
+				default -> "https://s3.example.com";
+			};
+			SysOss cfg = cloudOss("s3-" + category, category, endpoint);
 			FileStorage storage = ossService.buildStorage(cfg);
 			assertThat(storage).as("category=" + category).isInstanceOf(MinioFileStorage.class);
 			storage.close();
 		}
+
+		// 华为/腾讯端点不带地域时拒绝构建（不猜默认地域），地域能从厂商域名里读出来
+		assertThatThrownBy(() -> ossService.buildStorage(
+			cloudOss("hw-bad", OssConstants.CATEGORY_HUAWEI, "https://s3.example.com")))
+			.isInstanceOf(ServiceException.class).hasMessageContaining("obs.");
+		assertThat(OssService.regionOfEndpoint("obs.cn-north-4.myhuaweicloud.com", OssConstants.CATEGORY_HUAWEI))
+			.isEqualTo("cn-north-4");
+		assertThat(OssService.regionOfEndpoint("https://cos.ap-guangzhou.myqcloud.com", OssConstants.CATEGORY_TENCENT))
+			.isEqualTo("ap-guangzhou");
 
 		SysOss bad = cloudOss("bad-1", "unknown-vendor", "https://s3.example.com");
 		assertThatThrownBy(() -> ossService.buildStorage(bad))
@@ -89,11 +105,41 @@ class OssAndSmsMultiVendorTest {
 			sms.setSecretKey("sk-demo");
 			sms.setSignature("Mugsun");
 			sms.setTemplateId("TPL_001");
+			sms.setEndpoint("https://smsapi.cn-north-4.myhuaweicloud.com:8801");
+			sms.setSender("10680000");
+			sms.setTemplateVar("code");
 			SmsReadConfig readConfig = smsService.readConfigOf(sms);
-			assertThat(readConfig.getSupplierConfig("sms-" + category))
+			Object actual = readConfig.getSupplierConfig("sms-" + category);
+			assertThat(actual)
 				.as("category=" + category)
 				.isInstanceOf(configClass);
+			// 厂商特有字段此前没写进配置：华为的地址与发送方、七牛/云片/天翼的模板变量名
+			if (actual instanceof HuaweiConfig huawei) {
+				assertThat(huawei.getUrl()).contains("myhuaweicloud");
+				assertThat(huawei.getSender()).isEqualTo("10680000");
+			}
+			if (actual instanceof QiNiuConfig qiniu) {
+				assertThat(qiniu.getTemplateName()).isEqualTo("code");
+			}
+			if (actual instanceof YunpianConfig yunpian) {
+				assertThat(yunpian.getTemplateName()).isEqualTo("code");
+			}
+			if (actual instanceof CtyunConfig ctyun) {
+				assertThat(ctyun.getTemplateName()).isEqualTo("code");
+			}
+			// 通道必填校验：华为缺地址/发送方、七牛缺模板变量名都拒绝
+			assertThatCode(() -> SmsService.validateChannelRequired(sms)).doesNotThrowAnyException();
 		});
+
+		SysSms huaweiNoSender = new SysSms();
+		huaweiNoSender.setCategory("huawei");
+		huaweiNoSender.setEndpoint("https://smsapi.example.com");
+		assertThatThrownBy(() -> SmsService.validateChannelRequired(huaweiNoSender))
+			.isInstanceOf(ServiceException.class).hasMessageContaining("发送方");
+		SysSms qiniuNoVar = new SysSms();
+		qiniuNoVar.setCategory("qiniu");
+		assertThatThrownBy(() -> SmsService.validateChannelRequired(qiniuNoVar))
+			.isInstanceOf(ServiceException.class).hasMessageContaining("模板变量名");
 
 		SysSms bad = new SysSms();
 		bad.setSmsCode("sms-bad");

@@ -100,7 +100,10 @@ public class TrackSourcemapService {
 			row.setStoragePlatform(info.getPlatform());
 			row.setStorageBasePath(info.getBasePath() == null ? "" : info.getBasePath());
 			row.setSizeBytes((long) bytes.length);
-			row.setTenantId(currentTenantOrDefault());
+			// 归属租户用应用行的租户（不是当前会话租户）：超管在「查看全部」上传时 current 为空、
+			// 此前写成平台租户，应用租户的还原链按本租户查不到这张符号表
+			row.setTenantId(app.getTenantId() == null || app.getTenantId().isBlank()
+				? TenantConstants.DEFAULT_TENANT_ID : app.getTenantId());
 			row.setCreateBy(operatorId);
 			row.sanitizeForInsert();
 			sourcemapMapper.insertSelective(row);
@@ -234,9 +237,4 @@ public class TrackSourcemapService {
 		}
 	}
 
-	/** 归属租户：当前会话租户；超管「查看全部」模式（null）落平台默认租户（与 TrackAdminService 同口径） */
-	private String currentTenantOrDefault() {
-		String tenant = TenantContext.current();
-		return tenant == null || tenant.isBlank() ? TenantConstants.DEFAULT_TENANT_ID : tenant;
-	}
 }

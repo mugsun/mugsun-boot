@@ -192,6 +192,10 @@ public class GisSpatialController {
 		if (row == null) {
 			throw new ServiceException(GisConstants.MSG_LAYER_MISSING);
 		}
+		// 停用图层在全部读路径（空间查询、瓦片）拒绝：状态过滤只在列表时，停用后按 id 直调仍读得到几何
+		if (Integer.valueOf(GisConstants.STATUS_DISABLE).equals(row.getStatus())) {
+			throw new ServiceException("这个图层未启用。请到图层管理里启用后再使用");
+		}
 		return row;
 	}
 }

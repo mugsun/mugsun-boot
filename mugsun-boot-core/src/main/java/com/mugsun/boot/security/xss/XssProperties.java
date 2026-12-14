@@ -19,8 +19,9 @@ public class XssProperties {
 	/** 防护模式：CLEAN（清理危险脚本）/ ESCAPE（HTML 转义）/ REJECT（直接拒绝并返回 400） */
 	private XssMode mode = XssMode.CLEAN;
 
-	/** 跳过防护的路径模式（Ant 风格） */
+	/** 跳过防护的路径模式（Ant 风格）。/inner/** 是服务间内部接口：正文先过内部签名校验，过滤器再改写会让验签正文与业务读到的正文不一致，故跳过 */
 	private List<String> skipPaths = new ArrayList<>(List.of(
+		"/inner/**",
 		"/actuator/**",
 		"/v3/api-docs/**",
 		"/swagger-ui/**",

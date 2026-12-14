@@ -38,7 +38,7 @@ public class AppSliderCaptchaService {
 		return new AppSliderGenerateVO(c.captchaId(), c.background(), c.piece(), c.bgWidth(), c.bgHeight(), c.pieceWidth());
 	}
 
-	public String check(AppSliderCheckDTO dto, String clientIp) {
+	public String check(AppSliderCheckDTO dto, String clientIp, String userAgent) {
 		if (dto == null) {
 			throw new ServiceException("请完成滑动验证");
 		}
@@ -47,16 +47,18 @@ public class AppSliderCaptchaService {
 		VerifyRequest req = new VerifyRequest(dto.captchaId(), SliderCaptchaService.MODE_POINTER,
 			engineWidth(), dto.startTime(), dto.endTime(), track, new VerifyRequest.Answer((double) dto.moveX()), null);
 		try {
-			return engine.verify(req, clientIp, null).captchaToken();
+			// 绑 IP + UA（与 PC 同口径）：此前固定传 null，bind-ua 开时比的是空串哈希对空串哈希，
+			// 打码平台解出的 ticket 任意设备都能拿去登录
+			return engine.verify(req, clientIp, userAgent).captchaToken();
 		} catch (CaptchaException e) {
 			throw legacy(e, "请将滑块对齐缺口");
 		}
 	}
 
-	/** 登录核销：一次性、原子删除 */
-	public void consumeTicket(String ticket) {
+	/** 登录核销：一次性、原子删除；IP + UA 必须与签发 ticket 时一致（同 PC 登录核销口径） */
+	public void consumeTicket(String ticket, String clientIp, String userAgent) {
 		try {
-			engine.consume(ticket, SCENE, ClientConstants.APP_CLIENT_ID, ANY_TENANT, null, null);
+			engine.consume(ticket, SCENE, ClientConstants.APP_CLIENT_ID, ANY_TENANT, clientIp, userAgent);
 		} catch (CaptchaException e) {
 			throw new ServiceException("请完成滑动验证");
 		}

@@ -121,6 +121,52 @@ class GisTextIngestTest {
 		assertThat(coordinates(feats.get(1))).isEqualTo(List.of(116.3970, 39.9180));
 	}
 
+	/** 审计 58/59：每个 Placemark 取自己的名字；几何类型看父标签——闭合线还是线，环没重复首点补上闭合凑成面 */
+	@Test
+	void kmlNamesPerPlacemarkAndGeometryTypeByParentTag() {
+		List<Map<String, Object>> feats = ingest.parse("""
+			<kml><Document>
+			<Placemark><name>景山公园</name><Point><coordinates>116.3964,39.9253</coordinates></Point></Placemark>
+			<Placemark><name>北海公园</name><Point><coordinates>116.3891,39.9254</coordinates></Point></Placemark>
+			<Placemark><name>闭合巡检线</name><LineString><coordinates>116.35,39.90 116.36,39.90 116.36,39.91 116.35,39.90</coordinates></LineString></Placemark>
+			<Placemark><name>未闭合环</name><Polygon><outerBoundaryIs><LinearRing><coordinates>116.35,39.90 116.40,39.90 116.40,39.95 116.35,39.95</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
+			</Document></kml>""");
+		assertThat(feats).hasSize(4);
+		assertThat(props(feats.get(0)).get("name")).isEqualTo("景山公园");
+		assertThat(props(feats.get(1)).get("name")).isEqualTo("北海公园");
+		assertThat(geomType(feats.get(2))).isEqualTo("LineString");
+		assertThat(geomType(feats.get(3))).isEqualTo("Polygon");
+	}
+
+	/** 审计 60：两个 trkseg 是两条线，段与段之间不连边；只有 1 点的段丢掉 */
+	@Test
+	void gpxKeepsTrackSegmentsApart() {
+		List<Map<String, Object>> feats = ingest.parse("""
+			<gpx version="1.1"><trk>
+			<trkseg><trkpt lat="39.90" lon="116.35"/><trkpt lat="39.91" lon="116.36"/></trkseg>
+			<trkseg><trkpt lat="39.92" lon="116.37"/></trkseg>
+			<trkseg><trkpt lat="39.93" lon="116.38"/><trkpt lat="39.94" lon="116.39"/><trkpt lat="39.95" lon="116.40"/></trkseg>
+			</trk></gpx>""");
+		assertThat(feats).hasSize(2);
+		assertThat(feats).extracting(GisTextIngestTest::geomType).containsExactly("LineString", "LineString");
+		assertThat(coordinates(feats.get(0))).isEqualTo(List.of(List.of(116.35, 39.90), List.of(116.36, 39.91)));
+		assertThat(coordinates(feats.get(1))).asList().hasSize(3);
+	}
+
+	/** 审计 61：多段 WKT 一段坏了，好的照常进来，坏的计数进警告；全坏则没有要素（上层按空数据拒绝） */
+	@Test
+	void wktBadChunkIsReportedNotSilentlyDropped() {
+		var result = ingest.parseWithWarnings("""
+			POINT (116.397428 39.90923)
+			POINT (这不是坐标)
+			LINESTRING (116.352 39.9078, 116.445 39.9088)""");
+		assertThat(result.features()).hasSize(2);
+		assertThat(result.warnings()).hasSize(1).first().toString().contains("1");
+
+		var allBad = ingest.parseWithWarnings("POINT (坏数据)");
+		assertThat(allBad.features()).isEmpty();
+	}
+
 	/** BOOT-113：不闭合的标签不能让正则反复回溯（旧写法耗时随标签数三次方增长，几百个就要几秒） */
 	@Test
 	void unclosedTagsDoNotBacktrack() {

@@ -132,15 +132,16 @@ public class LocalOrgDirectoryPort implements OrgDirectoryPort {
 		if (roleCode == null || roleCode.isBlank()) {
 			return List.of();
 		}
+		// 只收启用账号：停用账号登不上，若算进会签人数，在职的人投完也到不了比例，流程停在节点上（与查管理员那条一致）
 		List<Row> rows = tenantId == null || tenantId.isBlank()
 			? Db.selectListBySql("select u.id as \"v\" from " + BizTables.of("sys_user") + " u "
 				+ "join " + BizTables.of("sys_user_role") + " ur on ur.user_id = u.id and ur.is_deleted = 0 "
 				+ "join " + BizTables.of("sys_role") + " r on r.id = ur.role_id and r.is_deleted = 0 "
-				+ "where r.role_code = ? and u.is_deleted = 0", roleCode)
+				+ "where r.role_code = ? and u.is_deleted = 0 and u.status = 1", roleCode)
 			: Db.selectListBySql("select u.id as \"v\" from " + BizTables.of("sys_user") + " u "
 				+ "join " + BizTables.of("sys_user_role") + " ur on ur.user_id = u.id and ur.is_deleted = 0 "
 				+ "join " + BizTables.of("sys_role") + " r on r.id = ur.role_id and r.is_deleted = 0 "
-				+ "where r.role_code = ? and u.is_deleted = 0 and u.tenant_id = ?", roleCode, tenantId);
+				+ "where r.role_code = ? and u.is_deleted = 0 and u.status = 1 and u.tenant_id = ?", roleCode, tenantId);
 		return extractLongIds(rows);
 	}
 
@@ -151,9 +152,9 @@ public class LocalOrgDirectoryPort implements OrgDirectoryPort {
 		}
 		List<Row> rows = tenantId == null || tenantId.isBlank()
 			? Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
-				+ " where dept_id = ? and is_deleted = 0", deptId)
+				+ " where dept_id = ? and is_deleted = 0 and status = 1", deptId)
 			: Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
-				+ " where dept_id = ? and is_deleted = 0 and tenant_id = ?", deptId, tenantId);
+				+ " where dept_id = ? and is_deleted = 0 and status = 1 and tenant_id = ?", deptId, tenantId);
 		return extractLongIds(rows);
 	}
 
@@ -164,9 +165,9 @@ public class LocalOrgDirectoryPort implements OrgDirectoryPort {
 		}
 		List<Row> rows = tenantId == null || tenantId.isBlank()
 			? Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
-				+ " where post_id = ? and is_deleted = 0", postId)
+				+ " where post_id = ? and is_deleted = 0 and status = 1", postId)
 			: Db.selectListBySql("select id as \"v\" from " + BizTables.of("sys_user")
-				+ " where post_id = ? and is_deleted = 0 and tenant_id = ?", postId, tenantId);
+				+ " where post_id = ? and is_deleted = 0 and status = 1 and tenant_id = ?", postId, tenantId);
 		return extractLongIds(rows);
 	}
 
@@ -177,6 +178,7 @@ public class LocalOrgDirectoryPort implements OrgDirectoryPort {
 		}
 		List<Row> rows = Db.selectListBySql("select d.leader_id as \"v\" from " + BizTables.of("sys_user") + " u "
 			+ "join " + BizTables.of("sys_dept") + " d on d.id = u.dept_id and d.is_deleted = 0 "
+			+ "join " + BizTables.of("sys_user") + " lu on lu.id = d.leader_id and lu.is_deleted = 0 and lu.status = 1 "
 			+ "where u.id = ? and u.is_deleted = 0 and d.leader_id is not null", userId);
 		return extractLongIds(rows);
 	}

@@ -14,7 +14,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 埋点事件存储（PG 实现，{@code @TrackDS} 路由埋点独立库）：消费侧批量落库的唯一出口。
@@ -113,12 +116,142 @@ public class TrackEventStore {
 	private final String eventDefUpsertSql;
 
 	/** demo 下埋点账号只有 INSERT/SELECT，upsert 降级为 DO NOTHING（见 TrackInsertOnlySql） */
+	/** 事件 + 会话/身份/事件定义四写一个事务的模板（绑的是路由数据源本身，@TrackDS 压栈后取连接即埋点库） */
+	private final org.springframework.transaction.support.TransactionTemplate txTemplate;
+
 	public TrackEventStore(DataSource dataSource,
 			@org.springframework.beans.factory.annotation.Value("${mugsun.demo.enabled:false}") boolean demo) {
 		this.jdbc = new JdbcTemplate(dataSource);
+		this.txTemplate = new org.springframework.transaction.support.TransactionTemplate(
+			new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource));
 		this.sessionUpsertSql = TrackInsertOnlySql.pick(SESSION_UPSERT, demo);
 		this.identityUpsertSql = TrackInsertOnlySql.pick(IDENTITY_UPSERT, demo);
 		this.eventDefUpsertSql = TrackInsertOnlySql.pick(EVENT_DEF_UPSERT, demo);
+	}
+
+	/** 跨接收窗去重：事件表唯一键带 received_at（分区键），同 event_id 不同接收时刻能插两行——Redis 幂等故障放行时就靠这张不带接收时间的去重表兜底 */
+	private static final String DEDUP_INSERT = "INSERT INTO track_event_dedup"
+		+ " (id, app_key, event_id, tenant_id, received_at, create_time, update_time, is_deleted)"
+		+ " VALUES (?, ?, ?, ?, ?, now(), now(), 0)"
+		+ " ON CONFLICT (app_key, event_id) WHERE is_deleted = 0 DO NOTHING";
+
+	/**
+	 * 一批落库一个事务：先去重登记（同 event_id 已落过的整条剔除）→ 事件插入 → 会话/身份/事件定义 upsert。
+	 * 此前四条 JDBC 各自自动提交，事件已落库、后面的 upsert 抛错时整批重回队列重试，
+	 * 事件靠冲突跳过不再插、会话计数却按本批再累加一遍（pageviews/event_count 翻倍）；
+	 * 且 Redis 幂等故障放行时同 event_id 换个 received_at 就能再插一行（唯一键带接收时间挡不住）。
+	 * 同事务后中途失败整体回滚（含去重登记），重试从头来不重复计数也不会误吞。
+	 * 返回真正新落库的事件（去重剔除后的），会话聚合只按新事件算。
+	 */
+	public List<TrackIngestEvent> persistAll(List<TrackIngestEvent> events) {
+		if (events.isEmpty()) {
+			return List.of();
+		}
+		return txTemplate.execute(status -> {
+			int[] marked = jdbc.batchUpdate(DEDUP_INSERT, new BatchPreparedStatementSetter() {
+				@Override
+				public void setValues(PreparedStatement ps, int i) throws SQLException {
+					TrackIngestEvent e = events.get(i);
+					ps.setLong(1, IdUtil.getSnowflakeNextId());
+					ps.setString(2, e.getAppKey());
+					ps.setString(3, e.getEventId());
+					ps.setString(4, e.getTenantId());
+					ps.setObject(5, offsetTs(e.getReceivedAtMs()));
+				}
+
+				@Override
+				public int getBatchSize() {
+					return events.size();
+				}
+			});
+			List<TrackIngestEvent> fresh = new ArrayList<>(events.size());
+			for (int i = 0; i < events.size(); i++) {
+				// pgjdbc 对 ON CONFLICT DO NOTHING 的跳过行回 0、插入行回 1
+				if (marked[i] > 0) {
+					fresh.add(events.get(i));
+				}
+			}
+			if (fresh.isEmpty()) {
+				return fresh;
+			}
+			insertEvents(fresh);
+			upsertSessions(aggregateSessions(fresh));
+			upsertIdentities(bindingsOf(fresh));
+			upsertEventDefs(eventDefsOf(fresh));
+			return fresh;
+		});
+	}
+
+	/** 批内同 session 聚合（appKey+sessionId 分组；极值/计数/置位口径与会话 upsert 语义咬合。原在消费侧，迁来与去重同一事务） */
+	static List<SessionAggregate> aggregateSessions(List<TrackIngestEvent> batch) {
+		Map<String, List<TrackIngestEvent>> bySession = new java.util.LinkedHashMap<>();
+		for (TrackIngestEvent e : batch) {
+			bySession.computeIfAbsent(e.getAppKey() + "" + e.getSessionId(), k -> new ArrayList<>()).add(e);
+		}
+		List<SessionAggregate> out = new ArrayList<>(bySession.size());
+		for (List<TrackIngestEvent> group : bySession.values()) {
+			TrackIngestEvent earliest = null;
+			TrackIngestEvent latest = null;
+			int pageviews = 0;
+			int hasError = 0;
+			int settled = 0;
+			Long userId = null;
+			for (TrackIngestEvent e : group) {
+				if (earliest == null || e.getTsMs() < earliest.getTsMs()) {
+					earliest = e;
+				}
+				if (latest == null || e.getTsMs() >= latest.getTsMs()) {
+					latest = e;
+				}
+				if (com.mugsun.boot.common.constant.TrackConstants.EVENT_PAGEVIEW.equals(e.getEventName())) {
+					pageviews++;
+				}
+				if (com.mugsun.boot.common.constant.TrackConstants.EVENT_ERROR.equals(e.getEventName())) {
+					hasError = 1;
+				}
+				if (com.mugsun.boot.common.constant.TrackConstants.EVENT_SESSION_END.equals(e.getEventName())) {
+					settled = 1;
+				}
+				if (userId == null && e.getUserId() != null) {
+					userId = e.getUserId();
+				}
+			}
+			TrackIngestEvent first = group.get(0);
+			long duration = latest.getTsMs() - earliest.getTsMs();
+			out.add(new SessionAggregate(
+				first.getSessionId(), first.getAppKey(), first.getTenantId(), first.getDistinctId(), userId,
+				localTs(earliest.getTsMs()), localTs(latest.getTsMs()),
+				(int) Math.min(duration, Integer.MAX_VALUE), pageviews, group.size(),
+				earliest.getUrlPath(), latest.getUrlPath(),
+				earliest.getReferrerDomain(), earliest.getUtmSource(), earliest.getBrowser(), earliest.getOs(),
+				earliest.getDevice(), earliest.getIpRegion(), hasError, settled));
+		}
+		return out;
+	}
+
+	private static List<IdentityBinding> bindingsOf(List<TrackIngestEvent> batch) {
+		Map<String, IdentityBinding> bindings = new java.util.LinkedHashMap<>();
+		for (TrackIngestEvent e : batch) {
+			if (e.getIdentifyUserId() == null) {
+				continue;
+			}
+			bindings.putIfAbsent(e.getAppKey() + "" + e.getDistinctId(),
+				new IdentityBinding(e.getAppKey(), e.getDistinctId(), e.getIdentifyUserId(), e.getTenantId()));
+		}
+		return new ArrayList<>(bindings.values());
+	}
+
+	private static List<EventDefSeen> eventDefsOf(List<TrackIngestEvent> batch) {
+		Map<String, EventDefSeen> defs = new java.util.LinkedHashMap<>();
+		for (TrackIngestEvent e : batch) {
+			defs.putIfAbsent(e.getAppKey() + "" + e.getEventName(),
+				new EventDefSeen(e.getAppKey(), e.getEventName(), e.getTenantId()));
+		}
+		return new ArrayList<>(defs.values());
+	}
+
+	private static java.time.LocalDateTime localTs(long epochMs) {
+		return java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(epochMs), java.time.ZoneOffset.UTC);
 	}
 
 	/** 批量 INSERT 事件流水（ON CONFLICT (event_id, received_at) DO NOTHING 同接收窗幂等兜底） */

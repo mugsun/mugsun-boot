@@ -107,7 +107,7 @@ public class OnlineService {
 		boolean isNew = id == null || id.toString().isBlank();
 		if (isNew) {
 			for (GenColumn c : cols) {
-				if (!isOne(c.getIsRequired()) || !isOne(c.getIsEdit())) {
+				if (!isOne(c.getIsRequired()) || !isOne(c.getIsEdit()) || isRuntimeReserved(c.getColumnName())) {
 					continue;
 				}
 				Object value = data.get(c.getColumnName());
@@ -117,13 +117,18 @@ public class OnlineService {
 			}
 		}
 		for (GenColumn c : cols) {
-			if (!isOne(c.getIsEdit()) || !data.containsKey(c.getColumnName())) {
+			if (!isOne(c.getIsEdit()) || !data.containsKey(c.getColumnName()) || isRuntimeReserved(c.getColumnName())) {
 				continue;
 			}
 			checkLength(tableName, c, data.get(c.getColumnName()));
 		}
 		Row row = isNew ? new Row() : Row.ofKey("id", parseId(id));
 		for (GenColumn c : cols) {
+			// 运行时保留列不认请求体：tenant_id/is_deleted 与审计时间列由服务端写，
+			// 认了的话编辑时就能把记录改到别的租户、或自己恢复/删除标记（新增那侧本来就被服务端盖掉，编辑这侧此前没有）
+			if (isRuntimeReserved(c.getColumnName())) {
+				continue;
+			}
 			if (isOne(c.getIsEdit()) && data.containsKey(c.getColumnName())) {
 				row.set(c.getColumnName(), data.get(c.getColumnName()));
 			}
@@ -150,7 +155,8 @@ public class OnlineService {
 		if (names.contains("update_time")) {
 			row.set("update_time", LocalDateTime.now());
 		}
-		writeRow(tableName, () -> Db.updateById(tableName, row));
+		// 更新语句本身也带范围条件（不只靠前面的存在性检查）：并发下记录被改到别的租户/删除时更新不到它
+		writeRow(tableName, () -> Db.updateByQuery(tableName, row, scope));
 		return "已保存。列表会显示最新内容";
 	}
 
@@ -198,6 +204,16 @@ public class OnlineService {
 				params.toArray());
 		}
 		return I18n.get("已删除 {0} 条记录。列表里不会再出现", distinct.size());
+	}
+
+	/** 运行时不许从表单提交的列：归属、删除标记与审计列一律服务端写 */
+	private static final java.util.Set<String> RUNTIME_RESERVED_COLUMNS = java.util.Set.of(
+		"tenant_id", "is_deleted", "create_time", "update_time",
+		"create_user", "update_user", "create_by", "update_by");
+
+	private static boolean isRuntimeReserved(String columnName) {
+		return columnName != null
+			&& RUNTIME_RESERVED_COLUMNS.contains(columnName.toLowerCase(java.util.Locale.ROOT));
 	}
 
 	/** 无实体路径手工附加租户 + 逻辑删除范围条件，与 page/detail/save/remove 统一口径 */

@@ -1,6 +1,8 @@
 package com.mugsun.boot.system.entity;
 
+import com.mugsun.boot.common.crypto.Sm4TypeHandler;
 import com.mugsun.core.mybatis.base.BaseEntity;
+import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Table;
 
 import java.time.LocalDateTime;
@@ -15,6 +17,8 @@ public class SysJobServer extends BaseEntity {
 	private String serverName;
 	private String serverUrl;
 	private String appName;
+	/** 应用口令：SM4 密文落库、查询自动解密；接口不回传 */
+	@Column(typeHandler = Sm4TypeHandler.class)
 	private String appPassword;
 	private String remark;
 	/** 1 已同步 / 0 未连上，空表示还没同步 */

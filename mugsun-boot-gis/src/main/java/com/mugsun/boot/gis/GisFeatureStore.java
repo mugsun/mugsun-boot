@@ -41,6 +41,11 @@ public class GisFeatureStore {
 		this.objectMapper = objectMapper;
 	}
 
+	/** PostGIS 是否可用（不可用时 sync 返回 -1 是预期降级，不算失败） */
+	public boolean available() {
+		return support.available();
+	}
+
 	/**
 	 * 重建某图层的要素行（先清后插）。返回实际落库的要素数，不支持或失败返回 -1。
 	 */
@@ -213,16 +218,25 @@ public class GisFeatureStore {
 			return List.of();
 		}
 		int cap = limit <= 0 ? 50 : Math.min(limit, 500);
+		// 只对账当前租户的图层：这条查询走原生 JDBC 不经过租户条件，不加 tenant_id 的话
+		// 持 gis:layer:list 的人能列出别租户图层 id、名称与行数差。平台超管「查看全部」
+		// 时 current 为空，保留全量（那是超管的既有语义）。
+		String tenant = com.mugsun.boot.tenant.TenantContext.current();
+		List<Object> params = new ArrayList<>(List.of(GisConstants.KIND_VECTOR, GisConstants.KIND_HEATMAP));
+		String tenantSql = "";
+		if (tenant != null) {
+			tenantSql = " AND l.tenant_id = ?";
+			params.add(tenant);
+		}
 		String sql = "SELECT l.id, l.name, l.kind, coalesce(l.feature_count, 0) AS expected,"
 			+ " (SELECT count(*) FROM gis_feature f WHERE f.layer_id = l.id AND f.is_deleted = 0) AS actual"
-			+ " FROM gis_layer l WHERE l.is_deleted = 0 AND l.kind IN (?, ?)"
+			+ " FROM gis_layer l WHERE l.is_deleted = 0 AND l.kind IN (?, ?)" + tenantSql
 			+ " AND coalesce(l.feature_count, 0) <> (SELECT count(*) FROM gis_feature f"
 			+ " WHERE f.layer_id = l.id AND f.is_deleted = 0)"
 			+ " ORDER BY abs(coalesce(l.feature_count, 0) - (SELECT count(*) FROM gis_feature f"
 			+ " WHERE f.layer_id = l.id AND f.is_deleted = 0)) DESC LIMIT " + cap;
 		try {
-			List<Map<String, Object>> rows = support.jdbc().queryForList(
-				sql, GisConstants.KIND_VECTOR, GisConstants.KIND_HEATMAP);
+			List<Map<String, Object>> rows = support.jdbc().queryForList(sql, params.toArray());
 			List<Map<String, Object>> out = new ArrayList<>(rows.size());
 			for (Map<String, Object> row : rows) {
 				long expected = row.get("expected") instanceof Number n ? n.longValue() : 0L;

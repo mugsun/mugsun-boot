@@ -95,6 +95,24 @@ CREATE TABLE IF NOT EXISTS track_event (
 CREATE INDEX IF NOT EXISTS idx_event_query ON track_event (app_key, event_name, received_at);
 -- received_at 单调，BRIN 仅 KB 级；rollup 增量扫窗用
 CREATE INDEX IF NOT EXISTS idx_event_brin ON track_event USING brin (received_at) WITH (pages_per_range = 32);
+
+-- 跨接收窗去重表：事件表唯一键 (event_id, received_at) 带分区键，同一 event_id 换个接收时刻能再插一行，
+-- Redis 幂等故障放行时拦不住；本表不分区、唯一键只含 (app_key, event_id)，消费侧同事务先登记再落事件
+CREATE TABLE IF NOT EXISTS track_event_dedup (
+    id          BIGINT PRIMARY KEY,
+    app_key     VARCHAR(32) NOT NULL,
+    event_id    VARCHAR(64) NOT NULL,
+    tenant_id   VARCHAR(12) NOT NULL,
+    received_at TIMESTAMPTZ NOT NULL,
+    create_time TIMESTAMP,
+    update_time TIMESTAMP,
+    is_deleted  INT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_track_event_dedup
+    ON track_event_dedup (app_key, event_id) WHERE is_deleted = 0;
+CREATE INDEX IF NOT EXISTS idx_track_event_dedup_received
+    ON track_event_dedup (received_at);
+COMMENT ON TABLE track_event_dedup IS '埋点事件跨接收窗去重登记：消费侧与事件落库同一事务写入，清理随事件分区保留期删';
 -- 兜底分区，防"缺分区插入报错"；默认分区有数据即说明预建失败（监控告警）
 CREATE TABLE IF NOT EXISTS track_event_default PARTITION OF track_event DEFAULT WITH (fillfactor = 100);
 COMMENT ON TABLE track_event IS '埋点事件流水（按 received_at 月分区；热点属性成列，长尾 props jsonb）';
@@ -469,11 +487,12 @@ COMMENT ON COLUMN track_replay.storage_platform IS '首块写入的 x-file-stora
 COMMENT ON COLUMN track_replay.storage_base_path IS '首块写入时平台的 basePath（FileInfo 重建坐标；storage_key 含此前缀）';
 
 -- ========== 原 T4__track_default_app_replay.sql ==========
--- G100 开发联调：默认种子应用（mugsun-pc 自监控）开启会话回放
--- dev 自监控全量录（sample_rate=100）便于联调回归；生产部署请按容量自行调低采样率或关闭
+-- 默认种子应用（mugsun-pc 自监控）不开启会话回放：种子 app_key 是仓库里的固定公开值，
+-- 若在这里打开回放并按 100% 采样，上线忘换应用时管理台里录入的内容（用户、手机号、单据）
+-- 会全量进回放存储。需要回放时由管理员在应用管理里显式开启并调采样率（SDK 侧另有遮罩默认开的兜底）。
 -- 幂等：UPDATE 天然幂等，重复迁移/多节点启动安全；仅命中 T2 固定 app_key 种子行，用户自建应用不受影响
 
-UPDATE track_app SET replay_enabled = 1, replay_sample_rate = 100, update_time = now()
+UPDATE track_app SET replay_enabled = 0, replay_sample_rate = 10, update_time = now()
 WHERE app_key = 'ak_000000000000000000000001' AND is_deleted = 0;
 
 -- ========== 原 T5__track_replay_wall_duration.sql ==========
@@ -689,6 +708,21 @@ CREATE TABLE IF NOT EXISTS track_error_issue (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_track_error_issue
     ON track_error_issue (app_key, fingerprint) WHERE is_deleted = 0;
+
+-- 会话数/人数去重成员集：计数按集行数量重算（此前与上一条比不同就 +1，A/B 交替上报会无限涨）
+CREATE TABLE IF NOT EXISTS track_error_issue_member (
+    id          BIGINT PRIMARY KEY,
+    issue_id    BIGINT NOT NULL,
+    kind        VARCHAR(1) NOT NULL,
+    member_id   VARCHAR(128) NOT NULL,
+    tenant_id   VARCHAR(12) NOT NULL,
+    create_time TIMESTAMP,
+    update_time TIMESTAMP,
+    is_deleted  INT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_track_error_issue_member
+    ON track_error_issue_member (issue_id, kind, member_id) WHERE is_deleted = 0;
+COMMENT ON TABLE track_error_issue_member IS '错误问题单去重成员集：kind s=会话 u=访客，会话数/人数按此集行数重算';
 CREATE INDEX IF NOT EXISTS idx_track_error_issue_app_status
     ON track_error_issue (app_key, status, last_seen_at DESC) WHERE is_deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_track_error_issue_assignee

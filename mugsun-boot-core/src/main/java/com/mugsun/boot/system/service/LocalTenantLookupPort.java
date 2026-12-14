@@ -70,10 +70,14 @@ public class LocalTenantLookupPort implements TenantLookupPort {
 	@Override
 	public Set<String> findPackageMenuKeys(Long packageId) {
 		if (packageId == null) {
-			return Set.of();
+			return null;
 		}
 		SysTenantPackage pkg = packageMapper.selectOneById(packageId);
-		if (pkg == null || pkg.getMenuKeys() == null || pkg.getMenuKeys().isBlank()) {
+		// 套餐不存在或已停用返回 null（不可用），与「启用但一个菜单都没勾」的空集区分开
+		if (pkg == null || !Integer.valueOf(1).equals(pkg.getStatus())) {
+			return null;
+		}
+		if (pkg.getMenuKeys() == null || pkg.getMenuKeys().isBlank()) {
 			return Set.of();
 		}
 		return Arrays.stream(pkg.getMenuKeys().split(","))

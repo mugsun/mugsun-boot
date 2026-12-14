@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** #98：客户端 X-Trace-Id 仅接受 [A-Za-z0-9-]{1,64}，非法入参不进 MDC/响应头 */
+/** 客户端 X-Trace-Id 只认 32 位十六进制（大小写/连字符形态规范化），其余入参不进 MDC/响应头 */
 class TraceIdFilterTest {
 
 	private static final String SIMPLE_UUID = "[0-9a-f]{32}";
@@ -82,12 +82,26 @@ class TraceIdFilterTest {
 	}
 
 	@Test
-	@DisplayName("合法 id（字母数字连字符）原样回写响应头与 MDC")
-	void legalIdIsPreserved() throws Exception {
-		String legal = "abc-DEF-012";
-		Observed o = run(legal);
-		assertThat(o.header()).isEqualTo(legal);
-		assertThat(o.mdcDuring()).isEqualTo(legal);
+	@DisplayName("非 32 位十六进制的 id 不沿用（保证与 traceparent 同号）")
+	void nonHex32IdIsRegenerated() throws Exception {
+		assertRegenerated(run("abc-DEF-012"), "abc-DEF-012");
+	}
+
+	@Test
+	@DisplayName("大写 32 位十六进制规范成小写后沿用")
+	void uppercaseHex32IsNormalized() throws Exception {
+		Observed o = run("0123456789ABCDEF0123456789ABCDEF");
+		assertThat(o.header()).isEqualTo("0123456789abcdef0123456789abcdef");
+		assertThat(o.mdcDuring()).isEqualTo(o.header());
+		assertThat(o.mdcAfter()).isNull();
+	}
+
+	@Test
+	@DisplayName("带连字符的 UUID 形态规范成 32 位小写十六进制后沿用")
+	void dashedUuidIsNormalized() throws Exception {
+		Observed o = run("01234567-89AB-CDEF-0123-456789ABCDEF");
+		assertThat(o.header()).isEqualTo("0123456789abcdef0123456789abcdef");
+		assertThat(o.mdcDuring()).isEqualTo(o.header());
 		assertThat(o.mdcAfter()).isNull();
 	}
 
@@ -102,11 +116,8 @@ class TraceIdFilterTest {
 	}
 
 	@Test
-	@DisplayName("恰好 64 位合法字符可沿用")
-	void legalMaxLengthIsPreserved() throws Exception {
-		String legal = "A".repeat(64);
-		Observed o = run(legal);
-		assertThat(o.header()).isEqualTo(legal);
-		assertThat(o.mdcDuring()).isEqualTo(legal);
+	@DisplayName("恰好 64 位但不是 32 位十六进制 → 重新生成")
+	void sixtyFourCharsAreRegenerated() throws Exception {
+		assertRegenerated(run("A".repeat(64)), "A".repeat(64));
 	}
 }

@@ -3,6 +3,7 @@ package com.mugsun.boot.monitor;
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mugsun.boot.common.constant.MonitorConstants;
+import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.OperationLog;
 import com.mugsun.boot.log.spi.ApiLogEntry;
 import com.mugsun.boot.log.spi.ApiLogSink;
@@ -110,7 +111,7 @@ public class ApiLogFilter extends OncePerRequestFilter {
 			request.getRequestURI(),
 			extractParams(request),
 			currentOperator(),
-			request.getRemoteAddr(),
+			ClientIpResolver.clientIp(request),
 			truncate(request.getHeader("User-Agent"), MonitorConstants.UA_MAX_LEN),
 			status,
 			duration,

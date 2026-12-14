@@ -43,6 +43,9 @@ public class TenantDatasourceController {
 	public R<Page<SysTenantDatasource>> page(@RequestParam(defaultValue = "1") long pageNum,
 											 @RequestParam(defaultValue = "10") long pageSize,
 											 @RequestParam(required = false) String tenantCode) {
+		// 列表与保存/删除同口径只给平台超管：这里能看到全部租户的库地址与用户名（密码是掩码），
+		// 只要求登录的话任意登录用户都能枚举各租户的数据库坐标
+		TenantContext.requirePlatformSuperAdmin();
 		QueryWrapper query = QueryWrapper.create().orderBy("id", false);
 		if (tenantCode != null && !tenantCode.isBlank()) {
 			query.like("tenant_code", tenantCode.trim());
@@ -81,8 +84,9 @@ public class TenantDatasourceController {
 			if (!db.getTenantCode().equals(param.getTenantCode())) {
 				throw new ServiceException("租户编号创建后不能修改。请删除这条配置，再用新编号新建");
 			}
-			// 密码占位符时不覆盖原密码
-			if (PASSWORD_MASK.equals(param.getDsPassword())) {
+			// 密码掩码、留空或不传时都不覆盖原密码：编辑页把掩码删空再保存，也不能把库密码写成空串
+			if (param.getDsPassword() == null || param.getDsPassword().isBlank()
+				|| PASSWORD_MASK.equals(param.getDsPassword())) {
 				param.setDsPassword(db.getDsPassword());
 			}
 			param.sanitizeForUpdate();

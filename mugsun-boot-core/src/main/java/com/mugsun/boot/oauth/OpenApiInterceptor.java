@@ -1,6 +1,7 @@
 package com.mugsun.boot.oauth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.common.web.DirectResponse;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.tenant.TenantValidator;
@@ -39,7 +40,7 @@ public class OpenApiInterceptor implements HandlerInterceptor {
 			return true;
 		}
 		String path = request.getRequestURI();
-		String ip = request.getRemoteAddr();
+		String ip = ClientIpResolver.clientIp(request);
 		String required = requiredScope(method);
 
 		OAuthService.TokenInfo info = oauthService.resolveToken(bearerToken(request));

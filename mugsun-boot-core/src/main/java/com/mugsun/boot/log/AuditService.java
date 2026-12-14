@@ -1,6 +1,7 @@
 package com.mugsun.boot.log;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.spi.DataAuditEntry;
 import com.mugsun.boot.log.spi.DataAuditSink;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,7 +42,7 @@ public class AuditService {
 				actionOf(before, after),
 				request == null ? null : cut(request.getMethod(), 16),
 				request == null ? null : cut(request.getRequestURI(), 255),
-				request == null ? null : cut(request.getRemoteAddr(), 64)
+				request == null ? null : cut(ClientIpResolver.clientIp(request), 64)
 			));
 		} catch (Exception e) {
 			log.warn("数据变更审计落库失败 bizTable={} bizId={}", bizTable, bizId, e);

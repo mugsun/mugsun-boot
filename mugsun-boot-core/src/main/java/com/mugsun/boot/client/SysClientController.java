@@ -35,6 +35,9 @@ public class SysClientController {
 		this.clientMapper = clientMapper;
 	}
 
+	// 列表与保存同级：这里能看到全部登录客户端的令牌策略，只要求登录的话任意登录用户都能枚举。
+	// 权限码 sys:client:list 由页面菜单自身承载（DataInitializer 补齐），与其它管理页同一惯例
+	@SaCheckPermission("sys:client:list")
 	@GetMapping("/page")
 	public R<Page<SysClient>> page(@RequestParam(defaultValue = "1") long pageNum,
 								   @RequestParam(defaultValue = "10") long pageSize,

@@ -121,6 +121,9 @@ public class GisAnalyzeService {
 		if (layer == null) {
 			throw new ServiceException(GisConstants.MSG_LAYER_MISSING);
 		}
+		if (Integer.valueOf(GisConstants.STATUS_DISABLE).equals(layer.getStatus())) {
+			throw new ServiceException("这个图层未启用。请到图层管理里启用后再使用");
+		}
 		if (!GisFeatureStore.indexable(layer.getKind())) {
 			return null;
 		}
@@ -287,6 +290,9 @@ public class GisAnalyzeService {
 		GisLayer row = layerMapper.selectOneById(id);
 		if (row == null || row.getDataJson() == null || row.getDataJson().isBlank()) {
 			throw new ServiceException(GisConstants.MSG_LAYER_MISSING);
+		}
+		if (Integer.valueOf(GisConstants.STATUS_DISABLE).equals(row.getStatus())) {
+			throw new ServiceException("这个图层未启用。请到图层管理里启用后再使用");
 		}
 		if (GisRasterSpec.isRaster(row.getKind())) {
 			throw new ServiceException(GisConstants.MSG_ANALYZE_EMPTY);

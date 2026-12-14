@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 /**
- * SM4 字段加密换密钥的离线迁移工具：应用停机后单独运行，把 15 个加密字段从旧密钥重新加密到新密钥。
+ * SM4 字段加密换密钥的离线迁移工具：应用停机后单独运行，把 19 个加密字段从旧密钥重新加密到新密钥。
  * <p>密钥和数据库口令只从环境变量读，不走命令行参数（避免进 shell 历史和 ps）：
  * <ul>
  *   <li>{@code MUGSUN_SM4_OLD_KEY}：旧密钥；{@code MUGSUN_SM4_NEW_KEY}：新密钥（须为 {@link Sm4Util#parseKey} 认可的格式）</li>
@@ -52,6 +52,9 @@ public final class Sm4KeyMigrationTool {
 		m.put("sys_oauth_client", List.of("client_secret"));
 		m.put("sys_api_key", List.of("secret_key"));
 		m.put("sys_oss", List.of("access_key", "secret_key"));
+		m.put("sys_sms", List.of("access_key", "secret_key"));
+		m.put("sys_gen_datasource", List.of("password"));
+		m.put("sys_job_server", List.of("app_password"));
 		m.put("gis_map_provider", List.of("api_key", "secret"));
 		return java.util.Collections.unmodifiableMap(m);
 	}

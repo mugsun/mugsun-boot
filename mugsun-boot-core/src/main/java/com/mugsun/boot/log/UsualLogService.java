@@ -1,5 +1,6 @@
 package com.mugsun.boot.log;
 
+import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.spi.UsualLogEntry;
 import com.mugsun.boot.log.spi.UsualLogSink;
 import com.mugsun.boot.tenant.TenantContext;
@@ -39,7 +40,7 @@ public class UsualLogService {
 				cut(mask(data), 1000),
 				request == null ? null : cut(request.getRequestURI(), 255),
 				request == null ? null : cut(request.getMethod(), 16),
-				request == null ? null : cut(request.getRemoteAddr(), 64),
+				request == null ? null : cut(ClientIpResolver.clientIp(request), 64),
 				request == null ? null : cut(request.getHeader("User-Agent"), 512)
 			));
 		} catch (Exception ex) {

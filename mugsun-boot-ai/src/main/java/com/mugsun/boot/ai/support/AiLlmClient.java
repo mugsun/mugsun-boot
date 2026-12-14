@@ -34,9 +34,36 @@ public class AiLlmClient {
 	private final OutboundWebClientFactory outboundWebClients;
 	private final ObjectMapper objectMapper;
 
+	/** 配额闸门：生成类调用（chat/complete/stream）入口统一过，已超限且动作是拒绝时抛错。
+	 *  探测（probe）与向量化不经过；旧构造（单测在用）传 null 时不设闸，行为与装配前一致。 */
+	private final com.mugsun.boot.ai.service.AiQuotaBizService quotaBizService;
+
 	public AiLlmClient(OutboundWebClientFactory outboundWebClients, ObjectMapper objectMapper) {
+		this(outboundWebClients, objectMapper, null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public AiLlmClient(OutboundWebClientFactory outboundWebClients, ObjectMapper objectMapper,
+					   com.mugsun.boot.ai.service.AiQuotaBizService quotaBizService) {
 		this.outboundWebClients = outboundWebClients;
 		this.objectMapper = objectMapper;
+		this.quotaBizService = quotaBizService;
+	}
+
+	/** 生成前配额闸：按调用方当前租户（不是模型所属租户——平台模型可被各租户共用）核对；
+	 *  没有租户上下文（系统内部调用）时配额服务查不到行、自然放行。 */
+	private void assertQuota(long estimateTokens) {
+		if (quotaBizService != null) {
+			quotaBizService.assertWithinQuota(null, estimateTokens);
+		}
+	}
+
+	private static long estimateFromBody(ObjectNode body) {
+		long m = body == null ? 0 : body.path("max_tokens").asLong(0);
+		if (m <= 0 && body != null) {
+			m = body.path("max_completion_tokens").asLong(0);
+		}
+		return m > 0 ? m : 256;
 	}
 
 	/**
@@ -57,7 +84,7 @@ public class AiLlmClient {
 				float[] v = embed(model, "ping");
 				return v != null && v.length > 0;
 			}
-			String reply = chat(model, List.of(Map.of("role", "user", "content", "ping")), 8);
+			String reply = chatInternal(model, List.of(Map.of("role", "user", "content", "ping")), 8);
 			return reply != null;
 		} catch (Exception e) {
 			return false;
@@ -111,7 +138,12 @@ public class AiLlmClient {
 	}
 
 	public String chat(AiModel model, List<Map<String, String>> messages, int maxTokens) {
-		JsonNode root = complete(model, chatBody(messages, maxTokens), CHAT_TIMEOUT);
+		assertQuota(maxTokens > 0 ? maxTokens : 256);
+		return chatInternal(model, messages, maxTokens);
+	}
+
+	private String chatInternal(AiModel model, List<Map<String, String>> messages, int maxTokens) {
+		JsonNode root = completeInternal(model, chatBody(messages, maxTokens), CHAT_TIMEOUT);
 		JsonNode content = root.path("choices").path(0).path("message").path("content");
 		return content.isMissingNode() ? "" : content.asText("");
 	}
@@ -121,6 +153,11 @@ public class AiLlmClient {
 	 * model 和 stream 两项由这里填；{@code timeout} 是最多等多久。
 	 */
 	public JsonNode complete(AiModel model, ObjectNode body, Duration timeout) {
+		assertQuota(estimateFromBody(body));
+		return completeInternal(model, body, timeout);
+	}
+
+	private JsonNode completeInternal(AiModel model, ObjectNode body, Duration timeout) {
 		String url = baseUrl(model) + "/chat/completions";
 		try {
 			String raw = client(model).post()
@@ -141,6 +178,8 @@ public class AiLlmClient {
 	 */
 	public void stream(AiModel model, List<Map<String, String>> messages, int maxTokens,
 					   Consumer<String> onData, Consumer<Throwable> onError, Runnable onComplete) {
+		// 配额拒绝要直接抛给调用方而不是混进 onError 的流失败：超限时在发请求前拦下
+		assertQuota(maxTokens > 0 ? maxTokens : 256);
 		try {
 			streamData(model, chatBody(messages, maxTokens))
 				.doOnNext(onData)
@@ -157,6 +196,7 @@ public class AiLlmClient {
 	 * {@link #complete} 一样。出错时原样向下游抛，由调用方决定怎么报；等多久也由调用方定。
 	 */
 	public Flux<String> streamData(AiModel model, ObjectNode body) {
+		assertQuota(estimateFromBody(body));
 		String url = baseUrl(model) + "/chat/completions";
 		return client(model).post()
 			.uri(url)

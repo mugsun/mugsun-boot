@@ -70,18 +70,27 @@ public class AiQuotaBizService {
 			return;
 		}
 		AiQuota q = list.get(0);
+		String action = q.getOverAction() == null ? "reject" : q.getOverAction();
+		boolean reject = "reject".equalsIgnoreCase(action) || "block".equalsIgnoreCase(action);
 		long used = q.getUsedTokens() == null ? 0 : q.getUsedTokens();
 		long limit = q.getTokenLimit() == null ? 0 : q.getTokenLimit();
-		if (limit > 0 && used + estimateTokens > limit) {
-			String action = q.getOverAction() == null ? "reject" : q.getOverAction();
-			if ("reject".equalsIgnoreCase(action) || "block".equalsIgnoreCase(action)) {
-				throw new ServiceException(AiConstants.MSG_QUOTA_EXCEEDED);
-			}
+		if (reject && limit > 0 && used + estimateTokens > limit) {
+			throw new ServiceException(AiConstants.MSG_QUOTA_EXCEEDED);
+		}
+		// 金额闸门：已用金额达到金额上限且动作是拒绝时同样拦（此前 amountLimit 只落库、闸门从不读）
+		if (reject && q.getAmountLimit() != null && q.getAmountLimit().signum() > 0
+			&& q.getUsedAmount() != null && q.getUsedAmount().compareTo(q.getAmountLimit()) >= 0) {
+			throw new ServiceException(AiConstants.MSG_QUOTA_EXCEEDED);
 		}
 	}
 
 	public void consume(String tenantId, long tokens) {
-		if (tokens <= 0) {
+		consume(tenantId, tokens, null);
+	}
+
+	/** 调用成功后把实际消耗记进配额（token 与金额一起记，金额闸门才有已用数可比） */
+	public void consume(String tenantId, long tokens, java.math.BigDecimal amount) {
+		if (tokens <= 0 && (amount == null || amount.signum() == 0)) {
 			return;
 		}
 		String tid = tenantId == null || tenantId.isBlank() ? TenantContext.current() : tenantId;
@@ -92,6 +101,9 @@ public class AiQuotaBizService {
 		}
 		AiQuota q = list.get(0);
 		q.setUsedTokens((q.getUsedTokens() == null ? 0 : q.getUsedTokens()) + tokens);
+		if (amount != null) {
+			q.setUsedAmount((q.getUsedAmount() == null ? java.math.BigDecimal.ZERO : q.getUsedAmount()).add(amount));
+		}
 		q.sanitizeForUpdate();
 		mapper.update(q);
 	}

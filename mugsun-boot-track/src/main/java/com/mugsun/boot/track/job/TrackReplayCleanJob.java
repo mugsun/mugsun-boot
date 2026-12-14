@@ -95,9 +95,18 @@ public class TrackReplayCleanJob {
 				break;
 			}
 			batches++;
+			int doneThisBatch = 0;
 			for (Map<String, Object> row : expired) {
-				failedObjects += cleanOne(row);
-				cleaned++;
+				int failed = cleanOne(row);
+				failedObjects += failed;
+				if (failed == 0) {
+					cleaned++;
+					doneThisBatch++;
+				}
+			}
+			if (doneThisBatch == 0) {
+				// 整批都删不掉对象：元数据未标删、下轮再试；本轮不原地空转重扫同一批
+				break;
 			}
 		}
 		lastCleanDay = LocalDate.now(ZoneOffset.UTC);
@@ -108,7 +117,11 @@ public class TrackReplayCleanJob {
 		return summary;
 	}
 
-	/** 清一条：删对象（可空/失败不阻塞）→ 逻辑删元数据 → 复位会话标记；返回对象删除失败数 */
+	/**
+	 * 清一条：先删对象，全删干净才逻辑删元数据并复位会话标记；返回对象删除失败数。
+	 * 对象没删干净时不标删——此前标删后下轮查询只看 is_deleted=0 再也捞不到残块，
+	 * 存储里的回放块永久残留还无人知晓。代价是删失败的会话本轮仍可见，下轮重试直到删掉为止。
+	 */
 	private int cleanOne(Map<String, Object> row) {
 		String sessionId = (String) row.get("session_id");
 		String storageKey = (String) row.get("storage_key");
@@ -118,11 +131,12 @@ public class TrackReplayCleanJob {
 			failed = storage.deleteAll((String) row.get("storage_platform"),
 				(String) row.get("storage_base_path"), storageKey, lastSeq);
 			if (failed > 0) {
-				log.warn("回放会话 {} 有 {} 个块删除失败（残留对象待下轮/人工；元数据照常逻辑删，隐私优先）", sessionId, failed);
+				log.warn("回放会话 {} 有 {} 个块删除失败，本轮不标删除（下轮重试）", sessionId, failed);
+				return failed;
 			}
 		}
 		jdbc.update(MARK_DELETED, sessionId);
 		jdbc.update(RESET_SESSION_FLAG, sessionId);
-		return failed;
+		return 0;
 	}
 }

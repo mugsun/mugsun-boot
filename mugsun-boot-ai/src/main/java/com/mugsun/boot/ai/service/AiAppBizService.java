@@ -62,12 +62,21 @@ public class AiAppBizService {
 			}
 			q.eq("app_type", type);
 		}
-		return mapper.paginate(pageNum, pageSize, q);
+		Page<AiApp> page = mapper.paginate(pageNum, pageSize, q);
+		// 列表不回编排正文：编排（含内嵌 SQL 与 HTTP 地址）只有设计权限的人才该看到，整行展开回提交也是它混进保存的原因
+		page.getRecords().forEach(row -> row.setDsl(null));
+		return page;
 	}
 
 	public AiApp detail(Long id) {
 		moduleService.requireEnabled();
-		return require(id);
+		AiApp app = require(id);
+		// 详情的正文同样按权限给：没有设计/导出权限的列表读者只拿到基本信息，看不到编排
+		if (!cn.dev33.satoken.stp.StpUtil.hasPermission(AiConstants.PERM_APP_DESIGN)
+			&& !cn.dev33.satoken.stp.StpUtil.hasPermission(AiConstants.PERM_APP_EXPORT)) {
+			app.setDsl(null);
+		}
+		return app;
 	}
 
 	public AiApp submit(AiApp body) {
@@ -106,20 +115,27 @@ public class AiAppBizService {
 			if (body.getVersion() == null) {
 				body.setVersion(1);
 			}
+			// 新建不认请求体里的分享标记与令牌：分享只能走发布接口（share）
+			body.setShareStatus(AiConstants.FLAG_NO);
+			body.setShareToken(null);
 			if (body.getDsl() == null || body.getDsl().isBlank()) {
 				body.setDsl(defaultDsl(type));
 			}
 			mapper.insert(body);
-		} else {
-			AiApp db = require(body.getId());
-			body.sanitizeForUpdate();
-			body.setTenantId(db.getTenantId());
-			if (body.getDsl() != null && !body.getDsl().equals(db.getDsl())) {
-				body.setVersion((db.getVersion() == null ? 1 : db.getVersion()) + 1);
-			}
-			mapper.update(body);
+			return body;
 		}
-		return body;
+		// 更新只拷贝基本字段：编排归设计接口、分享归发布接口。
+		// 此前按整份请求体写入，只有 ai:app:save 就能改编排（含 SQL 与 HTTP 地址）、写分享标记和令牌
+		AiApp db = require(body.getId());
+		db.setName(name);
+		db.setAppType(type);
+		db.setDescription(description == null || description.isEmpty() ? null : description);
+		if (body.getStatus() != null) {
+			db.setStatus(body.getStatus());
+		}
+		db.sanitizeForUpdate();
+		mapper.update(db);
+		return db;
 	}
 
 	public List<AiApp> remove(List<Long> ids) {
@@ -191,7 +207,12 @@ public class AiAppBizService {
 
 	public Map<String, Object> run(Long id, Map<String, Object> input) {
 		moduleService.requireEnabled();
-		return flowExecutor.run(require(id), input == null ? Map.of() : input);
+		AiApp app = require(id);
+		// 停用即停跑：审批内嵌早有此闸，管理端运行此前不看，停用后照样查库、调模型
+		if (!Integer.valueOf(AiConstants.STATUS_ENABLE).equals(app.getStatus())) {
+			throw new ServiceException("这个应用已停用。请先在应用管理里启用后再运行");
+		}
+		return flowExecutor.run(app, input == null ? Map.of() : input);
 	}
 
 	public Map<String, Object> share(Long id, boolean enable) {
@@ -210,7 +231,7 @@ public class AiAppBizService {
 		Map<String, Object> resp = new HashMap<>();
 		resp.put("shareToken", app.getShareToken());
 		resp.put("shareStatus", app.getShareStatus());
-		resp.put("url", "/ai/share/" + app.getShareToken());
+		// 不返回打开地址：仓库里没有能凭这个令牌打开的页面，返回一个不存在的 /ai/share/ 地址等于假装分享已能用
 		return resp;
 	}
 

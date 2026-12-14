@@ -13,6 +13,7 @@ import org.dromara.x.file.storage.core.platform.FileStorage;
 import org.dromara.x.file.storage.core.platform.LocalPlusFileStorage;
 import org.dromara.x.file.storage.core.platform.MinioFileStorage;
 import org.dromara.x.file.storage.core.platform.MinioFileStorageClientFactory;
+import io.minio.MinioClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -255,7 +256,60 @@ public class OssService {
 		// 平台 url = domain + basePath + path + filename 直接拼接，domain 必须空串兜底（null 会拼出 "null" 前缀）
 		config.setDomain(oss.getDomain() == null ? "" : oss.getDomain());
 		log.debug("构建 S3 兼容对象存储平台 platform={}, vendor={}", oss.getOssCode(), vendorLabel);
-		return new MinioFileStorage(config, new MinioFileStorageClientFactory(config));
+		MinioFileStorageClientFactory clientFactory = new MinioFileStorageClientFactory(config);
+		// 华为云 OBS 禁止路径风格（403 VirtualHostDomainRequired），2024 年后新建的腾讯云 COS 桶同样只认虚拟主机风格。
+		// 默认工厂只设端点和凭据、不设地域也不开虚拟风格（新桶的地域探测本身就是路径风格请求、探测就会失败），
+		// 所以这两个厂商在这里预建带地域的客户端并打开虚拟风格，塞进工厂（工厂懒建时直接用这一把）。
+		if (OssConstants.CATEGORY_HUAWEI.equals(oss.getCategory())
+			|| OssConstants.CATEGORY_TENCENT.equals(oss.getCategory())) {
+			String region = regionOfEndpoint(oss.getEndpoint(), oss.getCategory());
+			if (region == null) {
+				throw new ServiceException(OssConstants.CATEGORY_HUAWEI.equals(oss.getCategory())
+					? "华为云 OBS 的服务地址要写成带地域的 obs.地域.myhuaweicloud.com，例如 https://obs.cn-north-4.myhuaweicloud.com"
+					: "腾讯云 COS 的服务地址要写成带地域的 cos.地域.myqcloud.com，例如 https://cos.ap-guangzhou.myqcloud.com");
+			}
+			MinioClient client = MinioClient.builder()
+				.endpoint(oss.getEndpoint().trim())
+				.credentials(oss.getAccessKey(), oss.getSecretKey())
+				.region(region)
+				.build();
+			client.enableVirtualStyleEndpoint();
+			clientFactory.setClient(client);
+		}
+		return new MinioFileStorage(config, clientFactory);
+	}
+
+	/**
+	 * 从厂商端点里读地域：华为 {@code obs.<region>.myhuaweicloud.com}、腾讯 {@code cos.<region>.myqcloud.com}，
+	 * 读不到为 null（调用方报错让用户把地址补成带地域的写法，不猜默认地域——猜错地域签名会失败、报错还对不上）。
+	 */
+	static String regionOfEndpoint(String endpoint, String category) {
+		if (endpoint == null || endpoint.isBlank()) {
+			return null;
+		}
+		String url = endpoint.trim();
+		if (!url.startsWith("http://") && !url.startsWith("https://")) {
+			url = "https://" + url;
+		}
+		String host;
+		try {
+			host = URI.create(url).getHost();
+		} catch (RuntimeException e) {
+			return null;
+		}
+		if (host == null) {
+			return null;
+		}
+		String[] labels = host.toLowerCase(java.util.Locale.ROOT).split("\\.");
+		if (OssConstants.CATEGORY_HUAWEI.equals(category)
+			&& labels.length >= 4 && "obs".equals(labels[0]) && "myhuaweicloud".equals(labels[2])) {
+			return labels[1];
+		}
+		if (OssConstants.CATEGORY_TENCENT.equals(category)
+			&& labels.length >= 4 && "cos".equals(labels[0]) && "myqcloud".equals(labels[2])) {
+			return labels[1];
+		}
+		return null;
 	}
 
 	private FileStorage buildAliyun(SysOss oss) {

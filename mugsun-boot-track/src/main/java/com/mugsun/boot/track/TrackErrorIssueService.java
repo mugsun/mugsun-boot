@@ -102,14 +102,10 @@ public class TrackErrorIssueService {
 			+ " last_release = COALESCE(EXCLUDED.last_release, track_error_issue.last_release),"
 			+ " last_seen_at = EXCLUDED.last_seen_at,"
 			+ " event_count = track_error_issue.event_count + 1,"
-			+ " session_count = track_error_issue.session_count"
-			+ " + CASE WHEN EXCLUDED.latest_session_id IS NOT NULL"
-			+ " AND EXCLUDED.latest_session_id IS DISTINCT FROM track_error_issue.latest_session_id"
-			+ " THEN 1 ELSE 0 END,"
-			+ " user_count = track_error_issue.user_count"
-			+ " + CASE WHEN EXCLUDED.latest_distinct_id IS NOT NULL"
-			+ " AND EXCLUDED.latest_distinct_id IS DISTINCT FROM track_error_issue.latest_distinct_id"
-			+ " THEN 1 ELSE 0 END,"
+			// 会话数/人数不在这里按「与上一条不同就+1」累加（A/B/A 交替上报会无限涨），
+			// upsert 后按成员集行数重算（见下方 recountDistinctMembers）
+			+ " session_count = track_error_issue.session_count,"
+			+ " user_count = track_error_issue.user_count,"
 			+ " latest_session_id = COALESCE(EXCLUDED.latest_session_id, track_error_issue.latest_session_id),"
 			+ " latest_user_id = COALESCE(EXCLUDED.latest_user_id, track_error_issue.latest_user_id),"
 			+ " latest_distinct_id = COALESCE(EXCLUDED.latest_distinct_id, track_error_issue.latest_distinct_id),"
@@ -157,6 +153,42 @@ public class TrackErrorIssueService {
 			stack,
 			releasesJson,
 			tenantId);
+		recountDistinctMembers(event, fingerprint, tenantId);
+	}
+
+	/**
+	 * 按成员集去重重算会话数/人数：先把本次事件的 session/distinct 记进成员表（唯一键去重），
+	 * 再以成员行数覆盖计数。交替上报 A/B/A 时计数仍是 2，不随上报次数增长。
+	 * 存量错误单的历史计数在该指纹下次事件到来时自愈（成员集从这次开始累积），不做全量回填——
+	 * 历史成员无法从事件流水反推（指纹未落事件行）。
+	 */
+	private void recountDistinctMembers(TrackIngestEvent event, String fingerprint, String tenantId) {
+		Long issueId = jdbc.queryForObject(
+			"SELECT id FROM track_error_issue WHERE app_key = ? AND fingerprint = ? AND is_deleted = 0",
+			Long.class, event.getAppKey(), fingerprint);
+		if (issueId == null) {
+			return;
+		}
+		if (event.getSessionId() != null && !event.getSessionId().isBlank()) {
+			jdbc.update("INSERT INTO track_error_issue_member"
+				+ " (id, issue_id, kind, member_id, tenant_id, create_time, update_time, is_deleted)"
+				+ " VALUES (?, ?, 's', ?, ?, now(), now(), 0)"
+				+ " ON CONFLICT (issue_id, kind, member_id) WHERE is_deleted = 0 DO NOTHING",
+				IdUtil.getSnowflakeNextId(), issueId, truncate(event.getSessionId(), 128), tenantId);
+		}
+		if (event.getDistinctId() != null && !event.getDistinctId().isBlank()) {
+			jdbc.update("INSERT INTO track_error_issue_member"
+				+ " (id, issue_id, kind, member_id, tenant_id, create_time, update_time, is_deleted)"
+				+ " VALUES (?, ?, 'u', ?, ?, now(), now(), 0)"
+				+ " ON CONFLICT (issue_id, kind, member_id) WHERE is_deleted = 0 DO NOTHING",
+				IdUtil.getSnowflakeNextId(), issueId, truncate(event.getDistinctId(), 128), tenantId);
+		}
+		jdbc.update("UPDATE track_error_issue SET"
+			+ " session_count = (SELECT count(*) FROM track_error_issue_member"
+			+ " WHERE issue_id = ? AND kind = 's' AND is_deleted = 0),"
+			+ " user_count = (SELECT count(*) FROM track_error_issue_member"
+			+ " WHERE issue_id = ? AND kind = 'u' AND is_deleted = 0)"
+			+ " WHERE id = ?", issueId, issueId, issueId);
 	}
 
 	/** 列表分页；筛了 release 时附带 releaseFlag（NEW/REGRESSED/ONGOING） */
@@ -204,9 +236,9 @@ public class TrackErrorIssueService {
 		String sql = "SELECT id, app_key AS \"appKey\", fingerprint, title, status,"
 			+ " assignee_id AS \"assigneeId\", first_release AS \"firstRelease\","
 			+ " last_release AS \"lastRelease\","
-			+ " CAST(EXTRACT(EPOCH FROM first_seen_at) * 1000 AS BIGINT) AS \"firstSeenAt\","
-			+ " CAST(EXTRACT(EPOCH FROM last_seen_at) * 1000 AS BIGINT) AS \"lastSeenAt\","
-			+ " CAST(EXTRACT(EPOCH FROM resolved_at) * 1000 AS BIGINT) AS \"resolvedAt\","
+			+ " CAST(EXTRACT(EPOCH FROM first_seen_at AT TIME ZONE 'UTC') * 1000 AS BIGINT) AS \"firstSeenAt\","
+			+ " CAST(EXTRACT(EPOCH FROM last_seen_at AT TIME ZONE 'UTC') * 1000 AS BIGINT) AS \"lastSeenAt\","
+			+ " CAST(EXTRACT(EPOCH FROM resolved_at AT TIME ZONE 'UTC') * 1000 AS BIGINT) AS \"resolvedAt\","
 			+ " event_count AS \"eventCount\", session_count AS \"sessionCount\","
 			+ " user_count AS \"userCount\", regressed,"
 			+ " CAST(EXTRACT(EPOCH FROM CAST(update_time AS TIMESTAMPTZ)) * 1000 AS BIGINT) AS \"updateTime\""

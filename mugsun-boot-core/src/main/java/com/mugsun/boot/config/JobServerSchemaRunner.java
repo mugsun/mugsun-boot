@@ -40,7 +40,7 @@ public class JobServerSchemaRunner implements CommandLineRunner {
 				+ "server_name VARCHAR(64) NOT NULL,"
 				+ "server_url VARCHAR(200) NOT NULL,"
 				+ "app_name VARCHAR(64) NOT NULL,"
-				+ "app_password VARCHAR(128) NOT NULL,"
+				+ "app_password VARCHAR(512) NOT NULL,"
 				+ "remark VARCHAR(200),"
 				+ "sync_status INT,"
 				+ "sync_msg VARCHAR(255),"

@@ -70,6 +70,12 @@ public class SysSmsController {
 		}
 		sms.setSignature(requireText(sms.getSignature(), "请填写短信签名", "短信签名请控制在 32 字以内", 32));
 		sms.setTemplateId(requireText(sms.getTemplateId(), "请填写模板编号", "模板编号请控制在 64 字以内", 64));
+		sms.setEndpoint(optionalText(sms.getEndpoint(), "通道地址请控制在 255 字以内", 255));
+		sms.setSender(optionalText(sms.getSender(), "发送方号码请控制在 64 字以内", 64));
+		sms.setTemplateVar(optionalText(sms.getTemplateVar(), "模板变量名请控制在 64 字以内", 64));
+		// 厂商特有必填在保存时就拦（华为的通道地址与发送方、七牛/云片/天翼的模板变量名）：
+		// 等到启用后发送失败才发现，验证码已经发不出去了。存量行改到编辑页补齐即可
+		SmsService.validateChannelRequired(sms);
 		if (sms.getSecretKey() != null && sms.getSecretKey().isBlank()) {
 			sms.setSecretKey(null);
 		}
@@ -132,6 +138,8 @@ public class SysSmsController {
 		if (target.getStatus() != null && target.getStatus() == 1) {
 			return R.success("这套短信配置已经在用。验证码和通知会从这里发出");
 		}
+		// 存量配置可能缺厂商特有必填项：启用前再验一次，不让缺项的配置标成启用
+		SmsService.validateChannelRequired(target);
 		smsMapper.selectListByQuery(QueryWrapper.create().eq("status", 1)).forEach(s -> {
 			s.setStatus(0);
 			smsMapper.update(s);
@@ -157,6 +165,17 @@ public class SysSmsController {
 		R<String> result = R.data(message);
 		result.setMsg(message);
 		return result;
+	}
+
+	private static String optionalText(String raw, String tooLong, int max) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		String text = raw.trim();
+		if (text.length() > max) {
+			throw new ServiceException(tooLong);
+		}
+		return text;
 	}
 
 	private static String requireText(String raw, String empty, String tooLong, int max) {

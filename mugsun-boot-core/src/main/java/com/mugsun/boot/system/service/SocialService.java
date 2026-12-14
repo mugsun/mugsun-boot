@@ -114,11 +114,12 @@ public class SocialService {
 	}
 
 	/**
-	 * 按来源+授权码登录：已绑定→登录；未绑定→autoRegister 为真则建号绑定登录，
-	 * 否则拒绝（管理端禁自动开户）。返回 token。
+	 * 按来源+授权码解析出登录用户（已绑定→该用户；未绑定且 autoRegister 为真→建号并绑定）：
+	 * 只做账号解析与停用/租户校验，<b>不发会话</b>——发 token 收口在调用方（AuthController），
+	 * 那里统一走双因子挑战与登录收尾。返回的用户 id 尚未登录时不要拿去做任何已登录才许做的事。
 	 */
 	@Transactional(rollbackFor = Exception.class)
-	public String loginByCode(String source, String code, String state, boolean autoRegister) {
+	public AuthAccount resolveLoginUser(String source, String code, String state, boolean autoRegister) {
 		AuthUser authUser = resolveAuthUser(source, code, state, loginPurpose(source));
 		String openId = authUser.getUuid();
 		AuthAccount user = TenantContext.ignore(() -> {
@@ -145,6 +146,16 @@ public class SocialService {
 		if (tenantInvalid != null) {
 			throw new ServiceException(tenantInvalid);
 		}
+		return user;
+	}
+
+	/**
+	 * 按来源+授权码直接登录并返回 token。保留给不需要双因子的内部调用方；
+	 * 对外登录入口（AuthController.socialLogin）走 {@link #resolveLoginUser} 后统一收口发会话。
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public String loginByCode(String source, String code, String state, boolean autoRegister) {
+		AuthAccount user = resolveLoginUser(source, code, state, autoRegister);
 		StpUtil.login(user.id());
 		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		return StpUtil.getTokenValue();

@@ -80,8 +80,9 @@ public class AiOpenApiController {
 				int promptTokens = estimateTokens(messages);
 				int completionTokens = Math.max(1, content == null ? 0 : content.length() / 4);
 				int total = promptTokens + completionTokens;
-				quotaBizService.consume(secret.getTenantId(), total);
-				saveBill(secret, model, promptTokens, completionTokens, total, OpenApiGate.clientIp(request));
+				java.math.BigDecimal amount = calcAmount(model, promptTokens, completionTokens);
+				quotaBizService.consume(secret.getTenantId(), total, amount);
+				saveBill(secret, model, promptTokens, completionTokens, total, amount, OpenApiGate.clientIp(request));
 
 				ObjectNode resp = objectMapper.createObjectNode();
 				resp.put("id", "chatcmpl-" + secret.getId() + "-" + System.currentTimeMillis());
@@ -148,7 +149,8 @@ public class AiOpenApiController {
 		return Math.max(1, n);
 	}
 
-	private void saveBill(AiSecret secret, AiModel model, int prompt, int completion, int total, String ip) {
+	private void saveBill(AiSecret secret, AiModel model, int prompt, int completion, int total,
+						  BigDecimal amount, String ip) {
 		AiBill bill = new AiBill();
 		bill.sanitizeForInsert();
 		bill.setTenantId(secret.getTenantId());
@@ -157,10 +159,19 @@ public class AiOpenApiController {
 		bill.setPromptTokens(prompt);
 		bill.setCompletionTokens(completion);
 		bill.setTotalTokens(total);
-		bill.setAmount(BigDecimal.ZERO);
+		bill.setAmount(amount);
 		bill.setIp(ip);
 		bill.setBizType(AiConstants.SOURCE_OPENAPI);
 		bill.setCallTime(LocalDateTime.now());
 		billMapper.insert(bill);
+	}
+
+	/** 与对话侧同一套单价算法（每千 token）：模型没配价即 0 元，不猜价格 */
+	private BigDecimal calcAmount(AiModel model, int prompt, int completion) {
+		BigDecimal pi = model.getPriceInput() == null ? BigDecimal.ZERO : model.getPriceInput();
+		BigDecimal po = model.getPriceOutput() == null ? BigDecimal.ZERO : model.getPriceOutput();
+		return BigDecimal.valueOf(prompt).multiply(pi).divide(BigDecimal.valueOf(1000), 6, java.math.RoundingMode.HALF_UP)
+			.add(BigDecimal.valueOf(completion).multiply(po)
+				.divide(BigDecimal.valueOf(1000), 6, java.math.RoundingMode.HALF_UP));
 	}
 }

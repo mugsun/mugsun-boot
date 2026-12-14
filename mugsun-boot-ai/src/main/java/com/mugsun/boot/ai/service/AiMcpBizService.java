@@ -56,7 +56,12 @@ public class AiMcpBizService {
 			q.eq("category", category.trim());
 		}
 		Page<AiMcpTool> page = mapper.paginate(pageNum, pageSize, q);
-		page.getRecords().forEach(this::mask);
+		page.getRecords().forEach(t -> {
+			mask(t);
+			// 列表只回环境变量的键、不回值：值里常是令牌，持列表权限的人不该顺带拿到；
+			// 编辑保存时后端按掩码键把原值合并回去（见 mergeMaskedEnv），编辑体验不受影响
+			t.setEnvJson(maskEnvValues(t.getEnvJson()));
+		});
 		return page;
 	}
 
@@ -162,7 +167,7 @@ public class AiMcpBizService {
 		db.setTransport(transport);
 		db.setSseUrl(sseUrl.isEmpty() ? null : sseUrl);
 		db.setCommand(command.isEmpty() ? null : command);
-		db.setEnvJson(envJson.isEmpty() ? null : envJson);
+		db.setEnvJson(envJson.isEmpty() ? null : mergeMaskedEnv(db.getEnvJson(), envJson));
 		if (!apiKey.isEmpty()) {
 			db.setApiKey(apiKey);
 		}
@@ -264,6 +269,12 @@ public class AiMcpBizService {
 	public Map<String, Object> invoke(Long id, String toolName, Map<String, Object> args) {
 		moduleService.requireEnabled();
 		AiMcpTool tool = require(id);
+		// 停用即不调用：管理端调试与工作流节点都走这里，停用后照样能向 MCP 地址发 POST 此前拦不住
+		if (!Integer.valueOf(AiConstants.STATUS_ENABLE).equals(tool.getStatus())) {
+			return Map.of("ok", false, "tool", toolName == null || toolName.isBlank() ? "echo" : toolName,
+				"transport", tool.getTransport() == null ? "local" : tool.getTransport(),
+				"error", I18n.translate("这个 MCP 已停用。请先启用后再调用"));
+		}
 		Map<String, Object> payload = args == null ? Map.of() : args;
 		String name = toolName == null || toolName.isBlank() ? "echo" : toolName;
 		String transport = tool.getTransport() == null ? "local" : tool.getTransport().trim().toLowerCase();
@@ -413,6 +424,60 @@ public class AiMcpBizService {
 	private void mask(AiMcpTool t) {
 		if (t != null) {
 			t.setApiKey(null);
+		}
+	}
+
+	private static final com.fasterxml.jackson.databind.ObjectMapper ENV_MAPPER =
+		new com.fasterxml.jackson.databind.ObjectMapper();
+
+	/** 掩码环境变量的值、保留键名。解析不了的整段置空（不把原文留回列表），空值原样 */
+	static String maskEnvValues(String envJson) {
+		if (envJson == null || envJson.isBlank()) {
+			return envJson;
+		}
+		try {
+			com.fasterxml.jackson.databind.JsonNode node = ENV_MAPPER.readTree(envJson);
+			if (!node.isObject()) {
+				return null;
+			}
+			java.util.Iterator<String> fields = node.fieldNames();
+			while (fields.hasNext()) {
+				String key = fields.next();
+				((com.fasterxml.jackson.databind.node.ObjectNode) node).put(key, "***");
+			}
+			return ENV_MAPPER.writeValueAsString(node);
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	/**
+	 * 保存时把掩码键的原值合并回来：编辑页从列表回显的环境变量值是 ***，
+	 * 用户没改的键直接用库里原值（与 apiKey 留空沿用同一语义，只是细到每个键）；
+	 * 用户改过的值（含把新值填进某个键）按提交的走，删掉的键就不再回来。
+	 */
+	static String mergeMaskedEnv(String stored, String submitted) {
+		try {
+			com.fasterxml.jackson.databind.JsonNode sub = ENV_MAPPER.readTree(submitted);
+			if (!sub.isObject()) {
+				return submitted;
+			}
+			com.fasterxml.jackson.databind.JsonNode db = stored == null || stored.isBlank()
+				? ENV_MAPPER.createObjectNode() : ENV_MAPPER.readTree(stored);
+			com.fasterxml.jackson.databind.node.ObjectNode out = ENV_MAPPER.createObjectNode();
+			java.util.Iterator<String> fields = sub.fieldNames();
+			while (fields.hasNext()) {
+				String key = fields.next();
+				com.fasterxml.jackson.databind.JsonNode value = sub.get(key);
+				if (value.isTextual() && "***".equals(value.asText()) && db.has(key)) {
+					out.set(key, db.get(key));
+				} else {
+					out.set(key, value);
+				}
+			}
+			return ENV_MAPPER.writeValueAsString(out);
+		} catch (Exception e) {
+			return submitted;
 		}
 	}
 }

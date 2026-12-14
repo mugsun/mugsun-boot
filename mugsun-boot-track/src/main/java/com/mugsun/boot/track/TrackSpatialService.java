@@ -87,7 +87,9 @@ public class TrackSpatialService {
 			log.trace("spatial funnelId={} ignored until funnel-def table exists", funnelId);
 		}
 		if (onlyConverted) {
-			return emptyResult(m);
+			// 转化定义（漏斗）尚未落地：此前直接回空列表，有数据的地图被勾成空白还看不出原因。
+			// 明确报错而不是假装查过——前端也已去掉这个勾选（见空间页），直接调接口的人同样拿到说明
+			throw new ServiceException("只看转化尚未支持。请先去掉这个筛选再查");
 		}
 		OffsetDateTime from = TrackDayWindow.of(timezones.zoneFor(tenant), Instant.now(), d).fromOffset();
 		if (MODE_POINTS.equals(m)) {
@@ -268,19 +270,6 @@ public class TrackSpatialService {
 		result.put("points", points);
 		result.put("geoCount", total);
 		result.put("truncated", truncated);
-		return result;
-	}
-
-	private static Map<String, Object> emptyResult(String mode) {
-		Map<String, Object> result = new LinkedHashMap<>();
-		result.put("mode", mode);
-		if (MODE_POINTS.equals(mode)) {
-			result.put("points", List.of());
-		} else {
-			result.put("cells", List.of());
-		}
-		result.put("geoCount", 0L);
-		result.put("truncated", false);
 		return result;
 	}
 

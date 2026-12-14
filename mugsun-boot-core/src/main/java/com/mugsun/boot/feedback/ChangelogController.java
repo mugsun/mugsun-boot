@@ -149,7 +149,8 @@ public class ChangelogController {
 			throw new ServiceException("内容请控制在 20000 个字以内");
 		}
 		content = RichTextSanitizer.sanitize(content);
-		changelog.setContent(content.isEmpty() ? null : content);
+		// 清空写空串而不是 null：mapper.update 跳过 null 列，写 null 会提示成功但正文清空不回去
+		changelog.setContent(content);
 		Integer sort = changelog.getSort();
 		if (sort == null) {
 			changelog.setSort(0);

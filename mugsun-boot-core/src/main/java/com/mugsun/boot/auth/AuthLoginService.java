@@ -7,6 +7,7 @@ import com.mugsun.boot.client.spi.ClientPolicy;
 import com.mugsun.boot.common.constant.AuthConstants;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
+import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.spi.LoginLogEntry;
 import com.mugsun.boot.log.spi.LoginLogSink;
 import com.mugsun.boot.tenant.TenantContext;
@@ -118,7 +119,7 @@ public class AuthLoginService {
 	}
 
 	public Map<String, Object> issueToken(AuthAccount user, ClientPolicy client, HttpServletRequest request, String logMsg) {
-		String ip = request.getRemoteAddr();
+		String ip = ClientIpResolver.clientIp(request);
 		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
 			.setDeviceType(client.clientId())
 			.setTimeout(client.tokenTimeout() == null ? 2592000 : client.tokenTimeout())
@@ -176,7 +177,7 @@ public class AuthLoginService {
 
 	public void saveLoginLog(String username, HttpServletRequest request, String device, String tenantId,
 							 int status, String msg, String grantType) {
-		String ip = request.getRemoteAddr();
+		String ip = ClientIpResolver.clientIp(request);
 		String ua = truncateUa(request);
 		String browser = null;
 		String os = null;

@@ -28,8 +28,32 @@ public class HandlerSelectService {
 		this.orgDirectory = orgDirectory;
 	}
 
-	/** 静态前缀解析：role:/dept:/post:/user: → 用户 id；占位符与裸值原样透传（交监听器/引擎） */
+	/** 当前操作应收口的租户：具体会话租户优先；平台超管「查看全部」时（current 为空）退回会话里自己的租户，
+	 *  不再把租户条件整个去掉——去掉条件等于按角色码把所有租户的人都派进来。 */
+	private String scopedTenant() {
+		String tenant = com.mugsun.boot.tenant.TenantContext.current();
+		if (tenant != null && !tenant.isBlank()) {
+			return tenant;
+		}
+		try {
+			Object own = cn.dev33.satoken.stp.StpUtil.getSession()
+				.get(com.mugsun.boot.tenant.TenantContext.TENANT_SESSION_KEY);
+			return own == null || own.toString().isBlank() ? null : own.toString();
+		} catch (RuntimeException e) {
+			return null;
+		}
+	}
+
+	/** 静态前缀解析：role:/dept:/post:/user: → 用户 id；占位符与裸值原样透传（交监听器/引擎）。
+	 *  按当前操作应收口的租户（{@link #scopedTenant()}）解析，不跨租户。 */
 	public List<String> resolveStatic(List<String> flags) {
+		return resolveStatic(flags, scopedTenant());
+	}
+
+	/** 在指定租户内做静态前缀解析。实例办理路径必须用发起人所属租户（见 {@link #resolveHandlers}）：
+	 *  平台管理员在「查看全部」下办理别人的单子时，会话租户是平台租户，拿它收口会漏人；
+	 *  不传（null）则像以前一样不限租户，只应在确无实例上下文的定义保存路径用。 */
+	public List<String> resolveStatic(List<String> flags, String tenant) {
 		Set<String> ids = new LinkedHashSet<>();
 		if (flags == null) {
 			return new ArrayList<>();
@@ -39,11 +63,11 @@ public class HandlerSelectService {
 				continue;
 			}
 			if (f.startsWith(FlowConstants.CANDIDATE_ROLE)) {
-				ids.addAll(byRole(f.substring(FlowConstants.CANDIDATE_ROLE.length())));
+				ids.addAll(byRole(f.substring(FlowConstants.CANDIDATE_ROLE.length()), tenant));
 			} else if (f.startsWith(FlowConstants.CANDIDATE_DEPT)) {
-				ids.addAll(byDept(f.substring(FlowConstants.CANDIDATE_DEPT.length())));
+				ids.addAll(byDept(f.substring(FlowConstants.CANDIDATE_DEPT.length()), tenant));
 			} else if (f.startsWith(FlowConstants.CANDIDATE_POST)) {
-				ids.addAll(byPost(f.substring(FlowConstants.CANDIDATE_POST.length())));
+				ids.addAll(byPost(f.substring(FlowConstants.CANDIDATE_POST.length()), tenant));
 			} else if (f.startsWith(FlowConstants.CANDIDATE_USER)) {
 				ids.add(f.substring(FlowConstants.CANDIDATE_USER.length()));
 			} else {
@@ -54,29 +78,44 @@ public class HandlerSelectService {
 		return new ArrayList<>(ids);
 	}
 
-	/** 某角色码下全部用户 id（按当前租户收口：角色码跨租户同名，候选人解析不得跨租户派单） */
+	/** 某角色码下全部启用用户 id（按当前会话应收口租户，角色码跨租户同名，候选人解析不得跨租户派单） */
 	public List<String> byRole(String roleCode) {
-		String tenant = com.mugsun.boot.tenant.TenantContext.current();
+		return byRole(roleCode, scopedTenant());
+	}
+
+	/** 在指定租户内按角色选人；tenant 为空时不限租户（仅供确无租户上下文的场合，实例路径不要用） */
+	public List<String> byRole(String roleCode, String tenant) {
 		return orgDirectory.findUserIdsByRole(roleCode, tenant).stream().map(String::valueOf).toList();
 	}
 
-	/** 某部门下全部用户 id（按当前租户收口） */
+	/** 在指定租户内按角色选人（实例归属租户版，供 AI 转办等已有实例的路径用） */
+	public List<String> byRoleInTenant(String roleCode, String tenant) {
+		return byRole(roleCode, tenant);
+	}
+
+	/** 某部门下全部启用用户 id（按当前会话应收口租户） */
 	public List<String> byDept(String deptId) {
+		return byDept(deptId, scopedTenant());
+	}
+
+	private List<String> byDept(String deptId, String tenant) {
 		Long id = asLong(deptId);
 		if (id < 0) {
 			return List.of();
 		}
-		String tenant = com.mugsun.boot.tenant.TenantContext.current();
 		return orgDirectory.findUserIdsByDept(id, tenant).stream().map(String::valueOf).toList();
 	}
 
-	/** 某岗位下全部用户 id（按当前租户收口） */
+	/** 某岗位下全部启用用户 id（按当前会话应收口租户） */
 	public List<String> byPost(String postId) {
+		return byPost(postId, scopedTenant());
+	}
+
+	private List<String> byPost(String postId, String tenant) {
 		Long id = asLong(postId);
 		if (id < 0) {
 			return List.of();
 		}
-		String tenant = com.mugsun.boot.tenant.TenantContext.current();
 		return orgDirectory.findUserIdsByPost(id, tenant).stream().map(String::valueOf).toList();
 	}
 
@@ -115,8 +154,14 @@ public class HandlerSelectService {
 	 * 输入可为原始 permissionFlag 拆分串（role:/dept:/...）或已过 convertPermissions 的列表（userId+占位）。
 	 */
 	public List<String> resolveHandlers(List<String> flags, String initiator) {
+		// 按角色/部门/岗位选人必须收口到发起人所属租户：平台管理员在「查看全部」下办理时
+		// 会话租户是平台租户、当前租户为空，两个口径都不对；用发起人租户才是这张单子自己的租户。
+		String tenant = tenantOfUser(initiator);
+		if (tenant == null || tenant.isBlank()) {
+			tenant = scopedTenant();
+		}
 		Set<String> resolved = new LinkedHashSet<>();
-		for (String p : resolveStatic(flags)) {
+		for (String p : resolveStatic(flags, tenant)) {
 			if (FlowConstants.PLACEHOLDER_INITIATOR.equals(p)) {
 				if (initiator != null) {
 					resolved.add(initiator);
@@ -129,16 +174,16 @@ public class HandlerSelectService {
 				resolved.add(p);
 			}
 		}
-		// 兜底①：空候选 → 超管；连超管都无 → 门控哨兵（fail-closed）
+		// 兜底①：空候选 → 本租户超管；连超管都无 → 门控哨兵（fail-closed）
 		if (resolved.isEmpty()) {
-			resolved.addAll(fallbackHandlers());
+			resolved.addAll(byRole(RoleConstants.ADMIN, tenant));
 			if (resolved.isEmpty()) {
 				resolved.add(FlowConstants.GATE_SENTINEL);
 			}
 		}
 		// 兜底②：办理人仅发起人本人 → 追加其他超管，防自审自批卡死
 		if (initiator != null && resolved.size() == 1 && resolved.contains(initiator)) {
-			fallbackHandlers().stream().filter(id -> !id.equals(initiator)).forEach(resolved::add);
+			byRole(RoleConstants.ADMIN, tenant).stream().filter(id -> !id.equals(initiator)).forEach(resolved::add);
 		}
 		return new ArrayList<>(resolved);
 	}

@@ -1,6 +1,8 @@
 package com.mugsun.boot.gen.entity;
 
+import com.mugsun.boot.common.crypto.Sm4TypeHandler;
 import com.mugsun.core.mybatis.base.BaseEntity;
+import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Table;
 
 import java.time.LocalDateTime;
@@ -15,6 +17,8 @@ public class GenDatasource extends BaseEntity {
 	private String dsName;
 	private String jdbcUrl;
 	private String username;
+	/** 数据库口令：SM4 密文落库、查询自动解密；接口不回传 */
+	@Column(typeHandler = Sm4TypeHandler.class)
 	private String password;
 	private String driverClass;
 	private String remark;

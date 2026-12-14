@@ -73,6 +73,26 @@ class GisFormatServiceTest {
 	}
 
 	@Test
+	@DisplayName("审计 9：只有 gcjLon/gcjLat 时先转 WGS84 再入库，不按高德坐标冒充 WGS84")
+	void gcjOnlyRecordIsConvertedToWgs84() {
+		double[] gcj = GisChinaCrs.toGcj02(116.397428, 39.90923);
+		Map<String, Object> out = format.normalizeUnknown(Map.of(
+			"type", "FeatureCollection",
+			"features", List.of(Map.of(
+				"type", "Feature",
+				"properties", Map.of("name", "天安门"),
+				"gcjLon", gcj[0], "gcjLat", gcj[1]))));
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> feats = (List<Map<String, Object>>) out.get("features");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> geom = (Map<String, Object>) feats.get(0).get("geometry");
+		@SuppressWarnings("unchecked")
+		List<Double> coords = (List<Double>) geom.get("coordinates");
+		assertThat(coords.get(0)).isCloseTo(116.397428, org.assertj.core.api.Assertions.within(1e-6));
+		assertThat(coords.get(1)).isCloseTo(39.90923, org.assertj.core.api.Assertions.within(1e-6));
+	}
+
+	@Test
 	@DisplayName("分析结果不按入参上限拦：缓冲会把一个点变成上百个顶点的圆")
 	void resultsAreNotVertexCapped() {
 		assertThat(format.normalizeResult(lines(2, GisConstants.VERTEX_MAX / 2 + 1)).get("count")).isEqualTo(2);

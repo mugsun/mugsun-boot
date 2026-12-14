@@ -216,7 +216,7 @@ class AiFlowControlExecutorTest {
 	}
 
 	@Test
-	void parallelOneBranchFailsStillSuccessPartial() throws Exception {
+	void parallelOneBranchFailsMarksRunFailed() throws Exception {
 		when(llmClient.chat(any(), any(), anyInt())).thenThrow(new RuntimeException("llm boom"));
 		AiModelBizService models = mock(AiModelBizService.class);
 		when(models.requireDefaultChat()).thenReturn(new com.mugsun.boot.ai.entity.AiModel());
@@ -234,11 +234,15 @@ class AiFlowControlExecutorTest {
 			+ "{\"id\":\"e\",\"type\":\"end\",\"data\":{\"type\":\"end\"}}"
 			+ "],\"edges\":[{\"source\":\"s\",\"target\":\"p\"},{\"source\":\"p\",\"target\":\"e\"}]}";
 		Map<String, Object> r = executor.run(app(dsl), Map.of(), 1L, "000000");
-		assertEquals("success", r.get("status"));
+		// 任一分支失败即整运行失败（此前标 success+partial，下游预审按通过放行等于把失败洗成成功）；
+		// 成功分支的产出仍留在 vars 与节点输出里供排查
+		assertEquals("failed", r.get("status"));
 		@SuppressWarnings("unchecked")
 		Map<String, Object> vars = (Map<String, Object>) r.get("vars");
 		assertEquals("OK", vars.get("branchOk"));
+		assertEquals("AI_PARALLEL_BRANCH_FAILED", r.get("errorCode"));
 		AiAppNodeRun pn = nodeRuns.stream().filter(n -> "parallel".equals(n.getNodeType())).findFirst().orElseThrow();
+		assertEquals("failed", pn.getStatus());
 		JsonNode out = om.readTree(pn.getOutputJson());
 		assertTrue(out.path("partial").asBoolean());
 	}

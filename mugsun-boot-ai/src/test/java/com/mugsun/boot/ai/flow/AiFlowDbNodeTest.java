@@ -188,6 +188,13 @@ class AiFlowDbNodeTest {
 	}
 
 	@Test
+	void emptyWhitelistEverywhereIsRejectedInsteadOfUnlimited() throws Exception {
+		datasource.setTableWhitelist("");
+		assertRejected("db 节点未配置任何表白名单（数据源与节点都为空），已拒绝执行",
+			run(Map.of("sql", "select * from sys_user"), Map.of()));
+	}
+
+	@Test
 	void nodeWhitelistNarrowsTheDatasourceWhitelist() throws Exception {
 		assertRejected("SQL 引用了未授权表: wdx074_orders",
 			run(Map.of("sql", "select * from wdx074_orders", "tableWhitelist", "wdx074_sales"), Map.of()));

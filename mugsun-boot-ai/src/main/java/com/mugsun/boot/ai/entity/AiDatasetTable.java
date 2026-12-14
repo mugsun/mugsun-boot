@@ -6,6 +6,8 @@ import com.mybatisflex.annotation.Table;
 @Table("ai_dataset_table")
 public class AiDatasetTable extends BaseEntity {
 
+	/** 归属租户，随父问数写入：此前无租户列，表配置跨租户裸奔（知道编号即可读别家的字段结构） */
+	private String tenantId;
 	private Long datasetId;
 	private Long datasourceId;
 	private String tableName;
@@ -13,6 +15,14 @@ public class AiDatasetTable extends BaseEntity {
 	private String tableComment;
 	private String fieldsJson;
 	private String relationsJson;
+
+	public String getTenantId() {
+		return tenantId;
+	}
+
+	public void setTenantId(String tenantId) {
+		this.tenantId = tenantId;
+	}
 
 	public Long getDatasetId() {
 		return datasetId;

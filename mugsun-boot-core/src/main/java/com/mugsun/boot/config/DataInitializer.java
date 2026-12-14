@@ -85,6 +85,7 @@ public class DataInitializer implements CommandLineRunner {
 			seedNotifyPages();
 			seedRateLimitPage();
 			seedHolidayPage();
+			seedClientListPermission();
 			return null;
 		});
 	}
@@ -563,6 +564,16 @@ public class DataInitializer implements CommandLineRunner {
 		}
 		seedMenuButton(page.getId(), 1200000000000000186L, "保存节假日", "sys:holiday:save", 1);
 		seedMenuButton(page.getId(), 1200000000000000187L, "删除节假日", "sys:holiday:remove", 2);
+	}
+
+	/** 登录客户端页的列表权限：页面菜单（基线已灌）permission 为空时补 sys:client:list，与单号规则页同一做法。
+	 *  已有角色若被授了这个页面菜单，补上权限列后自动能用接口；页面本身不新建。 */
+	private void seedClientListPermission() {
+		SysMenu page = menuMapper.selectOneByQuery(QueryWrapper.create().eq("path", "/system/client"));
+		if (page != null && (page.getPermission() == null || page.getPermission().isBlank())) {
+			page.setPermission("sys:client:list");
+			menuMapper.update(page);
+		}
 	}
 
 	private void seedMenuButton(Long parentId, Long id, String name, String permission, int sort) {

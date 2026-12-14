@@ -24,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
@@ -377,9 +378,16 @@ public class FlowService {
 			args.toArray());
 	}
 
-	/** 签收后只保留当前用户，其他人不再看到这条待办。 */
+	/**
+	 * 签收后只保留当前用户，其他人不再看到这条待办。
+	 * 删除与插入必须在一个事务里：分成两次自动提交时，第二步失败（或别人赶在插入前点通过）会留下
+	 * 办理人为空的任务，而空办理人会被引擎当成谁都能办。先锁住任务行，并发的签收被串行化，
+	 * 后来者等锁释放后重读办理人，已经签收完的任务对他就不存在了。
+	 */
+	@Transactional(rollbackFor = Exception.class)
 	public void claim(Long taskId) {
 		Task task = requireTaskInTenant(taskId);
+		Db.selectListBySql("select id from flow_task where id = ? for update", task.getId());
 		List<String> handlers = Db.selectListBySql(
 			"select distinct u.processed_by as \"v\" from flow_user u "
 				+ "where u.associated = ? and u.type in ('1','2','3') and coalesce(u.del_flag, '0') <> '1'", task.getId())
@@ -531,15 +539,27 @@ public class FlowService {
 			.map(r -> r.getString("v")).collect(Collectors.toSet());
 	}
 
-	/** 同一业务单号不能重复发起请假。 */
+	/**
+	 * 同一租户内同一业务单号不能重复发起未办完的请假（与普通发起 {@link #assertBusinessNotRunning} 同一套口径：
+	 * 按发起人租户收口、已结束不算占用）。不按租户查的话，别的租户用没用过 {@code L001} 都挡得住你，
+	 * 还把“这个单号在别的租户用过”写在报错里。
+	 */
 	public void assertLeaveBusinessFree(String businessId) {
+		TenantClause tc = tenantClause(starterTenant());
+		if (tc.empty()) {
+			return;
+		}
+		List<Object> args = new ArrayList<>(List.of(businessId));
+		args.addAll(tc.params());
 		Row row = firstRow("select i.id from flow_instance i "
 			+ "join flow_definition d on d.id = i.definition_id "
-			+ "where i.business_id = ? and d.flow_code = 'leave' and coalesce(i.del_flag,'0') <> '1'"
+			+ "where i.business_id = ? and d.flow_code = 'leave' and coalesce(i.del_flag,'0') <> '1' "
+			+ "and i.flow_status not in ('4','5','6','8','10')"
+			+ (tc.sql().isEmpty() ? "" : " and " + tc.sql())
 			+ DbDialects.current().limitOne(),
-			businessId);
+			args.toArray());
 		if (row != null) {
-			throw new ServiceException("这个业务单号已经用来请过假。请换一个单号，或到审批中心的我发起里查看原来那张");
+			throw new ServiceException("这个业务单号已经用来请过假，还没有办完。请换一个单号，或到审批中心的我发起里查看原来那张");
 		}
 	}
 
@@ -698,16 +718,31 @@ public class FlowService {
 
 	// ==================== 审批动作（引擎 API） ====================
 
+	/**
+	 * 同一个任务的办理动作一次只放行一个：或签时两个人同时点通过、或同一个人换个意见再点一次，
+	 * 锁不住就会走出两套后续任务（按用户加参数摘要的防重锁不住两个人、也锁不住换了意见的同一个人）。
+	 * 锁以任务为 key、覆盖整个引擎调用，后到者拿不到锁直接被拒；拿到锁后重读任务，已被办掉就按不存在处理。
+	 */
+	private <T> T taskLocked(Long taskId, Supplier<T> action) {
+		String name = "flow:task:" + taskId;
+		try (LockHandle ignored = lockTemplate.tryLock(name).orElseThrow(() ->
+			new ServiceException("这条任务正在办理，请稍候刷新列表后重试"))) {
+			return action.get();
+		}
+	}
+
 	/** 通过：可携带办理阶段表单数据合并进流程变量（经 skip 内部 mergeVariable 持久化；写门控剔除只读/隐藏字段） */
 	public String pass(Long taskId, String message, Map<String, Object> variable) {
-		Task task = requireTaskInTenant(taskId);
-		FlowParams params = base().skipType("PASS").message(text(message, "同意"));
-		Map<String, Object> safe = sanitizeVariable(task, variable);
-		if (!safe.isEmpty()) {
-			params.variable(safe);
-		}
-		Instance ins = FlowEngine.taskService().skip(taskId, params);
-		return ins.getFlowStatus();
+		return taskLocked(taskId, () -> {
+			Task task = requireTaskInTenant(taskId);
+			FlowParams params = base().skipType("PASS").message(text(message, "同意"));
+			Map<String, Object> safe = sanitizeVariable(task, variable);
+			if (!safe.isEmpty()) {
+				params.variable(safe);
+			}
+			Instance ins = FlowEngine.taskService().skip(taskId, params);
+			return ins.getFlowStatus();
+		});
 	}
 
 	/** 写门控：按节点字段权限剔除 READ/NONE 字段；未配置权限时禁止覆盖实例已有变量键（防篡改发起数据/条件字段伪造路径） */
@@ -728,36 +763,50 @@ public class FlowService {
 			}
 			return out;
 		}
-		perms.forEach((field, perm) -> {
-			if (FlowConstants.FIELD_PERM_READ.equals(perm) || FlowConstants.FIELD_PERM_NONE.equals(perm)) {
-				out.remove(field);
+		// 有权限表时同样不许覆盖既有变量：只有显式标 WRITE 的字段能改已有值，
+		// 只读/隐藏字段剔掉，其余字段若在实例变量里已有值也剔掉（不许办理人靠提交同名键改网关分支金额、天数、ai_pass）。
+		// 全新的键（实例里还没有的）仍可新增，与未配置权限时的口径一致。
+		Instance ins = FlowEngine.insService().getById(task.getInstanceId());
+		Set<String> existing = ins != null && ins.getVariableMap() != null ? ins.getVariableMap().keySet() : Set.of();
+		out.keySet().removeIf(field -> {
+			String perm = perms.get(field);
+			if (FlowConstants.FIELD_PERM_WRITE.equalsIgnoreCase(perm)) {
+				return false;
 			}
+			if (FlowConstants.FIELD_PERM_READ.equals(perm) || FlowConstants.FIELD_PERM_NONE.equals(perm)) {
+				return true;
+			}
+			return existing.contains(field);
 		});
 		return out;
 	}
 
 	/** 退回上一步（实例存活、回退，非终止作废） */
 	public String rejectLast(Long taskId, String message) {
-		requireTaskInTenant(taskId);
-		Instance ins = FlowEngine.taskService().rejectLast(taskId,
-			base().message(text(message, "退回上一步")));
-		return ins.getFlowStatus();
+		return taskLocked(taskId, () -> {
+			requireTaskInTenant(taskId);
+			Instance ins = FlowEngine.taskService().rejectLast(taskId,
+				base().message(text(message, "退回上一步")));
+			return ins.getFlowStatus();
+		});
 	}
 
 	/** 退回指定节点：引擎对 REJECT 加 nodeCode 不看方向，目标是结束节点时直接办结，所以只放行 backNodes 规则内的节点 */
 	public String rejectToNode(Long taskId, String nodeCode, String message) {
-		Task task = requireTaskInTenant(taskId);
-		if (nodeCode == null || nodeCode.isBlank()) {
-			throw new ServiceException("请选择退回节点");
-		}
-		boolean allowed = backNodeRows(task.getInstanceId(), task.getDefinitionId(), List.of(task.getNodeCode()))
-			.stream().anyMatch(r -> nodeCode.equals(r.getString("nodeCode")));
-		if (!allowed) {
-			throw new ServiceException("只能退回到前面已经办过的审批节点。请从可退回的节点里重新选择");
-		}
-		Instance ins = FlowEngine.taskService().skip(taskId,
-			base().skipType("REJECT").nodeCode(nodeCode).message(text(message, "退回")));
-		return ins.getFlowStatus();
+		return taskLocked(taskId, () -> {
+			Task task = requireTaskInTenant(taskId);
+			if (nodeCode == null || nodeCode.isBlank()) {
+				throw new ServiceException("请选择退回节点");
+			}
+			boolean allowed = backNodeRows(task.getInstanceId(), task.getDefinitionId(), List.of(task.getNodeCode()))
+				.stream().anyMatch(r -> nodeCode.equals(r.getString("nodeCode")));
+			if (!allowed) {
+				throw new ServiceException("只能退回到前面已经办过的审批节点。请从可退回的节点里重新选择");
+			}
+			Instance ins = FlowEngine.taskService().skip(taskId,
+				base().skipType("REJECT").nodeCode(nodeCode).message(text(message, "退回")));
+			return ins.getFlowStatus();
+		});
 	}
 
 	/** 撤回（仅发起人，引擎校验 handler == 实例 createBy） */

@@ -56,16 +56,38 @@ public class TrackApiBodyService {
 	private final StringRedisTemplate redis;
 	private final TrackIngestMetrics metrics;
 	private final TrackStorageGuard storageGuard;
+	/** 查事件 received_at 定对象键月份（与读取侧按事件 received_at 推导同口径） */
+	private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
 	public TrackApiBodyService(TrackAppService appService, TrackApiBodyStorage storage,
 							   ParamService paramService, StringRedisTemplate redis, TrackIngestMetrics metrics,
-							   TrackStorageGuard storageGuard) {
+							   TrackStorageGuard storageGuard, javax.sql.DataSource dataSource) {
 		this.appService = appService;
 		this.storage = storage;
 		this.paramService = paramService;
 		this.redis = redis;
 		this.metrics = metrics;
 		this.storageGuard = storageGuard;
+		this.jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+	}
+
+	/**
+	 * 对象键月份时间：按事件自身的 received_at（读取/清理都按这个推导，此前写侧用上传时刻，
+	 * 月末上传、跨月重试时键落到下月、读取按事件月找空）
+	 */
+	private long eventReceivedAtMs(String appKey, String eventId) {
+		com.mybatisflex.core.datasource.DataSourceKey.use(TrackConstants.DS_KEY);
+		try {
+			Long ms = jdbc.queryForObject("SELECT CAST(EXTRACT(EPOCH FROM received_at) * 1000 AS BIGINT)"
+				+ " FROM track_event WHERE app_key = ? AND event_id = ? ORDER BY received_at DESC LIMIT 1",
+				Long.class, appKey, eventId);
+			return ms == null ? System.currentTimeMillis() : ms;
+		} catch (RuntimeException e) {
+			// 事件还没落库（body 比事件先到）或查不到：回落当前时刻（旧行为）
+			return System.currentTimeMillis();
+		} finally {
+			com.mybatisflex.core.datasource.DataSourceKey.clear();
+		}
 	}
 
 	/**
@@ -152,7 +174,7 @@ public class TrackApiBodyService {
 
 		// 8) 落对象存储（键确定，重写为同键覆盖；失败 → 退回配额、删幂等键放行重发 + 503，at-most-once 由 SDK 重试兜底）
 		try {
-			storage.save(appKey, eventId, System.currentTimeMillis(), storeBytes);
+			storage.save(appKey, eventId, eventReceivedAtMs(appKey, eventId), storeBytes);
 		} catch (RuntimeException e) {
 			storageGuard.release(quota);
 			unmark(idemKey);

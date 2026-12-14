@@ -59,7 +59,14 @@ public class OAuthClientController {
 		}
 		normalize(param);
 		if (param.getId() == null) {
+			// 查看全部（current 为空）时新建：插入不会自动填 tenant_id，行会落空租户、之后换不到令牌还看不见。
+			// 明确拒绝并提示切租户，不猜一个默认租户替管理员决定归属
+			String tenantId = com.mugsun.boot.tenant.TenantContext.current();
+			if (tenantId == null || tenantId.isBlank()) {
+				throw new ServiceException("当前是「查看全部」模式，不能新建客户端。请先切到具体租户，再新建");
+			}
 			SysOauthClient client = new SysOauthClient();
+			client.setTenantId(tenantId);
 			client.setName(param.getName());
 			client.setClientId("mc_" + randomStr(16));
 			client.setClientSecret(randomStr(32));

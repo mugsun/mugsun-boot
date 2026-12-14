@@ -125,11 +125,15 @@ public class SysNoticeController {
 		if (notice == null || !visibleToMe(id)) {
 			throw new ServiceException("这条公告不存在，或你看不到。请刷新列表后再看");
 		}
-		notice.setScopeList(scopeMapper
-			.selectListByQuery(QueryWrapper.create().eq("notice_id", id))
-			.stream()
-			.map(s -> new SysNotice.NoticeScopeItem(s.getScopeType(), s.getScopeId()))
-			.toList());
+		// 接收范围明细只给管理人员回显（穿梭框编辑用）：普通接收人打开定向公告时不带整份名单，
+		// 只需要正文与自己的已读状态。看得到公告不等于能看全部接收人是谁
+		if (StpUtil.hasPermission(PERM_MANAGE)) {
+			notice.setScopeList(scopeMapper
+				.selectListByQuery(QueryWrapper.create().eq("notice_id", id))
+				.stream()
+				.map(s -> new SysNotice.NoticeScopeItem(s.getScopeType(), s.getScopeId()))
+				.toList());
+		}
 		return R.data(notice);
 	}
 

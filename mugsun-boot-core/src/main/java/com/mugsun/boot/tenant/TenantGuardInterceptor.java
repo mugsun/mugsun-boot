@@ -85,12 +85,16 @@ public class TenantGuardInterceptor implements HandlerInterceptor {
 			throw new ForbiddenException("无权跨租户操作");
 		}
 
-		// 4) 套餐服务端强制
+		// 4) 套餐服务端强制：已绑套餐时，停用/不存在按套餐不可用拒绝，启用但空菜单按无授权拒绝
+		// （此前空集与停用都放行：套餐一项不勾等于不限，租户管理员手握权限通配能调所有非平台专属接口）
 		if (tenant.packageId() != null) {
 			Set<String> required = TenantPackageModules.gatedRouteNames(path);
 			if (required != null) {
 				Set<String> allowed = validator.loadPackageKeys(tenant.packageId());
-				if (allowed != null && !allowed.isEmpty() && Collections.disjoint(required, allowed)) {
+				if (allowed == null) {
+					throw new ForbiddenException("您的套餐已停用或不存在，请联系管理员");
+				}
+				if (allowed.isEmpty() || Collections.disjoint(required, allowed)) {
 					throw new ForbiddenException("该功能不在您的套餐内，请联系管理员开通");
 				}
 			}

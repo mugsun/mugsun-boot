@@ -244,6 +244,11 @@ public class SysReportController {
 			filters.put("limit", String.valueOf(limit));
 		}
 		// 租户分布数据集默认平台口径；其余按当前租户过滤（与工作台同口径）
+		// 纵深防御：请求级 TenantGuardInterceptor 已把 /system/report 收在平台超管路径内，
+		// 这里再显式收口，保证控制器单独部署（如微服务报表服务）时也不会把全平台人数下发
+		if ("tenant_user".equals(key) && !TenantContext.isPlatformSuperAdmin()) {
+			throw new ServiceException("租户用户数仅平台超管可查看");
+		}
 		String tenant = "tenant_user".equals(key) ? null : TenantContext.current();
 		return analyticsPort.queryDataset(key, tenant, filters);
 	}

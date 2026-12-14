@@ -52,6 +52,13 @@ public class TrackEventCleanJob {
 		+ " WHERE e.received_at < ? - make_interval(days => coalesce(a.retention_days, ?))"
 		+ " ORDER BY e.received_at LIMIT ?)";
 
+	/** 跨接收窗去重登记（非分区表）：与事件同保留期清理，否则只增不减且过期事件被重发时会误判已存 */
+	private static final String DELETE_EXPIRED_DEDUP = "DELETE FROM track_event_dedup WHERE id IN"
+		+ " (SELECT d.id FROM track_event_dedup d"
+		+ " LEFT JOIN track_app a ON a.app_key = d.app_key AND a.is_deleted = 0"
+		+ " WHERE d.received_at < ? - make_interval(days => coalesce(a.retention_days, ?))"
+		+ " ORDER BY d.received_at LIMIT ?)";
+
 	private final JdbcTemplate jdbc;
 	private final TrackJobGuard guard;
 	/** 上次清理日期（UTC；内存节流每日一轮，多节点各自节流 + 分布式锁兜底） */
@@ -81,9 +88,11 @@ public class TrackEventCleanJob {
 	String doClean() {
 		int events = cleanTable(DELETE_EXPIRED_EVENT);
 		int eventData = cleanTable(DELETE_EXPIRED_EVENT_DATA);
+		int dedup = cleanTable(DELETE_EXPIRED_DEDUP);
 		lastCleanDay = LocalDate.now(ZoneOffset.UTC);
-		String summary = "事件明细保留清理完成：track_event 删除 " + events + " 行，track_event_data 删除 " + eventData + " 行";
-		if (events > 0 || eventData > 0) {
+		String summary = "事件明细保留清理完成：track_event 删除 " + events + " 行，track_event_data 删除 " + eventData
+			+ " 行，track_event_dedup 删除 " + dedup + " 行";
+		if (events > 0 || eventData > 0 || dedup > 0) {
 			log.info(summary);
 		}
 		return summary;

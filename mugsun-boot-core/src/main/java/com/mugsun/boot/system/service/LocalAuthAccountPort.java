@@ -59,6 +59,16 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 	}
 
 	@Override
+	public AuthAccount findByTenantAndPhone(String tenantId, String phone) {
+		if (tenantId == null || tenantId.isBlank() || phone == null || phone.isBlank()) {
+			return null;
+		}
+		SysUser user = TenantContext.ignore(() -> userMapper.selectOneByQuery(
+			QueryWrapper.create().eq("tenant_id", tenantId).eq("phone", phone)));
+		return toAccount(user);
+	}
+
+	@Override
 	public AuthAccount findLatestByPhone(String phone) {
 		if (phone == null || phone.isBlank()) {
 			return null;

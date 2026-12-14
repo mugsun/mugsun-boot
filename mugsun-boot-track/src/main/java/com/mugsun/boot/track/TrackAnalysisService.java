@@ -197,7 +197,7 @@ public class TrackAnalysisService {
 			String effectiveDim = TrackConstants.DIM_OVERVIEW.equals(dimType) ? TrackConstants.DIM_EVENT : dimType;
 			List<Object> args = new ArrayList<>(List.of(appKey, w.fromUtcWall(), effectiveDim));
 			StringBuilder sql = new StringBuilder(
-				"SELECT CAST(EXTRACT(EPOCH FROM bucket_time) * 1000 AS BIGINT) AS \"time\","
+				"SELECT CAST(EXTRACT(EPOCH FROM bucket_time AT TIME ZONE 'UTC') * 1000 AS BIGINT) AS \"time\","
 					+ " coalesce(sum(pv), 0) AS \"pv\", coalesce(sum(event_count), 0) AS \"eventCount\","
 					+ " coalesce(sum(session_count), 0) AS \"sessionCount\""
 					+ " FROM track_stats_5m WHERE app_key = ? AND bucket_time >= ? AND dim_type = ?");
@@ -207,7 +207,29 @@ public class TrackAnalysisService {
 			}
 			sql.append(tenantFrag(null, tenant, args));
 			sql.append(" GROUP BY bucket_time ORDER BY bucket_time");
-			return jdbc.queryForList(sql.toString(), args.toArray());
+			List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
+			if (TrackConstants.DIM_OVERVIEW.equals(dimType)) {
+				// 总览会话数不能按事件名行求和：同一会话发 $session_start 和 $pageview 会被算两次。
+				// 5m 表没有总览行，这里按 5 分钟桶直接对明细做 count(distinct session_id) 覆盖该列，
+				// pv/eventCount 仍沿用汇总表口径（含采样外推）
+				List<Object> sargs = new ArrayList<>(List.of(appKey.trim(), w.fromUtcWall()));
+				String ssql = "SELECT (CAST(EXTRACT(EPOCH FROM received_at) AS BIGINT) / 300) * 300000 AS \"time\","
+					+ " count(DISTINCT session_id) AS sc"
+					+ " FROM track_event WHERE app_key = ? AND received_at AT TIME ZONE 'UTC' >= ?"
+					+ tenantFrag(null, tenant, sargs)
+					+ " GROUP BY 1";
+				Map<Object, Object> distinctSessions = new java.util.HashMap<>();
+				for (Map<String, Object> r : jdbc.queryForList(ssql, sargs.toArray())) {
+					distinctSessions.put(r.get("time"), r.get("sc"));
+				}
+				for (Map<String, Object> row : rows) {
+					Object sc = distinctSessions.get(row.get("time"));
+					if (sc != null) {
+						row.put("sessionCount", sc);
+					}
+				}
+			}
+			return rows;
 		}
 		if (!w.isUtc()) {
 			return fillMissingDays(localDailyRows(appKey, w, dimType, dimKey, tenant), from, today);

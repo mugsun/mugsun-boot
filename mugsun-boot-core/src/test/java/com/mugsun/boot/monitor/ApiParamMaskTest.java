@@ -18,4 +18,20 @@ class ApiParamMaskTest {
 		assertThat(logged).doesNotContain("plain-key-666", "qyapi.weixin.qq.com");
 		assertThat(logged).contains("发布通知群", "wecom");
 	}
+
+	@Test
+	void smsAndModelSecretsAreMasked() {
+		String logged = ApiParamMask.maskJson(om, "{\"accessKey\":\"AK-plain\",\"secretKey\":\"SK-plain-123\","
+			+ "\"accessKeySecret\":\"AKS-plain\",\"appSecret\":\"APP-plain\",\"signName\":\"平台\"}");
+
+		assertThat(logged).doesNotContain("AK-plain", "SK-plain-123", "AKS-plain", "APP-plain");
+		assertThat(logged).contains("平台");
+	}
+
+	@Test
+	void nonJsonRawBodyDoesNotLeakSecretValues() {
+		String logged = ApiParamMask.maskJson(om, "prefix {\"secretKey\":\"SK-raw-456\"} trailing");
+
+		assertThat(logged).doesNotContain("SK-raw-456");
+	}
 }

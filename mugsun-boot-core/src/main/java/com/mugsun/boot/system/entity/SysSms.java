@@ -1,6 +1,8 @@
 package com.mugsun.boot.system.entity;
 
+import com.mugsun.boot.common.crypto.Sm4TypeHandler;
 import com.mugsun.core.mybatis.base.BaseEntity;
+import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Table;
 
 /**
@@ -12,10 +14,20 @@ public class SysSms extends BaseEntity {
 	private String name;
 	private String smsCode;
 	private String category;
+	/** 访问密钥：SM4 密文落库、查询自动解密（历史明文读时放行，见 Sm4Util.decrypt） */
+	@Column(typeHandler = Sm4TypeHandler.class)
 	private String accessKey;
+	/** 密钥：SM4 密文落库、查询自动解密；管理端不回传 */
+	@Column(typeHandler = Sm4TypeHandler.class)
 	private String secretKey;
 	private String signature;
 	private String templateId;
+	/** 华为云通道地址（sms4j HuaweiConfig.url），其它通道不用 */
+	private String endpoint;
+	/** 华为云发送方号码（sms4j HuaweiConfig.sender），其它通道不用 */
+	private String sender;
+	/** 模板变量名（sms4j 的 templateName）：七牛、云片、天翼按这个键名把验证码放进模板参数，其它通道不用 */
+	private String templateVar;
 	private Integer status;
 	private String remark;
 
@@ -73,6 +85,30 @@ public class SysSms extends BaseEntity {
 
 	public void setTemplateId(String templateId) {
 		this.templateId = templateId;
+	}
+
+	public String getEndpoint() {
+		return endpoint;
+	}
+
+	public void setEndpoint(String endpoint) {
+		this.endpoint = endpoint;
+	}
+
+	public String getSender() {
+		return sender;
+	}
+
+	public void setSender(String sender) {
+		this.sender = sender;
+	}
+
+	public String getTemplateVar() {
+		return templateVar;
+	}
+
+	public void setTemplateVar(String templateVar) {
+		this.templateVar = templateVar;
 	}
 
 	public Integer getStatus() {

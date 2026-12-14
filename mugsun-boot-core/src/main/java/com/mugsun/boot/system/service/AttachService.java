@@ -20,9 +20,12 @@ import java.util.List;
 public class AttachService implements AttachPort {
 
 	private final SysAttachMapper attachMapper;
+	private final org.dromara.x.file.storage.core.FileStorageService fileStorageService;
 
-	public AttachService(SysAttachMapper attachMapper) {
+	public AttachService(SysAttachMapper attachMapper,
+						 org.dromara.x.file.storage.core.FileStorageService fileStorageService) {
 		this.attachMapper = attachMapper;
+		this.fileStorageService = fileStorageService;
 	}
 
 	public SysAttach getById(Long id) {
@@ -42,12 +45,56 @@ public class AttachService implements AttachPort {
 			a.getCreateUser(), a.getTenantId());
 	}
 
+	/**
+	 * 删除附件：先删存储对象、成功后才删登记行（与 FileController.remove 同口径）；
+	 * 头像区附件一律跳过——那是用户头像的存放区，登记行被删后授权下载按编号找不到、文件本体却还在。
+	 * 存储删除失败保留登记行并抛错，由调用方决定是否已产生其他副作用（反馈删除先删附件再删反馈）。
+	 */
 	@Override
 	public void deleteBatchByIds(Collection<Long> ids) {
 		if (ids == null || ids.isEmpty()) {
 			return;
 		}
-		attachMapper.deleteBatchByIds(List.copyOf(ids));
+		List<Long> deletable = new java.util.ArrayList<>();
+		List<Long> failed = new java.util.ArrayList<>();
+		for (Long id : ids) {
+			if (id == null) {
+				continue;
+			}
+			SysAttach attach = attachMapper.selectOneById(id);
+			if (attach == null) {
+				continue;
+			}
+			if (AttachPort.isAvatarArea(attach.getAccess(), attach.getPath())) {
+				continue;
+			}
+			if (attach.getPath() != null && !deleteObject(attach)) {
+				failed.add(id);
+				continue;
+			}
+			deletable.add(id);
+		}
+		if (!deletable.isEmpty()) {
+			attachMapper.deleteBatchByIds(deletable);
+		}
+		if (!failed.isEmpty()) {
+			throw new ServiceException("有的附件没有从存储里删掉，登记仍保留。请确认存储还能用，然后再删一次");
+		}
+	}
+
+	private boolean deleteObject(SysAttach attach) {
+		org.dromara.x.file.storage.core.FileInfo fileInfo =
+			new org.dromara.x.file.storage.core.FileInfo();
+		fileInfo.setPlatform(attach.getPlatform());
+		fileInfo.setBasePath(attach.getBasePath() == null ? "" : attach.getBasePath());
+		fileInfo.setPath(attach.getPath());
+		fileInfo.setFilename(attach.getFilename());
+		fileInfo.setUrl(attach.getUrl());
+		try {
+			return fileStorageService.delete(fileInfo);
+		} catch (Exception e) {
+			return false;
+		}
 	}
 
 	@Override

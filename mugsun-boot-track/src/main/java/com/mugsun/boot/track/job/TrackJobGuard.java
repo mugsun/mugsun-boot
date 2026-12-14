@@ -31,10 +31,26 @@ public class TrackJobGuard {
 	 * @param lockName 锁名，见 {@code TrackConstants.LOCK_*}
 	 */
 	public <T> T withLock(String lockName, Supplier<T> action, T lockMissFallback) {
+		return withLock(lockName, action, lockMissFallback, false);
+	}
+
+	/**
+	 * 故障时关闭的持锁执行：锁服务不可用时<b>跳过本轮</b>而不是无锁执行。
+	 * 供分区维护这类「并发执行会重复搬数/重复插行」的任务用——幂等重算类任务用上面的 withLock 放行即可。
+	 */
+	public <T> T withLockFailClosed(String lockName, Supplier<T> action, T lockMissFallback) {
+		return withLock(lockName, action, lockMissFallback, true);
+	}
+
+	private <T> T withLock(String lockName, Supplier<T> action, T lockMissFallback, boolean failClosed) {
 		Optional<LockHandle> lock;
 		try {
 			lock = lockTemplate.tryLock(lockName);
 		} catch (RuntimeException e) {
+			if (failClosed) {
+				log.error("调度锁 Redis 不可用，本轮跳过（该任务并发执行不安全）：{}", e.getMessage());
+				return lockMissFallback;
+			}
 			// Redis 故障降级：直接执行（任务均为幂等重算，并发执行结果一致）
 			log.warn("调度锁 Redis 不可用，本次放行执行（幂等任务无副作用）：{}", e.getMessage());
 			return action.get();

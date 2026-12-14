@@ -128,9 +128,13 @@ public class TrackUserTimelineService {
 		Integer deviceCount = null;
 		boolean devicesTruncated = false;
 		if (userId != null) {
+			// 设备数探测必须带当前租户：此前无租户条件，拿别租户的应用 app_key + 已知 userId 能数出对方绑了多少设备
+			List<Object> probeArgs = new ArrayList<>(List.of(appKey.trim(), userId));
 			Integer probed = jdbc.queryForObject("SELECT count(*) FROM (SELECT 1 FROM track_identity m"
-				+ " WHERE m.app_key = ? AND m.user_id = ? AND m.is_deleted = 0 LIMIT " + (MAX_MAPPED_DEVICES + 1) + ") t",
-				Integer.class, appKey.trim(), userId);
+				+ " WHERE m.app_key = ? AND m.user_id = ? AND m.is_deleted = 0"
+				+ tenantFrag("m", tenant, probeArgs)
+				+ " LIMIT " + (MAX_MAPPED_DEVICES + 1) + ") t",
+				Integer.class, probeArgs.toArray());
 			int n = probed == null ? 0 : probed;
 			devicesTruncated = n > MAX_MAPPED_DEVICES;
 			deviceCount = Math.min(n, MAX_MAPPED_DEVICES);
@@ -144,11 +148,12 @@ public class TrackUserTimelineService {
 			appendRangeCursor(inner, args, from, to, tenant, cursorTs, cursorId, size);
 			// ② 匿名段：逐设备 LATERAL（每个 distinct_id 走 idx_event_distinct_ts_timeline 倒扫 n+1 行），设备数封顶
 			inner.append(") UNION ALL (SELECT x.* FROM (SELECT m.distinct_id FROM track_identity m"
-				+ " WHERE m.app_key = ? AND m.user_id = ? AND m.is_deleted = 0"
-				+ " ORDER BY m.last_seen_time DESC NULLS LAST, m.id DESC LIMIT " + MAX_MAPPED_DEVICES + ") d"
-				+ " CROSS JOIN LATERAL (");
+				+ " WHERE m.app_key = ? AND m.user_id = ? AND m.is_deleted = 0");
 			args.add(appKey.trim());
 			args.add(userId);
+			inner.append(tenantFrag("m", tenant, args));
+			inner.append(" ORDER BY m.last_seen_time DESC NULLS LAST, m.id DESC LIMIT " + MAX_MAPPED_DEVICES + ") d"
+				+ " CROSS JOIN LATERAL (");
 			inner.append(TIMELINE_COLS).append(" WHERE e.app_key = ? AND e.distinct_id = d.distinct_id AND e.user_id IS DISTINCT FROM ?");
 			args.add(appKey.trim());
 			args.add(userId);

@@ -31,6 +31,7 @@ public class AppCaptchaController {
 
 	@PostMapping("/check")
 	public R<AppTicketVO> check(@RequestBody AppSliderCheckDTO dto, HttpServletRequest request) {
-		return R.data(new AppTicketVO(sliderCaptchaService.check(dto, com.mugsun.boot.common.web.ClientIpResolver.clientIp(request))));
+		return R.data(new AppTicketVO(sliderCaptchaService.check(dto,
+			com.mugsun.boot.common.web.ClientIpResolver.clientIp(request), request.getHeader("User-Agent"))));
 	}
 }

@@ -168,14 +168,25 @@ public class GisFormatService {
 	}
 
 	private Map<String, Object> wrapText(String text) {
-		List<Map<String, Object>> feats = textIngest.parse(text);
+		GisTextIngest.ParseResult parsed = textIngest.parseWithWarnings(text);
+		List<Map<String, Object>> feats = parsed.features();
 		if (feats.isEmpty()) {
 			return null;
 		}
 		Map<String, Object> fc = new LinkedHashMap<>();
 		fc.put("type", "FeatureCollection");
 		fc.put("features", feats);
-		return normalize(objectMapper.valueToTree(fc));
+		Map<String, Object> normalized = normalize(objectMapper.valueToTree(fc));
+		if (!parsed.warnings().isEmpty()) {
+			// 解析阶段的警告（如多段 WKT 跳过的坏块）与拓扑警告合并回显，不静默少要素
+			List<Object> merged = new ArrayList<>();
+			if (normalized.get("warnings") instanceof List<?> existing) {
+				merged.addAll(existing);
+			}
+			merged.addAll(parsed.warnings());
+			normalized.put("warnings", merged);
+		}
+		return normalized;
 	}
 
 	private List<Map<String, Object>> collect(JsonNode raw) {
@@ -404,6 +415,13 @@ public class GisFormatService {
 		if (lon == null || lat == null) {
 			return null;
 		}
+		// 只有 gcjLon/gcjLat 时它们是高德坐标不是 WGS84：直接入库会偏几百米（crs 却标 EPSG:4326）。
+		// 两个键同时来自 gcj 家族才转换；混着普通 lon/lat 键时按普通键优先的既有语义不转。
+		if ("gcjLon".equals(firstKey(obj, LON_KEYS)) && "gcjLat".equals(firstKey(obj, LAT_KEYS))) {
+			double[] wgs = GisChinaCrs.toWgs84(lon, lat);
+			lon = wgs[0];
+			lat = wgs[1];
+		}
 		if (lon < -180 || lon > 180 || lat < -90 || lat > 90) {
 			// 明确写着 lon/lat 却越界，是坐标系搞错（典型：把墨卡托米当经纬度传），
 			// 静默丢弃会让用户以为数据存进去了，直接拒收
@@ -429,6 +447,25 @@ public class GisFormatService {
 			}
 		}
 		return false;
+	}
+
+	/** 在 keys 里第一个能给出数值的键（与 {@link #firstNumber} 同序同判定），都没有为 null */
+	private static String firstKey(JsonNode obj, String[] keys) {
+		for (String key : keys) {
+			JsonNode v = obj.get(key);
+			if (v != null && v.isNumber()) {
+				return key;
+			}
+			if (v != null && v.isTextual()) {
+				try {
+					Double.parseDouble(v.asText().trim());
+					return key;
+				} catch (NumberFormatException ignored) {
+					// next key
+				}
+			}
+		}
+		return null;
 	}
 
 	private static Double firstNumber(JsonNode obj, String[] keys) {

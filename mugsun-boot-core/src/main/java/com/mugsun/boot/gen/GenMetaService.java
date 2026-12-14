@@ -361,8 +361,17 @@ public class GenMetaService {
 		return table.getId();
 	}
 
+	/**
+	 * 允许落库的 Java 类型：页面下拉的 7 种 + 数据库导入可能出现的简单类型（均为单个类型名令牌）。
+	 * javaType 会原样拼进生成实体的字段声明位置，不在名单里就是把任意文本写进源码（如 {@code String x; /*}），
+	 * 必须在保存时拒绝；渲染层另有回落 String 的兜底，双保险。
+	 */
+	public static final java.util.Set<String> JAVA_TYPES = java.util.Set.of(
+		"String", "Integer", "Long", "BigDecimal", "Double", "Float", "Short", "Boolean",
+		"LocalDateTime", "LocalDate", "LocalTime", "Timestamp", "Date", "Time", "byte[]");
+
 	/** 校验列名/旧列名为合法标识符，杜绝非法名落入元数据（防 DDL 注入 + 无效配置残留）；
-	 *  javaField/dictType 同为渲染产物注入面，按格式白名单校验 */
+	 *  javaField/dictType/javaType 同为渲染产物注入面，按格式白名单校验 */
 	private void validateColumnNames(List<GenColumn> columns) {
 		if (columns == null) {
 			return;
@@ -382,6 +391,10 @@ public class GenMetaService {
 			if (c.getDictType() != null && !c.getDictType().isBlank()
 				&& !c.getDictType().matches("^[a-z][a-z0-9_]{0,60}$")) {
 				throw new ServiceException("字典编码请使用小写字母开头，只能包含小写字母、数字或下划线");
+			}
+			if (c.getJavaType() != null && !c.getJavaType().isBlank()
+				&& !JAVA_TYPES.contains(c.getJavaType())) {
+				throw new ServiceException("字段类型不在允许名单内。请选择 String、Integer、Long、BigDecimal、Double、LocalDateTime 或 LocalDate");
 			}
 		}
 	}

@@ -120,6 +120,7 @@ public class TrackIngestService {
 		// 5) 逐条校验/校时/幂等后入队
 		int accepted = 0;
 		String platform = text(root.path(TrackConstants.FIELD_SDK), TrackConstants.FIELD_PLATFORM);
+		int queueFull = 0;
 		for (int i = 0; i < acceptedTarget; i++) {
 			TrackIngestEvent event = processEvent(events.get(i), app, platform, tenantId, tokenUserId,
 				receivedAtMs, ip, userAgent, pageHost, issues);
@@ -130,10 +131,24 @@ public class TrackIngestService {
 			if (consumer.offer(event)) {
 				accepted++;
 			} else {
-				// 队列背压：丢新 + 计数（宁可丢事件不拖垮 DB）
+				// 队列背压：丢新 + 计数（宁可丢事件不拖垮 DB）。
+				// 但幂等键已在 processEvent 里占上：不释放的话 SDK 按 200 把整批删掉、再送也被当重复丢，数据静默消失。
+				// 释放本条幂等键并在批末回 503，让 SDK 留住这批重试（已入队那部分靠幂等键去重不会双写；实时流重复推一次可接受）
+				releaseIdempotency(event.getEventId());
+				queueFull++;
 				metrics.dropped("queue_full", 1);
 				issues.merge(TrackRejectReason.QUEUE_FULL, 1L, Long::sum);
 			}
+		}
+		if (queueFull > 0) {
+			if (accepted > 0) {
+				metrics.received(accepted);
+				health.received(app.getAppKey());
+			}
+			if (!issues.isEmpty()) {
+				health.record(app.getAppKey(), issues, Map.of());
+			}
+			throw new TrackCollectException(503, "上报通道暂时繁忙，请稍后重试", TrackRejectReason.QUEUE_FULL);
 		}
 		if (accepted > 0) {
 			metrics.received(accepted);
@@ -170,6 +185,10 @@ public class TrackIngestService {
 	private TrackIngestEvent processEvent(JsonNode node, TrackApp app, String platform, String tenantId,
 										  Long tokenUserId, long receivedAtMs, String ip, String userAgent,
 										  String pageHost, Map<TrackRejectReason, Long> issues) {
+		if (tenantId == null) {
+			// token 与 app 租户不一致：整批在 resolveTenant 已计数，这里逐条静默拒收（不占幂等键）
+			return null;
+		}
 		if (node == null || !node.isObject()) {
 			drop(issues, "invalid_event");
 			return null;
@@ -291,12 +310,19 @@ public class TrackIngestService {
 		return TrackConstants.CUSTOM_EVENT_NAME.matcher(eventName).matches();
 	}
 
-	/** 租户裁定：恒非空。token 租户与 app_key 映射租户不一致时以 token 为准并计数告警；客户端上报值一律丢弃 */
+	/**
+	 * 租户裁定：token 租户与 app 映射租户不一致时整批拒收（返回 null，processEvent 首行即返回）。
+	 * 此前以 token 租户为准继续写：事件落 token 租户、看板与日汇总按 app 租户查，两边对不上，
+	 * 事件写进去了却永远看不见——拒收并计数，让管理台登录管理应用（或换回应用自己的 token）来修。
+	 * 客户端上报的租户值一律丢弃，另一路不一致通道不存在。
+	 */
 	private String resolveTenant(TrackApp app, String tokenTenant, Map<TrackRejectReason, Long> issues) {
 		if (tokenTenant != null && !tokenTenant.isBlank()) {
-			if (app.getTenantId() != null && !tokenTenant.equals(app.getTenantId())) {
+			if (app.getTenantId() != null && !app.getTenantId().isBlank()
+				&& !tokenTenant.equals(app.getTenantId())) {
 				metrics.identityRejected("token_tenant_mismatch");
 				issues.merge(TrackRejectReason.TENANT_MISMATCH, 1L, Long::sum);
+				return null;
 			}
 			return tokenTenant;
 		}
@@ -327,14 +353,23 @@ public class TrackIngestService {
 		}
 	}
 
-	/** 事件幂等：SETNX evt:{event_id} TTL 25h；Redis 故障 fail-open 放行（DB 唯一键同接收窗兜底） */
+	/** 队列满时释放已占的幂等键：这条没入队就不能算「已见过」，否则重试会被幂等挡掉 */
+	private void releaseIdempotency(String eventId) {
+		try {
+			redis.delete(TrackConstants.IDEMPOTENT_KEY_PREFIX + eventId);
+		} catch (RuntimeException e) {
+			log.warn("释放幂等键失败 eventId={}：{}", eventId, e.getMessage());
+		}
+	}
+
+	/** 事件幂等：SETNX evt:{event_id} TTL 25h；Redis 故障 fail-open 放行（DB 去重表兜底，见 TrackEventStore.persistAll） */
 	private boolean markOnce(String eventId) {
 		try {
 			Boolean first = redis.opsForValue().setIfAbsent(TrackConstants.IDEMPOTENT_KEY_PREFIX + eventId,
 				"1", Duration.ofSeconds(TrackConstants.IDEMPOTENT_TTL_SECONDS));
 			return !Boolean.FALSE.equals(first);
 		} catch (RuntimeException e) {
-			log.warn("幂等键 Redis 不可用，本次放行（DB 唯一键兜底）：{}", e.getMessage());
+			log.warn("幂等键 Redis 不可用，本次放行（DB 去重表兜底）：{}", e.getMessage());
 			return true;
 		}
 	}

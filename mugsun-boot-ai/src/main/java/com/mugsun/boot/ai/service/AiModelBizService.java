@@ -144,9 +144,9 @@ public class AiModelBizService {
 			if (body.getActivateFlag() == null) {
 				body.setActivateFlag(AiConstants.FLAG_NO);
 			}
-			if (body.getDefaultFlag() == null) {
-				body.setDefaultFlag(AiConstants.FLAG_NO);
-			}
+			// 新建不认请求体里的默认标记：设默认只能走专门的设默认接口（要 ai:model:default 权限且会清同类型其他默认），
+			// 否则只有保存权限的人能把自己的模型（探活通过后）顶成默认、把提示词引到自己的地址
+			body.setDefaultFlag(AiConstants.FLAG_NO);
 			body.setBuiltinFlag(AiConstants.FLAG_NO);
 			if (body.getVisionFlag() == null) {
 				body.setVisionFlag(AiConstants.FLAG_NO);
@@ -187,6 +187,8 @@ public class AiModelBizService {
 		}
 		body.setTenantId(db.getTenantId());
 		body.setBuiltinFlag(db.getBuiltinFlag());
+		// 默认标记沿用库里的值（与 builtinFlag 同口径）：保存接口不许改默认，只有设默认接口能改
+		body.setDefaultFlag(db.getDefaultFlag());
 		boolean ok = llmClient.probe(body);
 		body.setActivateFlag(ok ? AiConstants.FLAG_YES : AiConstants.FLAG_NO);
 		modelMapper.update(body);

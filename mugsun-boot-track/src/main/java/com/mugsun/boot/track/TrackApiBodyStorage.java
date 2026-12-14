@@ -14,7 +14,8 @@ import java.time.format.DateTimeFormatter;
 /**
  * 接口响应体对象存储通道（x-file-storage，私有存储语义照回放域 G100/sourcemap 域 G101 先例）：
  * body 本体绝不进数据库事实表，gzip 字节原样落默认存储平台。
- * <p><b>对象键</b>：{@code api-body/{app_key}/{yyyyMM}/{event_id}.json.gz}——yyyyMM 取上传到达月（UTC）。
+ * <p><b>对象键</b>：{@code api-body/{app_key}/{yyyyMM}/{event_id}.json.gz}——yyyyMM 取事件 received_at 的月（UTC），
+ * 与读取/清理按事件推导的口径一致（写侧在 TrackApiBodyService 按 event_id 查事件行定月）。
  * <b>无元数据表</b>（本域与回放/sourcemap 的关键差异）：读取/清理按 track_event.props->>'body_ref'
  * （= api_request 事件自身 event_id）+ 事件 received_at 纯推导对象键，不登记任何坐标行。
  * <p><b>平台坐标</b>：写入恒为默认存储平台（{@code fileStorageService.getDefaultPlatform()}，同回放/sourcemap 域）；

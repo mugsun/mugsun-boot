@@ -210,6 +210,7 @@ public class AiDatasetBizService {
 		for (String tableName : names) {
 			AiDatasetTable row = new AiDatasetTable();
 			row.sanitizeForInsert();
+			row.setTenantId(dataset.getTenantId());
 			row.setDatasetId(id);
 			row.setDatasourceId(datasourceId);
 			row.setTableName(tableName);
@@ -220,7 +221,7 @@ public class AiDatasetBizService {
 	public AiDatasetTable saveTable(Long id, Long datasetId, Long datasourceId, String tableName, String tableAlias,
 								   String tableComment, String fieldsJson, String relationsJson) {
 		moduleService.requireEnabled();
-		require(datasetId);
+		AiDataset dataset = require(datasetId);
 		String name = normalizeTableName(tableName);
 		String alias = limit(tableAlias, 64, "别名请控制在 64 个字以内");
 		String comment = limit(tableComment, 255, "说明请控制在 255 个字以内");
@@ -238,6 +239,7 @@ public class AiDatasetBizService {
 			}
 			row.sanitizeForUpdate();
 		}
+		row.setTenantId(dataset.getTenantId());
 		row.setDatasetId(datasetId);
 		row.setDatasourceId(datasourceId);
 		row.setTableName(name);
@@ -255,6 +257,8 @@ public class AiDatasetBizService {
 
 	public List<AiDatasetTable> tables(Long datasetId) {
 		moduleService.requireEnabled();
+		// 先验父问数归属：此前直接按 dataset_id 查、无租户列也无父校验，知道别家编号就能读其表结构
+		require(datasetId);
 		return tableMapper.selectListByQuery(QueryWrapper.create().eq("dataset_id", datasetId));
 	}
 
@@ -361,9 +365,18 @@ public class AiDatasetBizService {
 		return true;
 	}
 
+	/** 运行前置：问数已停用就不再查库/调模型（管理端运行此前不看 enabled） */
+	private AiDataset requireEnabledDataset(Long datasetId) {
+		AiDataset ds = require(datasetId);
+		if (!Integer.valueOf(1).equals(ds.getEnabled())) {
+			throw new ServiceException("这个问数已停用。请先在问数管理里启用后再运行");
+		}
+		return ds;
+	}
+
 	public Map<String, Object> ask(Long datasetId, String question) {
 		moduleService.requireEnabled();
-		AiDataset ds = require(datasetId);
+		AiDataset ds = requireEnabledDataset(datasetId);
 		if (question == null || question.isBlank()) {
 			throw new ServiceException("请先填写问题。用来生成查询");
 		}
@@ -447,7 +460,7 @@ public class AiDatasetBizService {
 		if (question == null || question.isBlank()) {
 			throw new ServiceException("请先填写要分析的问题");
 		}
-		AiDataset ds = require(datasetId);
+		AiDataset ds = requireEnabledDataset(datasetId);
 		AiModel model = ds.getModelId() != null ? modelBizService.requireRaw(ds.getModelId())
 			: modelBizService.requireDefaultChat();
 		try {
@@ -460,21 +473,26 @@ public class AiDatasetBizService {
 		}
 	}
 
+	/**
+	 * 模型建议：只把问题交给模型写建议，不查数据集的任何行、不做趋势计算。
+	 * 此前叫「预测」还返回 prediction 字段，与问数结果混在同一回答里分不出哪句是查出来的；
+	 * 现在开始返回 suggestion 字段，页面按钮文案也同步改名。接口路径保持 /predict 不变（内部调用兼容）。
+	 */
 	public Map<String, Object> predict(Long datasetId, String question) {
 		moduleService.requireEnabled();
 		if (question == null || question.isBlank()) {
-			throw new ServiceException("请先填写要预测的问题");
+			throw new ServiceException("请先填写要建议的问题");
 		}
-		AiDataset ds = require(datasetId);
+		AiDataset ds = requireEnabledDataset(datasetId);
 		AiModel model = ds.getModelId() != null ? modelBizService.requireRaw(ds.getModelId())
 			: modelBizService.requireDefaultChat();
 		try {
 			String text = llmClient.chat(model, List.of(
-				Map.of("role", "user", "content", "请基于业务语境做趋势预测建议（占位，不保证准确）：" + question)
+				Map.of("role", "user", "content", "请基于业务语境给出建议要点（不查数据、不做趋势计算）：" + question)
 			), 1024);
-			return Map.of("prediction", text == null ? "" : text);
+			return Map.of("suggestion", text == null ? "" : text);
 		} catch (Exception ignored) {
-			throw new ServiceException("这次没有预测成功。请确认默认对话模型已激活，稍后再试");
+			throw new ServiceException("这次没有生成建议。请确认默认对话模型已激活，稍后再试");
 		}
 	}
 
@@ -497,7 +515,7 @@ public class AiDatasetBizService {
 
 	public Map<String, Object> rerunSql(Long datasetId, String sqlRaw) {
 		moduleService.requireEnabled();
-		AiDataset ds = require(datasetId);
+		AiDataset ds = requireEnabledDataset(datasetId);
 		List<AiDatasetTable> tables = tables(datasetId);
 		if (sqlRaw == null || sqlRaw.isBlank()) {
 			throw new ServiceException("请先填写要重跑的查询");
