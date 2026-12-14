@@ -112,22 +112,25 @@ class OperLogChainGuardTest extends AbstractIntegrationTest {
 		assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
 		// 第 1 条占满排队名额（异步卡在链头锁上）
 		bounded.saveAsync(entry(null, "/it/anon/0"));
-		// 其余 4 条排队已满：转调用线程同步落库，同样卡在链头锁上（放新线程免得堵住测试线程），不丢弃
-		Thread overflow = Thread.ofVirtual().start(() -> {
-			for (int i = 1; i < 5; i++) {
-				bounded.saveAsync(entry(null, "/it/anon/" + i));
-			}
-		});
-		Thread.sleep(300);
+		// 其余 4 条在锁释放前并发进入：排队名额仍被第 1 条占着，必然走同步兜底并卡在链头锁上，不丢弃。
+		//（若串行调用，锁一放、名额一还，后面的可能改走异步，计数就不确定了——故并发进入、释放前断言）
+		java.util.List<Thread> overflow = new java.util.ArrayList<>();
+		for (int i = 1; i < 5; i++) {
+			final int n = i;
+			overflow.add(Thread.ofVirtual().start(() -> bounded.saveAsync(entry(null, "/it/anon/" + n))));
+		}
+		Thread.sleep(500);
+		assertThat(bounded.anonymousSyncFallbackCount()).isEqualTo(4);
 		for (int i = 0; i < 3; i++) {
 			TenantContext.execute(PLATFORM_TENANT, () -> bounded.saveAsync(entry("1", "/it/auth")));
 		}
 		release.countDown();
 		holder.join();
-		overflow.join(30_000);
-		assertThat(overflow.isAlive()).isFalse();
+		for (Thread t : overflow) {
+			t.join(30_000);
+			assertThat(t.isAlive()).isFalse();
+		}
 		// 5 条匿名审计一条不少：1 条排队 + 4 条同步兜底；同步兜底全程没有丢弃
-		assertThat(bounded.anonymousSyncFallbackCount()).isEqualTo(4);
 		assertThat(bounded.anonymousDroppedCount()).isEqualTo(0);
 		awaitCount(before + 5 + 3);
 	}
