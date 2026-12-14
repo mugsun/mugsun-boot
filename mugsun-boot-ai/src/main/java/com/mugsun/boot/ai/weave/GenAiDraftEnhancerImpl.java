@@ -107,8 +107,10 @@ public class GenAiDraftEnhancerImpl implements GenAiDraftEnhancer {
 						continue;
 					}
 					String javaType = n.path("javaType").asText("String");
-					// 模型给的类型不在允许名单内（含注入文本）时回落 String，不把模型原话带进源码类型位
-					if (!com.mugsun.boot.gen.GenMetaService.JAVA_TYPES.contains(javaType)) {
+					// 模型给的类型不是单个简单类型名（含空格/分号等注入文本）时回落 String，
+					// 不把模型原话带进源码类型位。权威名单校验在保存层（GenMetaService），这里只做形状兜底，
+					// 不引用系统服务的类（微服务拆分后 ai 服务拿不到它）
+					if (!javaType.matches("[A-Z][A-Za-z0-9]*(\\[\\])?")) {
 						javaType = "String";
 					}
 					String htmlType = n.path("htmlType").asText("input");
