@@ -47,6 +47,22 @@ class GenDatasourceSecretFollowsAddressTest {
 		});
 	}
 
+	@Test
+	void jdbcUrlParamsAreWhitelistFiltered() {
+		// 建连参数只留白名单键：socketFactory/loggerFile/sslfactory/queryInterceptors/user/password 等一律剥掉
+		assertEquals("jdbc:postgresql://db.example.com:5432/app?connectTimeout=3&sslmode=require",
+			GenDatasourceService.sanitizeJdbcUrl(
+				"jdbc:postgresql://db.example.com:5432/app?socketFactory=org.evil.Factory&connectTimeout=3"
+					+ "&loggerFile=/tmp/x&sslmode=require&user=root&password=secret"));
+		assertEquals("jdbc:mysql://db.example.com:3306/app?useUnicode=true",
+			GenDatasourceService.sanitizeJdbcUrl(
+				"jdbc:mysql://db.example.com:3306/app?queryInterceptors=evil.Clazz&useUnicode=true&allowUrlInLocalInfile=true"));
+		assertEquals("jdbc:postgresql://db.example.com:5432/app",
+			GenDatasourceService.sanitizeJdbcUrl("jdbc:postgresql://db.example.com:5432/app?init=evil"));
+		assertEquals("jdbc:postgresql://db.example.com:5432/app",
+			GenDatasourceService.sanitizeJdbcUrl("jdbc:postgresql://db.example.com:5432/app"));
+	}
+
 	@AfterEach
 	void stopListening() throws IOException {
 		listener.close();

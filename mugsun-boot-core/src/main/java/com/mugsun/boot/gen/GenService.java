@@ -63,7 +63,8 @@ public class GenService {
 	public List<Map<String, Object>> tablesOf(String url, String username, String password) {
 		int previous = DriverManager.getLoginTimeout();
 		DriverManager.setLoginTimeout(3);
-		try (Connection connection = DriverManager.getConnection(url, username, password)) {
+		try (Connection connection = DriverManager.getConnection(
+			GenDatasourceService.sanitizeJdbcUrl(url), username, password)) {
 			String product = connection.getMetaData().getDatabaseProductName();
 			String lower = product == null ? "" : product.toLowerCase();
 			if (lower.contains("postgres") || lower.contains("kingbase") || lower.contains("gauss")) {

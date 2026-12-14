@@ -208,7 +208,7 @@ public class GenDatasourceService {
 	private String probe(String url, String username, String password) {
 		int previous = DriverManager.getLoginTimeout();
 		DriverManager.setLoginTimeout(3);
-		try (Connection connection = DriverManager.getConnection(url, username, password)) {
+		try (Connection connection = DriverManager.getConnection(sanitizeJdbcUrl(url), username, password)) {
 			if (connection.isValid(2)) {
 				return CONNECTED;
 			}
@@ -232,18 +232,45 @@ public class GenDatasourceService {
 		return UNREACHABLE;
 	}
 
+	/** 建连参数白名单：以外的参数一律剥掉（黑名单式拦截漏过 socketFactory/loggerFile/sslfactory/queryInterceptors 等同类参数，建连时可借驱动参数写文件或加载类） */
+	private static final java.util.Set<String> ALLOWED_JDBC_PARAMS = java.util.Set.of(
+		"sslmode", "connecttimeout", "sockettimeout", "currentschema", "application_name",
+		"logintimeout", "usessl", "requiressl", "servertimezone", "characterencoding", "useunicode", "ssl");
+
+	/** 剥掉 JDBC 地址查询串里的非白名单参数（含 user/password 等凭据参数）；无查询串或已合规的原样返回 */
+	public static String sanitizeJdbcUrl(String url) {
+		if (url == null) {
+			return null;
+		}
+		int q = url.indexOf('?');
+		if (q < 0 || q == url.length() - 1) {
+			return url;
+		}
+		String base = url.substring(0, q);
+		StringBuilder kept = new StringBuilder();
+		for (String pair : url.substring(q + 1).split("&")) {
+			String key = pair;
+			int eq = pair.indexOf('=');
+			if (eq >= 0) {
+				key = pair.substring(0, eq);
+			}
+			if (ALLOWED_JDBC_PARAMS.contains(key.trim().toLowerCase(java.util.Locale.ROOT))) {
+				if (!kept.isEmpty()) {
+					kept.append('&');
+				}
+				kept.append(pair);
+			}
+		}
+		return kept.isEmpty() ? base : base + "?" + kept;
+	}
+
 	private static String normalizeUrl(String raw) {
 		String url = requireText(raw, "请填写连接地址，例如 jdbc:postgresql://主机:端口/库名", 300,
 			"连接地址请控制在 300 字以内");
 		if (!URL.matcher(url).matches()) {
 			throw new ServiceException("连接地址需要以 jdbc:postgresql、jdbc:kingbase8、jdbc:opengauss、jdbc:mysql、jdbc:dm 或 jdbc:oracle 开头，且不能包含空格");
 		}
-		String lower = url.toLowerCase();
-		if (lower.contains("allowloadlocalinfile") || lower.contains("socketfactory") || lower.contains("init=")
-			|| lower.contains("runscript")) {
-			throw new ServiceException("连接地址包含不允许的参数。请只填写库地址、库名和必要的超时参数。");
-		}
-		return url;
+		return sanitizeJdbcUrl(url);
 	}
 
 	private static String normalizeUser(String raw) {
