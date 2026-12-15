@@ -178,6 +178,22 @@ class RichTextApiTest extends AbstractIntegrationTest {
 		assertThat(readBody(over).path("code").asInt()).isEqualTo(413);
 	}
 
+	@Test
+	@DisplayName("公告空正文拒绝落库：空串与编辑器空段落都拦")
+	void noticeBlankContentRejected() {
+		for (String blank : List.of("", "<p><br></p>", "<p>&nbsp;</p>", "<p> </p>")) {
+			Map<String, Object> notice = new HashMap<>();
+			notice.put("title", "blank-" + TS);
+			notice.put("content", blank);
+			notice.put("category", "notice");
+			notice.put("allVisible", 1);
+			ResponseEntity<String> resp = post("/system/notice/submit", notice, adminToken);
+			JsonNode body = readBody(resp);
+			assertThat(body.path("code").asInt()).as("content=%s", blank).isNotEqualTo(200);
+			assertThat(body.path("msg").asText()).as("content=%s", blank).contains("请填写公告内容");
+		}
+	}
+
 	/** 排版还在，脚本、事件属性、javascript: 地址、iframe、定位样式不在 */
 	private static void assertSanitized(String stored) {
 		Element body = Jsoup.parseBodyFragment(stored).body();
