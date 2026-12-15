@@ -10,7 +10,7 @@ import com.mugsun.boot.system.mapper.SysRegionMapper;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mugsun.core.web.excel.ExcelUtil;
+import com.mugsun.core.excel.ExcelUtil;
 import com.mybatisflex.core.query.QueryWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.transaction.annotation.Transactional;

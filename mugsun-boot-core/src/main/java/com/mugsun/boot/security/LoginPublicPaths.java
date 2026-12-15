@@ -8,6 +8,9 @@ import java.util.Set;
  * <p>与 {@link LoginAuthInterceptor}、{@link com.mugsun.boot.LoginEntryGuardApiTest} 共用同一数据源；
  * 变更公开入口时只改本类（或同步补测）。路径比较前由拦截器经
  * {@code UrlPathHelper.getLookupPathForRequest} 归一（与 #94 Actuator 一致）。
+ * <p>生产判定（{@code DeployProfiles.isProduction}）下文档路径动态剔除：{@link #isPublic(String, boolean)} 为 true 时
+ * {@code /v3/api-docs}、{@code /swagger-ui} 前缀与 {@code /doc.html}、{@code /swagger-ui.html} 入口不再公开，
+ * 即使误开 springdoc 也要登录后才能看（{@code ProdHardeningGuard} 负责拒绝在生产开启文档本身，双保险）。
  */
 public final class LoginPublicPaths {
 
@@ -37,10 +40,13 @@ public final class LoginPublicPaths {
 		"/auth/social/mock-authorize",
 		"/auth/social/login",
 		"/auth/logout",
+		// 刷新换发（靠 refreshToken 自身鉴权，无 access 会话时调用）
+		"/auth/refresh",
 		// App 登录前（logout/me 仍需登录，不在此列）
 		"/app/auth/sm2-public-key",
 		"/app/auth/login",
 		"/app/auth/two-factor",
+		"/app/auth/refresh",
 		// OAuth2 协议口（authorize/info·confirm 需登录）
 		"/oauth2/token",
 		"/oauth2/introspect",
@@ -75,16 +81,47 @@ public final class LoginPublicPaths {
 		"/webjars"
 	);
 
-	/** 归一后的查找路径是否公开（接受尾斜杠） */
+	/** 生产下剔除的文档精确入口（与 {@link #EXACT} 中的文档项对应） */
+	private static final Set<String> DOC_EXACT = Set.of("/doc.html", "/swagger-ui.html");
+
+	/** 生产下剔除的文档前缀：API 文档、Swagger UI 与其 webjar 静态资源 */
+	private static final List<String> DOC_PREFIXES = List.of("/v3/api-docs", "/swagger-ui", "/webjars/swagger-ui");
+
+	/** 归一后的查找路径是否公开（接受尾斜杠），按非生产判定（文档入口公开） */
 	public static boolean isPublic(String lookupPath) {
+		return isPublic(lookupPath, false);
+	}
+
+	/**
+	 * 归一后的查找路径是否公开（接受尾斜杠）。
+	 *
+	 * @param production 是否按生产环境对待（调用方以 {@code DeployProfiles.isProduction} 判定后传入）；
+	 *                   为 true 时文档路径一律不公开，其余路径与 {@link #isPublic(String)} 一致
+	 */
+	public static boolean isPublic(String lookupPath, boolean production) {
 		if (lookupPath == null || lookupPath.isEmpty()) {
 			return false;
 		}
 		String path = stripTrailingSlash(lookupPath);
+		if (production && isDocPath(path)) {
+			return false;
+		}
 		if (EXACT.contains(path)) {
 			return true;
 		}
 		for (String prefix : PREFIXES) {
+			if (path.equals(prefix) || path.startsWith(prefix + "/")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isDocPath(String path) {
+		if (DOC_EXACT.contains(path)) {
+			return true;
+		}
+		for (String prefix : DOC_PREFIXES) {
 			if (path.equals(prefix) || path.startsWith(prefix + "/")) {
 				return true;
 			}

@@ -1,10 +1,12 @@
-# Mugsun 本地基础设施（PostgreSQL + Redis）
-# 用法（在 mugsun-boot 目录）：
+# Mugsun 本地基础设施（PostgreSQL + Redis，仅本机开发）
+# 用法（在 mugsun-boot 目录，先备好三个口令，缺任一 compose 直接报错、不再有弱口令缺省）：
+#   export MUGSUN_POSTGRES_SUPER_PASSWORD='自定的超级用户口令' MUGSUN_DB_PASSWORD='自定的应用账号口令' MUGSUN_REDIS_PASSWORD='自定的 Redis 口令'
 #   docker compose up -d
-# 容器名与 README / e2e 一致：mugsun-pg、mugsun-redis。
-# 后端仍在宿主机以 jar/mvn 启动，默认连 localhost:5432 / 6379；端口可用 MUGSUN_DB_PORT / MUGSUN_REDIS_PORT 一并改。
-#
-# 默认账号与 application.yml 对齐（仅本机开发）：库用户 mugsun/mugsun，Redis 无密码 db 3。
+# 后端仍在宿主机以 jar/mvn 启动，须导出与上面相同的 MUGSUN_DB_PASSWORD / MUGSUN_REDIS_PASSWORD（application.yml 按同名变量连），
+# 例如：MUGSUN_DB_PASSWORD=... MUGSUN_REDIS_PASSWORD=... java -jar ...（dev profile 用法见其头注）。
+# 容器名与 README / e2e 一致：mugsun-pg、mugsun-redis；端口可用 MUGSUN_DB_PORT / MUGSUN_REDIS_PORT 一并改（compose 与后端须同步）。
+# 两口发布都只绑 127.0.0.1，不再对局域网卡开放；已有 pg-data 卷的库口令不会随环境变量改（初始化脚本只在首次建库时生效），
+# 换口令需进库 ALTER ROLE 或删卷重建（删卷会丢本地数据）。Redis 固定 db 3，与 application.yml 一致。
 # PowerJob Server 不在默认编排内；Worker 默认关闭。需要定时任务时自行起 Server 并设 POWERJOB_ENABLED=true。
 
 services:
@@ -25,11 +27,11 @@ services:
     container_name: mugsun-pg
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${MUGSUN_POSTGRES_SUPER_PASSWORD:-postgres}
-      MUGSUN_DB_PASSWORD: ${MUGSUN_DB_PASSWORD:-mugsun}
+      POSTGRES_PASSWORD: ${MUGSUN_POSTGRES_SUPER_PASSWORD:?请设置 MUGSUN_POSTGRES_SUPER_PASSWORD}
+      MUGSUN_DB_PASSWORD: ${MUGSUN_DB_PASSWORD:?请设置 MUGSUN_DB_PASSWORD}
     ports:
-      # 本机 5432 已被占用时：MUGSUN_DB_PORT=55432 docker compose up -d，后端同样导出 MUGSUN_DB_PORT
-      - "${MUGSUN_DB_PORT:-5432}:5432"
+      # 只绑回环，本机直连不变；局域网机器连不上是故意的。5432 被占用时用 MUGSUN_DB_PORT 改端口，后端同样导出该变量
+      - "127.0.0.1:${MUGSUN_DB_PORT:-5432}:5432"
     volumes:
       - mugsun-pg-data:/var/lib/postgresql/data
       - ./scripts/init-db.sql:/initdb/init-db.sql:ro
@@ -43,10 +45,15 @@ services:
   redis:
     image: redis:7-alpine
     container_name: mugsun-redis
+    # 口令走环境变量并以 requirepass 生效（与 full 编排一致，不再无口令）；后端 application.yml 用同名 MUGSUN_REDIS_PASSWORD 连
+    command: ["redis-server", "--requirepass", "${MUGSUN_REDIS_PASSWORD:?请设置 MUGSUN_REDIS_PASSWORD}"]
+    environment:
+      MUGSUN_REDIS_PASSWORD: ${MUGSUN_REDIS_PASSWORD:?请设置 MUGSUN_REDIS_PASSWORD}
     ports:
-      - "${MUGSUN_REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${MUGSUN_REDIS_PORT:-6379}:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # $$ 转义后由容器内 shell 从环境变量取口令，口令字面量不写进健康检查命令
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$MUGSUN_REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10

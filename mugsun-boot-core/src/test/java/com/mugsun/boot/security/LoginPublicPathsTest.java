@@ -67,5 +67,31 @@ class LoginPublicPathsTest {
 	void nullOrEmptyNotPublic() {
 		assertThat(LoginPublicPaths.isPublic(null)).isFalse();
 		assertThat(LoginPublicPaths.isPublic("")).isFalse();
+		assertThat(LoginPublicPaths.isPublic(null, true)).isFalse();
+		assertThat(LoginPublicPaths.isPublic("", true)).isFalse();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"/v3/api-docs", "/v3/api-docs/springdoc", "/v3/api-docs/",
+		"/swagger-ui", "/swagger-ui/index.html",
+		"/doc.html", "/swagger-ui.html",
+		"/webjars/swagger-ui/swagger-ui.css"
+	})
+	@DisplayName("生产判定下文档路径不公开（非生产仍公开）")
+	void docPathsNotPublicInProduction(String path) {
+		assertThat(LoginPublicPaths.isPublic(path, true)).as(path).isFalse();
+		assertThat(LoginPublicPaths.isPublic(path, false)).as(path).isTrue();
+		assertThat(LoginPublicPaths.isPublic(path)).as(path).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"/ping", "/auth/login", "/auth/captcha/config",
+		"/actuator/health", "/open/ping", "/v1/models", "/webjars/some-other-lib/a.css"
+	})
+	@DisplayName("生产判定不影响非文档公开路径")
+	void nonDocPathsStillPublicInProduction(String path) {
+		assertThat(LoginPublicPaths.isPublic(path, true)).as(path).isTrue();
 	}
 }

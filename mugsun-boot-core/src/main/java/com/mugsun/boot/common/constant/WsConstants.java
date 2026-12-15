@@ -5,10 +5,18 @@ package com.mugsun.boot.common.constant;
  */
 public interface WsConstants {
 
-	/** 端点路径（前端直连，登录令牌经 query 参数传递） */
+	/** 端点路径（前端直连，一次性短时 ticket 经 query 参数传递） */
 	String WS_PATH = "/ws/message";
 
-	/** 握手 query 中携带登录令牌（tokenValue）的参数名 */
+	/** 握手 query 携带一次性短时票据的参数名（登录态换票、用后即焚，见 WsTicketService） */
+	String TICKET_PARAM = "ticket";
+
+	/**
+	 * 旧参数名（长效 access token 直连）已下线：拦截器不再读取，保留常量仅避免外部引用编译断裂。
+	 *
+	 * @deprecated 自双令牌改造起 WS 只认 ticket，禁止再用此参数直连
+	 */
+	@Deprecated
 	String TOKEN_PARAM = "token";
 
 	/** 集群扇出 Redis Pub/Sub 频道 */

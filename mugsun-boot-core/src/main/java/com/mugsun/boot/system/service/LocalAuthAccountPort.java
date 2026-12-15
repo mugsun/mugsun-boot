@@ -140,6 +140,8 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 			user.setPassword(encodedPassword);
 			user.setMustChangePassword(0);
 			user.setStatus(1);
+			// is_leader 非空且无业务默认：insert 写显式 NULL 会撞约束整单失败，必须显式给 0（与 registerUserWithRole 同口径）
+			user.setIsLeader(0);
 			user.setTenantId(tenantId);
 			userMapper.insert(user);
 			return toAccount(user);

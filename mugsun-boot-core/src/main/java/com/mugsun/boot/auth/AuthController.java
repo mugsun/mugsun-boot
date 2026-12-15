@@ -51,6 +51,7 @@ public class AuthController {
 	private final com.mugsun.boot.common.module.AiModuleStatus aiModuleStatus;
 	private final com.mugsun.boot.system.service.AvatarBinder avatarBinder;
 	private final com.mugsun.boot.captcha.CaptchaGate captchaGate;
+	private final AuthTokenSessionService authTokenSessionService;
 
 	public AuthController(AuthAccountPort authAccountPort, PasswordEncoder passwordEncoder,
 						  LoginLockService loginLockService, AuthLoginService authLoginService,
@@ -68,7 +69,9 @@ public class AuthController {
 						  com.mugsun.boot.common.module.TrackModuleStatus trackModuleStatus,
 						  com.mugsun.boot.common.module.AiModuleStatus aiModuleStatus,
 						  com.mugsun.boot.system.service.AvatarBinder avatarBinder,
-						  com.mugsun.boot.captcha.CaptchaGate captchaGate) {
+						  com.mugsun.boot.captcha.CaptchaGate captchaGate,
+						  AuthTokenSessionService authTokenSessionService) {
+		this.authTokenSessionService = authTokenSessionService;
 		this.captchaGate = captchaGate;
 		this.authAccountPort = authAccountPort;
 		this.passwordEncoder = passwordEncoder;
@@ -128,7 +131,6 @@ public class AuthController {
 	@PostMapping("/login")
 	public R<Map<String, Object>> login(@RequestBody LoginDTO dto, HttpServletRequest request) {
 		String username = dto.getUsername();
-		String ip = com.mugsun.boot.common.web.ClientIpResolver.clientIp(request);
 		if (username == null || username.isBlank()) {
 			throw new ServiceException("账号或密码错误。请核对账号和密码后再登录");
 		}
@@ -171,33 +173,10 @@ public class AuthController {
 		if (challengeResp != null) {
 			return R.data(challengeResp);
 		}
-		// 按 client 策略：令牌有效期 + 设备类型；登录 IP/UA 落终端扩展数据（在线用户展示用，机制不动仅补展示）
-		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
-			.setDeviceType(client.clientId())
-			.setTimeout(client.tokenTimeout() == null ? 2592000 : client.tokenTimeout())
-			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, ip)
-			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
-		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
-			SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
-		// 按 client 策略：单账号最大在线终端数（超出踢最旧）
-		enforceMaxOnline(user.id(), client.maxOnline());
+		// 发会话统一收口：短时效 access + refresh 双令牌（签发处钳制有效期、终端 IP/UA 落扩展、最大在线数踢最旧均在内）
+		Map<String, Object> session = authLoginService.issueSession(user, client, request);
 		authLoginService.saveLoginLog(username, request, client.clientId(), user.tenantId(), 1, "登录成功", "password");
-		return R.data(Map.of("token", StpUtil.getTokenValue()));
-	}
-
-	/** 按 client 策略限制单账号最大在线终端数：超出则踢最旧的会话 */
-	private void enforceMaxOnline(long userId, Integer maxOnline) {
-		if (maxOnline == null || maxOnline <= 0) {
-			return;
-		}
-		// 此处不做 WebSocket 强制下线联动：抢占登录踢的是最旧端，若按账号广播会误伤刚登录的新端；
-		// 被踢旧端的推送连接随令牌失效由前端重连逻辑自然回收
-		java.util.List<String> tokens = StpUtil.getTokenValueListByLoginId(userId);
-		int excess = tokens.size() - maxOnline;
-		for (int i = 0; i < excess; i++) {
-			StpUtil.kickoutByTokenValue(tokens.get(i));
-		}
+		return R.data(session);
 	}
 
 	/** 双因子二次校验：验证码正确才发 token */
@@ -206,9 +185,9 @@ public class AuthController {
 		Long userId = twoFactorService.verify(body.get("twoFactorToken"), body.get("code"));
 		AuthAccount user = authAccountPort.findById(userId);
 		assertUserLoginable(user, user.username(), request, ClientConstants.DEFAULT_CLIENT_ID);
-		finishLogin(user, ClientConstants.DEFAULT_CLIENT_ID, request);
+		Map<String, Object> session = finishLogin(user, ClientConstants.DEFAULT_CLIENT_ID, request);
 		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "双因子登录成功", "password");
-		return R.data(Map.of("token", StpUtil.getTokenValue()));
+		return R.data(session);
 	}
 
 	/**
@@ -233,16 +212,9 @@ public class AuthController {
 		return resp;
 	}
 
-	/** 发会话收尾收口：三条登录通道与双因子通过后共用（终端 IP/UA + 租户与改密标记进会话） */
-	private void finishLogin(AuthAccount user, String deviceType, HttpServletRequest request) {
-		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
-			.setDeviceType(deviceType)
-			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP,
-				com.mugsun.boot.common.web.ClientIpResolver.clientIp(request))
-			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
-		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
-		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
-			SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
+	/** 发会话收尾收口：短信/社交/双因子通道共用，委托统一签发口发双令牌（有效期按设备类型对应客户端策略钳制） */
+	private Map<String, Object> finishLogin(AuthAccount user, String deviceType, HttpServletRequest request) {
+		return authLoginService.issueSession(user, clientService.loadClient(deviceType), request);
 	}
 
 	/** 双因子收件地址解析：sms 渠道取手机号，其余取邮箱（V53 起 sys_user 有 email 列） */
@@ -405,9 +377,9 @@ public class AuthController {
 		if (challengeResp != null) {
 			return R.data(challengeResp);
 		}
-		finishLogin(user, ClientConstants.DEFAULT_CLIENT_ID, request);
+		Map<String, Object> session = finishLogin(user, ClientConstants.DEFAULT_CLIENT_ID, request);
 		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "短信登录成功", "sms");
-		return R.data(Map.of("token", StpUtil.getTokenValue()));
+		return R.data(session);
 	}
 
 	/** 社交登录来源清单：已配置真实源（clientId/secret 已填）+ mock 是否允许；
@@ -487,10 +459,10 @@ public class AuthController {
 		if (challengeResp != null) {
 			return R.data(challengeResp);
 		}
-		finishLogin(socialUser, ClientConstants.DEFAULT_CLIENT_ID, request);
+		Map<String, Object> session = finishLogin(socialUser, ClientConstants.DEFAULT_CLIENT_ID, request);
 		authLoginService.saveLoginLog(socialUser.username(), request,
 			ClientConstants.DEFAULT_CLIENT_ID, socialUser.tenantId(), 1, "社交登录成功", "social");
-		return R.data(Map.of("token", StpUtil.getTokenValue()));
+		return R.data(session);
 	}
 
 	/** 当前登录用户绑定社交账号：同样只收 code+state，服务端换 openId；state 必须是本人从 /social/bind-render 发起的 */
@@ -523,11 +495,16 @@ public class AuthController {
 	}
 
 	@PostMapping("/logout")
-	public R<Void> logout() {
+	public R<Void> logout(@RequestBody(required = false) Map<String, String> body) {
+		// 客户端可携带 refreshToken 撤销该端刷新会话（access 已过期时仅靠 refresh 也能撤销其令牌族当前值）
+		if (body != null && body.get("refreshToken") != null && !body.get("refreshToken").isBlank()) {
+			authTokenSessionService.revokeByRefresh(body.get("refreshToken"));
+		}
 		// 登出即断开该端推送连接（服务端兜底，非合作客户端不可续收推送）
 		String tokenValue = StpUtil.getTokenValue();
 		StpUtil.logout();
 		if (tokenValue != null && !tokenValue.isBlank()) {
+			authTokenSessionService.revokeByAccessToken(tokenValue);
 			wsMessageSender.closeUser(null, tokenValue, "已登出");
 		}
 		return R.success("已登出");

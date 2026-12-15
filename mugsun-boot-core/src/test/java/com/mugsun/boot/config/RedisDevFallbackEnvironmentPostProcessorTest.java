@@ -28,7 +28,8 @@ class RedisDevFallbackEnvironmentPostProcessorTest {
 		assertThat(env.getProperty("mugsun.serial-number.provider")).isEqualTo("db");
 		assertThat(env.getProperty("mugsun.login-lock.store")).isEqualTo("memory");
 		assertThat(env.getProperty("mugsun.lock.type")).isEqualTo("local");
-		assertThat(env.getProperty("jetcache.remote.default.type")).isEqualTo("mock");
+		// JetCache remote=mock 不再由本类写：改由 core starter-cache 的兜底后处理器负责，本类只管其余五项产品键
+		assertThat(env.getProperty("jetcache.remote.default.type")).isNull();
 	}
 
 	@Test

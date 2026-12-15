@@ -1,9 +1,7 @@
 package com.mugsun.boot.websocket;
 
-import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.WsConstants;
-import com.mugsun.boot.tenant.TenantContext;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.stereotype.Component;
@@ -14,41 +12,39 @@ import org.springframework.web.util.UriComponentsBuilder;
 import java.util.Map;
 
 /**
- * 握手鉴权：query 携带登录令牌（?token=xxx），校验通过才把用户/租户/令牌写入会话属性；
- * 无效令牌直接拒绝握手，不产生推送会话。
+ * 握手鉴权：只认一次性短时 ticket（登录态经换票端点签发、TTL 5 分钟、绑定 userId+租户+设备类型+当前 access）。
+ * 长效 access token 直连（?token=）已下线：不再从查询串读取并校验。
+ * 校验通过才把用户/租户/真实 access（供按端踢线与登出断连）写入会话属性；无效/已消费/会话已失效一律拒绝。
  */
 @Component
 public class WsHandshakeInterceptor implements HandshakeInterceptor {
 
 	private final com.mugsun.boot.tenant.TenantValidator tenantValidator;
+	private final WsTicketService wsTicketService;
 
-	public WsHandshakeInterceptor(com.mugsun.boot.tenant.TenantValidator tenantValidator) {
+	public WsHandshakeInterceptor(com.mugsun.boot.tenant.TenantValidator tenantValidator,
+								  WsTicketService wsTicketService) {
 		this.tenantValidator = tenantValidator;
+		this.wsTicketService = wsTicketService;
 	}
 
 	@Override
 	public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
 								   WebSocketHandler wsHandler, Map<String, Object> attributes) {
-		String token = UriComponentsBuilder.fromUri(request.getURI()).build()
-			.getQueryParams().getFirst(WsConstants.TOKEN_PARAM);
-		if (token == null || token.isBlank()) {
+		String ticket = UriComponentsBuilder.fromUri(request.getURI()).build()
+			.getQueryParams().getFirst(WsConstants.TICKET_PARAM);
+		WsTicketService.TicketMeta meta = wsTicketService.consume(ticket);
+		if (meta == null || meta.userId() == null || meta.accessToken() == null || meta.accessToken().isBlank()) {
 			return false;
 		}
-		Object loginId = StpUtil.getLoginIdByToken(token);
-		if (loginId == null) {
+		// 票据里绑定的 access 必须仍是该用户的有效登录会话（被踢/登出/过期后拒绝，防票据脱离会话生命周期）
+		Object loginId = StpUtil.getLoginIdByToken(meta.accessToken());
+		if (loginId == null || !String.valueOf(meta.userId()).equals(loginId.toString())) {
 			return false;
 		}
-		Long userId;
-		try {
-			userId = Long.valueOf(loginId.toString());
-		} catch (NumberFormatException e) {
-			// 非数字账号（非常规登录）不接入实时推送
-			return false;
-		}
-		attributes.put(WsConstants.ATTR_USER_ID, userId);
-		// 租户编号取不到时缺省（属性表不接受 null 值），仅影响按租户推送的匹配
-		String tenantId = resolveTenantId(userId);
-		if (tenantId != null) {
+		attributes.put(WsConstants.ATTR_USER_ID, meta.userId());
+		String tenantId = meta.tenantId();
+		if (tenantId != null && !tenantId.isBlank()) {
 			// 握手即校验租户生命周期：停用/过期/已删租户的用户连接一律拒绝（防停用租户持续收推送）
 			String tenantInvalid = tenantValidator.validate(tenantId);
 			if (tenantInvalid != null) {
@@ -56,26 +52,12 @@ public class WsHandshakeInterceptor implements HandshakeInterceptor {
 			}
 			attributes.put(WsConstants.ATTR_TENANT_ID, tenantId);
 		}
-		attributes.put(WsConstants.ATTR_TOKEN_VALUE, token);
+		attributes.put(WsConstants.ATTR_TOKEN_VALUE, meta.accessToken());
 		return true;
 	}
 
 	@Override
 	public void afterHandshake(ServerHttpRequest request, ServerHttpResponse response,
 							   WebSocketHandler wsHandler, Exception exception) {
-	}
-
-	/** 从账号会话读租户编号（登录时写入，见 AuthController#login）；会话缺失/未写入时返回 null */
-	private String resolveTenantId(Long userId) {
-		try {
-			SaSession session = StpUtil.getSessionByLoginId(userId, false);
-			if (session == null) {
-				return null;
-			}
-			Object tenantId = session.get(TenantContext.TENANT_SESSION_KEY);
-			return tenantId == null ? null : tenantId.toString();
-		} catch (Exception e) {
-			return null;
-		}
 	}
 }

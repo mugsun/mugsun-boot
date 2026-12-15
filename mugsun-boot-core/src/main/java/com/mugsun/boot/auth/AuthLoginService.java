@@ -39,6 +39,7 @@ public class AuthLoginService {
 	private final WsMessageSender wsMessageSender;
 	private final IpRegionService ipRegionService;
 	private final PlaintextPasswordTlsGate plaintextTlsGate;
+	private final AuthTokenSessionService authTokenSessionService;
 
 	public AuthLoginService(AuthAccountPort authAccountPort, PasswordEncoder passwordEncoder,
 							LoginLockService loginLockService, LoginLogSink loginLogSink,
@@ -48,7 +49,9 @@ public class AuthLoginService {
 							com.mugsun.boot.common.crypto.GmCryptoConfig gmCryptoConfig,
 							WsMessageSender wsMessageSender,
 							IpRegionService ipRegionService,
-							PlaintextPasswordTlsGate plaintextTlsGate) {
+							PlaintextPasswordTlsGate plaintextTlsGate,
+							AuthTokenSessionService authTokenSessionService) {
+		this.authTokenSessionService = authTokenSessionService;
 		this.plaintextTlsGate = plaintextTlsGate;
 		this.authAccountPort = authAccountPort;
 		this.passwordEncoder = passwordEncoder;
@@ -118,25 +121,45 @@ public class AuthLoginService {
 		return issueToken(user, client, request, "双因子登录成功");
 	}
 
-	public Map<String, Object> issueToken(AuthAccount user, ClientPolicy client, HttpServletRequest request, String logMsg) {
+	/**
+	 * 发会话收口（不写日志，文案由各通道自理）：短时效 access + refresh 双令牌。
+	 * access 有效期在签发处统一钳制（见 {@link AuthTokenSessionService#clampAccessTimeout}），空闲活跃超时显式写入。
+	 */
+	public Map<String, Object> issueSession(AuthAccount user, ClientPolicy client, HttpServletRequest request) {
 		String ip = ClientIpResolver.clientIp(request);
+		long accessTimeout = AuthTokenSessionService.clampAccessTimeout(client.tokenTimeout());
 		StpUtil.login(user.id(), new cn.dev33.satoken.stp.parameter.SaLoginParameter()
 			.setDeviceType(client.clientId())
-			.setTimeout(client.tokenTimeout() == null ? 2592000 : client.tokenTimeout())
+			.setTimeout(accessTimeout)
+			.setActiveTimeout(AuthTokenSessionService.ACTIVE_TIMEOUT_SECONDS)
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_IP, ip)
 			.setTerminalExtra(MonitorConstants.TERMINAL_EXTRA_UA, truncateUa(request)));
 		StpUtil.getSession().set(TenantContext.TENANT_SESSION_KEY, user.tenantId());
 		StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY,
 			com.mugsun.boot.security.SecurityPolicyService.isMustChangePassword(user.mustChangePassword()));
 		enforceMaxOnline(user.id(), client.maxOnline());
+		String accessToken = StpUtil.getTokenValue();
+		String refreshToken = authTokenSessionService.issueRefresh(
+			user.id(), user.tenantId(), client.clientId(), accessToken, accessTimeout);
+		Map<String, Object> resp = new java.util.LinkedHashMap<>();
+		resp.put("token", accessToken);
+		resp.put("refreshToken", refreshToken);
+		resp.put("expiresIn", accessTimeout);
+		return resp;
+	}
+
+	public Map<String, Object> issueToken(AuthAccount user, ClientPolicy client, HttpServletRequest request, String logMsg) {
+		Map<String, Object> resp = issueSession(user, client, request);
 		saveLoginLog(user.username(), request, client.clientId(), user.tenantId(), 1, logMsg, "password");
-		return Map.of("token", StpUtil.getTokenValue());
+		return resp;
 	}
 
 	public void logout() {
 		String tokenValue = StpUtil.getTokenValue();
 		StpUtil.logout();
 		if (tokenValue != null && !tokenValue.isBlank()) {
+			// 同步回收该端 refresh（踢下线监听亦会回收，此处显式双保险，幂等）
+			authTokenSessionService.revokeByAccessToken(tokenValue);
 			wsMessageSender.closeUser(null, tokenValue, "已登出");
 		}
 	}

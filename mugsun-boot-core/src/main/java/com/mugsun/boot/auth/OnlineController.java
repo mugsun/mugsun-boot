@@ -7,7 +7,7 @@ import cn.dev33.satoken.session.SaTerminalInfo;
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.auth.spi.AuthAccount;
 import com.mugsun.boot.auth.spi.AuthAccountPort;
-import com.mugsun.boot.cache.RedisScanSupport;
+import com.mugsun.core.cache.RedisScanSupport;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.websocket.WsMessageSender;
 import com.mugsun.core.i18n.message.I18n;

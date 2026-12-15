@@ -1,7 +1,7 @@
 package com.mugsun.boot.common.excel;
 
 import com.mugsun.core.tool.exception.ServiceException;
-import com.mugsun.core.web.excel.ExcelUtil;
+import com.mugsun.core.excel.ExcelUtil;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;

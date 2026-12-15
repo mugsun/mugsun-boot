@@ -45,6 +45,8 @@ spring:
       host: ${MUGSUN_REDIS_HOST:localhost}
       # port / database 对 JetCache EPP 可选：未配时合成 uri 默认 6379 / 0；此处显式给本机缺省
       port: ${MUGSUN_REDIS_PORT:6379}
+      # 本地编排（docker-compose.yml）Redis 已开 requirepass：连它时导出同名 MUGSUN_REDIS_PASSWORD；无口令本地 Redis 留空即可（prod profile 由 REDIS_PASSWORD 注入覆盖）
+      password: ${MUGSUN_REDIS_PASSWORD:}
       database: 3
       timeout: 3000ms
   mail:
@@ -70,11 +72,25 @@ management:
     metrics:
       export:
         enabled: true
+# API 文档缺省关（fail-closed）：忘加 profile 直跑 jar 不再公开接口定义；本地开发走 dev profile 打开（application-dev.yml），
+# 本机个性化覆盖走 ./config/application-local.yml（导入排最后，可再打开）；生产误开由 ProdHardeningGuard 拒绝启动，prod profile 同样关
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 # 日志收口 logback-spring.xml：控制台/文件级别段均注入 traceId（TraceIdFilter 写 MDC）；
 # 默认落盘 ./logs（logging.file.path 可覆盖），按天+100MB 双滚动，error 单独成文件保留 90 天
 sa-token:
   token-name: Authorization
-  timeout: 2592000
+  # access 短时效量级（2 小时）：续期靠 /auth/refresh 轮换发新对，不再签发 30 天长效单 token
+  timeout: 7200
+  # 无操作活跃超时（30 分钟）：auto-renew 使每次鉴权请求刷新活跃时间，静默超时即失效（签发时 SaLoginParameter 同口径显式写入）
+  activity-timeout: 1800
+  auto-renew: true
+  # 令牌只从请求头读：关 Cookie 与请求体通道，防 cookie/body 注入冒用（本工程无 cookie 登录态消费者）
+  is-read-cookie: false
+  is-read-body: false
   token-style: uuid
   is-log: false
   # 并发登录控制：允许同账号多端在线（is-concurrent），各端独立 token（is-share=false，方可按 token 踢单端），单账号最大并发终端数

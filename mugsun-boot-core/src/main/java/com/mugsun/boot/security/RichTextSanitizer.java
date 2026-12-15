@@ -70,6 +70,21 @@ public final class RichTextSanitizer {
 		return clean.body().html();
 	}
 
+	/**
+	 * 净化后是否没有可读正文：空串、纯空白、编辑器空段落（{@code <p><br></p>}、{@code <p>&nbsp;</p>}）
+	 * 都算空；纯图片/视频（无文字）仍算有正文。先净化再判，避免脚本文字冒充正文。
+	 */
+	public static boolean isBlankHtml(String html) {
+		if (html == null || html.isBlank()) {
+			return true;
+		}
+		Element body = Jsoup.parseBodyFragment(sanitize(html)).body();
+		if (!body.select("img, video, source").isEmpty()) {
+			return false;
+		}
+		return body.text().replace('\u00A0', ' ').isBlank();
+	}
+
 	/** 名单按属性名放行；值还需要再看一眼的几样在这里收紧 */
 	private static void tighten(Element element) {
 		if (element.hasAttr("style")) {

@@ -1,6 +1,6 @@
 package com.mugsun.boot.demo;
 
-import com.mugsun.boot.config.JetCacheRedisUriEnvironmentPostProcessor;
+import com.mugsun.core.cache.JetCacheRedisUriEnvironmentPostProcessor;
 import org.springframework.boot.logging.DeferredLogs;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;

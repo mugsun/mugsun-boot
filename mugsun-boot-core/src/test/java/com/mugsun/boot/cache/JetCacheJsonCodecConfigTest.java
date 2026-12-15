@@ -1,6 +1,7 @@
 package com.mugsun.boot.cache;
 
 import com.alicp.jetcache.CacheValueHolder;
+import com.mugsun.core.cache.MugsunCacheAutoConfiguration;
 import com.alicp.jetcache.support.CacheEncodeException;
 import com.alicp.jetcache.support.CacheMessage;
 import com.alicp.jetcache.support.JavaValueEncoder;
@@ -18,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class JetCacheJsonCodecConfigTest {
 
-	private final JetCacheJsonCodecConfig config = new JetCacheJsonCodecConfig();
+	// 编解码 Bean 已抽到 core 的 MugsunCacheAutoConfiguration（Bean 名与实例方式不变）
+	private final MugsunCacheAutoConfiguration config = new MugsunCacheAutoConfiguration();
 
 	private final Function<Object, byte[]> encoder = config.jsonValueEncoder();
 

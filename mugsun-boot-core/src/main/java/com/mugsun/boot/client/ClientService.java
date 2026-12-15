@@ -22,8 +22,8 @@ public class ClientService {
 		String cid = (clientId == null || clientId.isBlank()) ? ClientConstants.DEFAULT_CLIENT_ID : clientId;
 		ClientPolicy client = clientLookup.findByClientId(cid);
 		if (client == null || !Integer.valueOf(1).equals(client.status())) {
-			// 未配置或停用：回退默认策略（不限在线、30 天）
-			return new ClientPolicy(cid, 1, 0, 2592000, 1);
+			// 未配置或停用：回退默认策略（不限在线、access 2 小时；存量大值在签发处钳制）
+			return new ClientPolicy(cid, 1, 0, 7200, 1);
 		}
 		return client;
 	}

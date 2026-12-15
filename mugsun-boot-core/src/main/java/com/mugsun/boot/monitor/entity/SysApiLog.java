@@ -10,7 +10,7 @@ import com.mybatisflex.annotation.Table;
 @Table("sys_api_log")
 public class SysApiLog extends BaseEntity {
 
-	/** 全站链路追踪号（TraceIdFilter 生成/沿用网关下发） */
+	/** 全站链路追踪号（starter-trace 的 TraceServletFilter 生成/沿用网关下发） */
 	private String traceId;
 	/** 接口标题：@OperationLog value ＞ Swagger @Operation summary ＞ @Tag name ＞ uri 回退链 */
 	private String title;

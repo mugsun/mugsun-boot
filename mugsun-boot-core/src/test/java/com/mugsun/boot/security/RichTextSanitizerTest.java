@@ -234,6 +234,24 @@ class RichTextSanitizerTest {
 	}
 
 	@Test
+	@DisplayName("空正文判定：空串与编辑器空段落算空，纯图/纯视频不算空")
+	void blankHtmlDetection() {
+		assertThat(RichTextSanitizer.isBlankHtml(null)).isTrue();
+		assertThat(RichTextSanitizer.isBlankHtml("")).isTrue();
+		assertThat(RichTextSanitizer.isBlankHtml("   ")).isTrue();
+		assertThat(RichTextSanitizer.isBlankHtml("<p><br></p>")).isTrue();
+		assertThat(RichTextSanitizer.isBlankHtml("<p></p>")).isTrue();
+		assertThat(RichTextSanitizer.isBlankHtml("<p>&nbsp;</p>")).isTrue();
+		assertThat(RichTextSanitizer.isBlankHtml("<p>　</p>")).isTrue();
+		// 只有脚本、净化后什么都不剩，也不算有正文
+		assertThat(RichTextSanitizer.isBlankHtml("<script>alert(1)</script>")).isTrue();
+
+		assertThat(RichTextSanitizer.isBlankHtml("<p>正文</p>")).isFalse();
+		assertThat(RichTextSanitizer.isBlankHtml("<p><img src='/a.png'></p>")).isFalse();
+		assertThat(RichTextSanitizer.isBlankHtml("<video><source src='https://example.com/v.mp4'></video>")).isFalse();
+	}
+
+	@Test
 	@DisplayName("空内容原样返回")
 	void nullAndEmptyPassThrough() {
 		assertThat(RichTextSanitizer.sanitize(null)).isNull();

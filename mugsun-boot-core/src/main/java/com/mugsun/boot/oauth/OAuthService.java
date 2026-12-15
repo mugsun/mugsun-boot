@@ -7,7 +7,7 @@ import com.mugsun.core.i18n.message.I18n;
 import com.mybatisflex.core.query.QueryWrapper;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.tenant.TenantValidator;
-import com.mugsun.boot.cache.RedisScanSupport;
+import com.mugsun.core.cache.RedisScanSupport;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 

@@ -28,7 +28,7 @@ import java.io.IOException;
  *       （路径变量里可能有令牌/签名；WebSocket 等地址的 query 也带 token）；</li>
  *   <li>IP 按 {@link ClientIpResolver}（可信代理才读 X-Forwarded-For），与登录锁定、限流同一口径。</li>
  * </ul>
- * Order -95：在 TraceIdFilter（-200，写 MDC）和 Spring 的 RequestContextFilter（-105）之内，结束时还能取到登录用户。
+ * Order -95：在 core 的 TraceServletFilter（-200，starter-trace，写 MDC）和 Spring 的 RequestContextFilter（-105）之内，结束时还能取到登录用户。
  * 日志写在 {@code chain.doFilter} 之后，以便读取 DispatcherServlet 写入的
  * {@link HandlerMapping#BEST_MATCHING_PATTERN_ATTRIBUTE}。
  */

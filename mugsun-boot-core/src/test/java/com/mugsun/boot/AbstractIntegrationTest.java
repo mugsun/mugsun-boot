@@ -56,6 +56,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 	properties = {
 		// 双因子码/短信码回显仅测试环境开启（生产配置恒 false）
 		"mugsun.captcha.show-code=true",
+		// API 文档主配置缺省关，仅测试环境打开（test 非生产，ProdHardeningGuard 放行；/v3/api-docs 公开契约用例依赖它）
+		"springdoc.api-docs.enabled=true",
+		"springdoc.swagger-ui.enabled=true",
 		// 存量用例走验证码总开关关闭（mugsun.captcha.enabled=false）的登录链路；
 		// 行为验证码链路见 captcha 包下的专项测试（运行期 props.setEnabled(true)，用完复原）
 		"mugsun.captcha.enabled=false",

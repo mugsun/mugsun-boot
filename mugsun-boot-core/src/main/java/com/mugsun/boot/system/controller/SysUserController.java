@@ -23,7 +23,7 @@ import com.mugsun.boot.system.payload.UserGrantParam;
 import com.mugsun.boot.system.payload.UserImportResult;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
-import com.mugsun.core.web.excel.ExcelUtil;
+import com.mugsun.core.excel.ExcelUtil;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryColumn;
 import com.mybatisflex.core.query.QueryWrapper;

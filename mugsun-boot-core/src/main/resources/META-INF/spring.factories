@@ -1,7 +1,6 @@
 org.springframework.boot.EnvironmentPostProcessor=\
 com.mugsun.boot.monitor.AccessLogRetentionEnvironmentPostProcessor,\
-com.mugsun.boot.config.RedisDevFallbackEnvironmentPostProcessor,\
-com.mugsun.boot.config.JetCacheRedisUriEnvironmentPostProcessor
+com.mugsun.boot.config.RedisDevFallbackEnvironmentPostProcessor
 
 org.springframework.boot.diagnostics.FailureAnalyzer=\
 com.mugsun.boot.common.module.ModuleSwitchFailureAnalyzer,\

@@ -32,15 +32,18 @@ public class AppAuthController {
 	private final ClientService clientService;
 	private final GmCryptoConfig gmCryptoConfig;
 	private final AppUserReader userReader;
+	private final com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService;
 
 	public AppAuthController(AppSliderCaptchaService sliderCaptchaService, AuthLoginService authLoginService,
 							 ClientService clientService, GmCryptoConfig gmCryptoConfig,
-							 AppUserReader userReader) {
+							 AppUserReader userReader,
+							 com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService) {
 		this.sliderCaptchaService = sliderCaptchaService;
 		this.authLoginService = authLoginService;
 		this.clientService = clientService;
 		this.gmCryptoConfig = gmCryptoConfig;
 		this.userReader = userReader;
+		this.authTokenSessionService = authTokenSessionService;
 	}
 
 	@GetMapping("/sm2-public-key")
@@ -68,6 +71,20 @@ public class AppAuthController {
 		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
 		return R.data(authLoginService.completeTwoFactor(
 			body.get("twoFactorToken"), body.get("code"), client, request));
+	}
+
+	/** 刷新轮换（公开，靠 refreshToken 自身鉴权；与 PC 端点同口径） */
+	@PostMapping("/refresh")
+	public R<Map<String, Object>> refresh(@RequestBody(required = false) Map<String, String> body,
+										  HttpServletRequest request) {
+		String presented = body == null ? null : body.get("refreshToken");
+		com.mugsun.boot.auth.AuthTokenSessionService.TokenPair pair =
+			authTokenSessionService.rotate(presented, request);
+		Map<String, Object> data = new HashMap<>();
+		data.put("token", pair.token());
+		data.put("refreshToken", pair.refreshToken());
+		data.put("expiresIn", pair.expiresIn());
+		return R.data(data);
 	}
 
 	@PostMapping("/logout")

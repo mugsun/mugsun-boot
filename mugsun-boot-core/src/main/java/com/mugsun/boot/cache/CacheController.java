@@ -1,6 +1,7 @@
 package com.mugsun.boot.cache;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.mugsun.core.cache.RedisScanSupport;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;

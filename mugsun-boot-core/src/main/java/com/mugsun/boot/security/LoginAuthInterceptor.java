@@ -20,6 +20,18 @@ public class LoginAuthInterceptor implements HandlerInterceptor {
 
 	private static final UrlPathHelper PATH_HELPER = UrlPathHelper.defaultInstance;
 
+	/** 是否按生产环境对待（由 {@link LoginAuthConfig} 以 {@code DeployProfiles.isProduction} 注入判定）：生产下文档路径不在公开白名单内 */
+	private final boolean production;
+
+	/** 非生产判定（保留无参构造供测试/旧调用点；正式注册走 {@link LoginAuthConfig} 的生产判定构造） */
+	public LoginAuthInterceptor() {
+		this(false);
+	}
+
+	public LoginAuthInterceptor(boolean production) {
+		this.production = production;
+	}
+
 	@Override
 	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
 		if (request.getDispatcherType() != DispatcherType.REQUEST) {
@@ -33,7 +45,7 @@ public class LoginAuthInterceptor implements HandlerInterceptor {
 			return true;
 		}
 		String path = PATH_HELPER.getLookupPathForRequest(request);
-		if (LoginPublicPaths.isPublic(path)) {
+		if (LoginPublicPaths.isPublic(path, production)) {
 			return true;
 		}
 		StpUtil.checkLogin();

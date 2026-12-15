@@ -156,6 +156,9 @@ public class SysNoticeController {
 		if (notice.getContent() != null && notice.getContent().length() > 20000) {
 			throw new ServiceException("内容请控制在 2 万字以内。请删掉多余部分后再提交");
 		}
+		if (RichTextSanitizer.isBlankHtml(notice.getContent())) {
+			throw new ServiceException("请填写公告内容");
+		}
 		notice.setContent(RichTextSanitizer.sanitize(notice.getContent()));
 		if (notice.getAllVisible() == null) {
 			notice.setAllVisible(1);
