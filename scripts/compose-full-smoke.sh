@@ -50,9 +50,10 @@ ngx=$("${DC[@]}" exec -T pc nginx -T 2>/dev/null)
 # 网段前三段：和 docker-compose.full.yml 用同一个变量、同一个默认值
 net="${MUGSUN_NET_PREFIX:-172.30.88}"
 # pc#37：非法网关网段 / CSP 域名必须让 nginx 拒绝启动（upstream 和 compose 里一样写后端的固定地址）
-docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" -e "MUGSUN_API_UPSTREAM=http://${net}.12:8080" mugsun-full-pc:local nginx -t >/dev/null 2>&1 || fail "pc 默认配置 nginx -t 不通过"
+pc_image="${MUGSUN_PC_IMAGE:-ghcr.io/mugsun/mugsun-pc:1.0.0}"
+docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" -e "MUGSUN_API_UPSTREAM=http://${net}.12:8080" "$pc_image" nginx -t >/dev/null 2>&1 || fail "pc 默认配置 nginx -t 不通过"
 for bad in "MUGSUN_GATEWAY_CIDRS=0.0.0.0/0" "MUGSUN_CSP_TILE_HOSTS=a;b"; do
-  ! docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" -e "MUGSUN_API_UPSTREAM=http://${net}.12:8080" -e "$bad" mugsun-full-pc:local nginx -t >/dev/null 2>&1 || fail "pc 没有拒绝 $bad"
+  ! docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" -e "MUGSUN_API_UPSTREAM=http://${net}.12:8080" -e "$bad" "$pc_image" nginx -t >/dev/null 2>&1 || fail "pc 没有拒绝 $bad"
 done
 # 网络：四个常驻容器用网段里的固定地址（.10 管理台、.12 后端、.13 数据库、.14 Redis），动态段 .128/25
 cid() { "${DC[@]}" ps -aq "$1"; }

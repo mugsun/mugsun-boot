@@ -1,6 +1,7 @@
 # Mugsun 一条命令起全套：PostgreSQL(PostGIS+pgvector) + Redis + 后端 + 管理台(mugsun-pc 镜像，Nginx 反代 /api)
 #
-#   docker compose -f docker-compose.full.yml up -d --build
+#   docker compose -f docker-compose.full.yml up -d            # 直接拉取 GHCR 多架构预构建镜像
+#   docker compose -f docker-compose.full.yml up -d --build    # 从源码重新构建镜像
 #   浏览器打开 http://localhost:8088 ，账号 admin，口令（不写日志）：
 #   docker compose -f docker-compose.full.yml run --rm init show
 #
@@ -100,10 +101,14 @@ services:
     restart: unless-stopped
 
   boot:
+    # 默认拉取 GHCR 多架构预构建镜像（linux/amd64 + linux/arm64）；加 --build 则从当前源码重建
+    image: ${MUGSUN_BOOT_IMAGE:-ghcr.io/mugsun/mugsun-boot:1.0.0}
+    pull_policy: missing
     build:
       context: .
       dockerfile: docker/full/boot.Dockerfile
-    image: mugsun-full-boot:local
+    # 读首启生成的后端专用密钥文件（只读挂载、0600 属 uid 10001），再以 java 为 PID 1 启动（兼容 GHCR 预构建镜像）
+    entrypoint: ["sh", "-c", ". /secrets/boot.env && exec java $$JAVA_OPTS -jar /app/app.jar"]
     environment:
       SPRING_PROFILES_ACTIVE: prod
       # JVM 默认时区：应用取的当前时间和数据库会话的 now() 都跟它走（PostgreSQL 驱动建连时把会话时区设成 JVM 时区）
@@ -151,14 +156,15 @@ services:
     restart: unless-stopped
 
   pc:
-    # 直接使用 mugsun-pc 仓库的 Dockerfile + docker/nginx（非 root、digest 钉版、CSP、网关 CIDR、
-    # XFF 覆盖）。这里不再维护单独的 nginx 配置。源码钉可复现提交（不跟浮动 main）；
-    # pc 镜像里 pnpm 用 --frozen-lockfile，登录页使用行为验证码（CaptchaDialog），
+    # 默认拉取 GHCR 多架构预构建镜像（linux/amd64 + linux/arm64）；加 --build 则从 mugsun-pc 源码重建
+    # （nginx-unprivileged 非 root、digest 钉版、CSP、网关 CIDR、XFF 覆盖）。
+    # 源码钉可复现提交（不跟浮动 main）；pc 镜像里 pnpm 用 --frozen-lockfile，登录页使用行为验证码，
     # 依赖 npm @mugsun/track-web@1.0.0，无需额外 track 构建上下文。
+    image: ${MUGSUN_PC_IMAGE:-ghcr.io/mugsun/mugsun-pc:1.0.0}
+    pull_policy: missing
     build:
-      context: ${MUGSUN_PC_SRC:-https://github.com/mugsun/mugsun-pc.git#8b123c5db7b75fa48c1c2f2d5f2736d911278df1}
+      context: ${MUGSUN_PC_SRC:-https://github.com/mugsun/mugsun-pc.git#02f3be94974cc62eeff9d77f50258863f222445a}
       dockerfile: Dockerfile
-    image: mugsun-full-pc:local
     environment:
       # 写后端的固定地址，不写名字：Nginx 只在启动时把名字解析一次，那时后端要是没在运行，
       # 查到的是宿主机的 DNS 给的地址，之后的请求一直发到那里，重启管理台才改得过来

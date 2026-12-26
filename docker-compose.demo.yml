@@ -12,7 +12,8 @@
 #   （MUGSUN_DEMO_CSP_PER_IP_PER_MINUTE，默认 30）；没开 demo 时 /api/csp-report 是 404，报告丢失但不影响页面。
 services:
   boot-migrate:
-    image: mugsun-full-boot:local
+    image: ${MUGSUN_BOOT_IMAGE:-ghcr.io/mugsun/mugsun-boot:1.0.0}
+    pull_policy: missing
     build:
       context: .
       dockerfile: docker/full/boot.Dockerfile

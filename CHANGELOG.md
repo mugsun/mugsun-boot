@@ -11,6 +11,8 @@
 ### 变更
 - `Dockerfile` 构建阶段启用 `--platform=$BUILDPLATFORM`、补齐 MIT OCI 标签并
   对齐非 root `uid/gid 10001`；同步 README 预构建镜像用法与生态版本。
+- `docker-compose.full.yml` 指向最新 `mugsun-pc` 提交并默认支持拉取 GHCR
+  预构建镜像（`mugsun-boot:1.0.0` / `mugsun-pc:1.0.0`）。
 
 ## [1.0.0] - 2026-12-26
 
