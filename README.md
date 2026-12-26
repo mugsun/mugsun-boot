@@ -107,6 +107,7 @@ docker compose -f docker-compose.full.yml run --rm init show
 1. 最后一条命令打印首次启动自动生成的管理员口令（Compose 内无任何默认弱口令，口令与 SM2/SM4 密钥均隔离保存在 `0600` 权限的 Docker 卷中）。
 2. 浏览器访问 <http://127.0.0.1:8088>，使用账号 `admin` 登录。默认仅绑定本机回环地址，局域网访问请在启动前设置 `MUGSUN_HTTP_BIND=0.0.0.0`。
 3. 本套命令每周由 [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) 从零验证（含容器冷启动、登录与首条埋点上报）；生产部署请阅读[配置指南](https://docs.mugsun.com/boot/configuration)与[上线安全清单](https://docs.mugsun.com/boot/security-checklist)。
+4. **预构建多架构镜像（`linux/amd64` / `linux/arm64`）**：可直接拉取 `docker pull ghcr.io/mugsun/mugsun-boot:1.0.0`（Kubernetes 生产部署见 [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)，默认即使用 `ghcr.io/mugsun/mugsun-boot:1.0.0`）。
 
 <details>
 <summary><strong>本地源码开发（JDK 21 + Maven 3.9+）与健康探活</strong></summary>
@@ -284,7 +285,7 @@ flowchart LR
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus 管理后台，动态菜单权限与亮暗双主题 |
 | [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central 公共基座（BOM + 零 Spring 工具包 + 16 个 Spring Boot 4 Starter） |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | 自托管浏览器埋点 SDK（`@mugsun/track-web`，行为、Web Vitals、错误与会话回放） |
-| [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.1` | 原生 uni-app x 蒸汽模式五端 UI 组件库（151 个组件 + 9 套场景模板） |
+| [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | 原生 uni-app x 蒸汽模式五端 UI 组件库（151 个组件 + 9 套场景模板） |
 | [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | 双语文档站 [docs.mugsun.com](https://docs.mugsun.com/) 与 `llms.txt` 源码 |
 | [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.0.0` | 11 套 Agent Skills 工程化协作技能包（规划、设计、多库迁移、TDD、巡检与审查） |
 

@@ -12,8 +12,8 @@
 # ============================================================
 
 # ---------- 阶段 1：源码构建 ----------
-# 基础镜像固定 digest（多架构 index；升级时同步更新 tag 与 digest）
-FROM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
+# 基础镜像固定 digest（多架构 index；升级时同步更新 tag 与 digest）；构建阶段在宿主机架构原生编译平台无关 JAR
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
 WORKDIR /build
 
 # mugsun-core 1.0.0 由 Maven Central / 本地 .m2 缓存直接解析，无需同级 mugsun-core/ 源码上下文
@@ -37,9 +37,11 @@ FROM eclipse-temurin:21-jre-jammy@sha256:f04fb34e053148344e83317976114ec3f37e4b8
 
 LABEL org.opencontainers.image.title="mugsun-boot" \
       org.opencontainers.image.description="Mugsun 快速开发平台后端" \
-      org.opencontainers.image.source="https://github.com/mugsun/mugsun-boot"
+      org.opencontainers.image.source="https://github.com/mugsun/mugsun-boot" \
+      org.opencontainers.image.licenses="MIT"
 
-RUN groupadd -r mugsun && useradd -r -g mugsun -d /app mugsun \
+# 固定 uid/gid 10001：与 deploy/k8s/helm/mugsun-boot/values.yaml 安全上下文保持一致
+RUN groupadd -r -g 10001 mugsun && useradd -r -u 10001 -g mugsun -d /app mugsun \
     && mkdir -p /app/logs /var/lib/mugsun/files \
     && chown -R mugsun:mugsun /app /var/lib/mugsun
 

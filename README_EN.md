@@ -107,6 +107,7 @@ docker compose -f docker-compose.full.yml run --rm init show
 1. The last command prints the randomly generated admin password. Zero default passwords are baked in — database credentials, admin password, and SM2/SM4 keys are generated on first boot into isolated `0600` Docker volumes.
 2. Open <http://127.0.0.1:8088> and sign in as `admin`. The console binds to localhost by default; set `MUGSUN_HTTP_BIND=0.0.0.0` before starting to expose it on your LAN.
 3. Verified from scratch every week by [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) (cold boot, sign-in, and first tracked event). For production hardening, see [Configuration](https://docs.mugsun.com/en/boot/configuration) and the [Security Checklist](https://docs.mugsun.com/en/boot/security-checklist).
+4. **Prebuilt Multi-Arch Image (`linux/amd64` / `linux/arm64`)**: Pull directly via `docker pull ghcr.io/mugsun/mugsun-boot:1.0.0` (used by default in the production [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)).
 
 <details>
 <summary><strong>Local Development (JDK 21 + Maven 3.9+) &amp; Health Check</strong></summary>
@@ -284,7 +285,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
 | [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central foundation (BOM + zero-Spring core tool + 16 Spring Boot 4 starters) |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
-| [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.1` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
+| [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
 | [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [docs.mugsun.com](https://docs.mugsun.com/en/) & `llms.txt` source |
 | [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.0.0` | 11 Agent Skills for AI coding workflows (planning, design, SQL migrations, TDD, patrol & review) |
 

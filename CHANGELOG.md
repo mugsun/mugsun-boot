@@ -2,6 +2,16 @@
 
 本文件记录 `mugsun-boot` 的重要变更，格式遵循 Keep a Changelog 与语义化版本。
 
+## [Unreleased]
+
+### 新增
+- 新增 `.github/workflows/publish-image.yml` 多架构（`amd64`/`arm64`）
+  GHCR 镜像发布与 Sigstore OIDC 溯源证明工作流。
+
+### 变更
+- `Dockerfile` 构建阶段启用 `--platform=$BUILDPLATFORM`、补齐 MIT OCI 标签并
+  对齐非 root `uid/gid 10001`；同步 README 预构建镜像用法与生态版本。
+
 ## [1.0.0] - 2026-12-26
 
 ### 新增

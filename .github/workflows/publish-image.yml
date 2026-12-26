@@ -1,0 +1,127 @@
+name: publish-image
+
+# 多架构构建并推送 ghcr.io/mugsun/mugsun-boot（linux/amd64, linux/arm64）并签发 Sigstore OIDC 溯源证明。
+# 触发：GitHub Release 发布、推送 v* 标签或手动 workflow_dispatch。
+on:
+  release:
+    types: [published]
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image version tag (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# 顶层仅 contents: read（check-workflows 约束）；推包与 OIDC 证明在 job 级按需放开
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build, push & attest GHCR image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      # 根目录 Dockerfile 约定上下文为仓库上一级目录、仓库目录名为 mugsun-boot（兼容 mugsun-pc compose）
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: mugsun-boot
+          persist-credentials: false
+
+      - name: Resolve image tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            raw="${INPUT_TAG:-1.0.0}"
+          elif [ "${EVENT_NAME}" = "release" ]; then
+            raw="${RELEASE_TAG}"
+          else
+            raw="${REF_NAME}"
+          fi
+          ver="${raw#v}"
+          if ! [[ "${ver}" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid image tag: ${ver}" >&2
+            exit 1
+          fi
+          is_stable="false"
+          if [[ "${ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "${RELEASE_PRERELEASE}" != "true" ]; then
+            is_stable="true"
+          fi
+          {
+            echo "tag=${ver}"
+            echo "is_stable=${is_stable}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/mugsun/mugsun-boot
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ steps.resolve.outputs.tag }}
+            type=raw,value=latest,enable=${{ steps.resolve.outputs.is_stable == 'true' }}
+            type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.title=mugsun-boot
+            org.opencontainers.image.description=Mugsun 快速开发平台后端
+            org.opencontainers.image.url=https://github.com/mugsun/mugsun-boot
+            org.opencontainers.image.source=https://github.com/mugsun/mugsun-boot
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ steps.resolve.outputs.tag }}
+
+      - name: Build and push multi-arch image
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: mugsun-boot/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attest build provenance (Sigstore OIDC)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/mugsun/mugsun-boot
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
