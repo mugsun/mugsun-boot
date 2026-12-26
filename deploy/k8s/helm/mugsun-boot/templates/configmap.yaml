@@ -1,0 +1,64 @@
+{{- if not (has .Values.logging.format (list "json" "plain" "ecs" "logstash")) -}}
+{{- fail (printf "logging.format 仅支持 json、plain、ecs 或 logstash，当前值为 %q" .Values.logging.format) -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mugsun-boot.fullname" . }}-config
+  labels:
+    {{- include "mugsun-boot.labels" . | nindent 4 }}
+data:
+  TZ: {{ .Values.timezone | quote }}
+  SPRING_PROFILES_ACTIVE: {{ .Values.springProfilesActive | quote }}
+  JAVA_OPTS: {{ .Values.javaOpts | quote }}
+  SERVER_PORT: {{ .Values.app.port | quote }}
+  # readOnlyRootFilesystem: true 下保证应用临时密钥或缓存目录可写
+  MUGSUN_HOME: "/tmp/.mugsun"
+
+  # 数据库与 Redis 非敏感连接地址（账号/口令由 Secret 注入）
+  JDBC_URL: {{ .Values.external.jdbcUrl | quote }}
+  TRACK_JDBC_URL: {{ .Values.external.trackJdbcUrl | quote }}
+  REDIS_HOST: {{ .Values.external.redisHost | quote }}
+  REDIS_PORT: {{ .Values.external.redisPort | quote }}
+  REDIS_DB: {{ .Values.external.redisDb | quote }}
+
+  # 前端地址、附件存储、反向代理信任网段与安全开关
+  MUGSUN_FRONT_URL: {{ .Values.app.frontUrl | quote }}
+  FILE_DOMAIN: {{ .Values.app.fileDomain | quote }}
+  FILE_STORAGE_PATH: {{ .Values.app.fileStoragePath | quote }}
+  MUGSUN_OPENAPI_TRUSTED_PROXIES: {{ .Values.app.trustedProxies | quote }}
+  MUGSUN_GM_ENABLED: {{ .Values.app.gmEnabled | quote }}
+  MUGSUN_STRICT_KEYS: {{ .Values.app.strictKeys | quote }}
+  MUGSUN_XSS_ENABLED: {{ .Values.app.xssEnabled | quote }}
+  MUGSUN_XSS_MODE: {{ .Values.app.xssMode | quote }}
+  MUGSUN_SOCIAL_ENABLED: {{ .Values.app.socialEnabled | quote }}
+
+  # 邮件、短信与调度非敏感元数据
+  SMTP_HOST: {{ .Values.app.smtpHost | quote }}
+  SMTP_PORT: {{ .Values.app.smtpPort | quote }}
+  SMS_SUPPLIER: {{ .Values.app.smsSupplier | quote }}
+  SMS_SIGNATURE: {{ .Values.app.smsSignature | quote }}
+  SMS_TEMPLATE_ID: {{ .Values.app.smsTemplateId | quote }}
+  POWERJOB_ENABLED: {{ .Values.app.powerjobEnabled | quote }}
+  POWERJOB_SERVER: {{ .Values.app.powerjobServer | quote }}
+  POWERJOB_APP_NAME: {{ .Values.app.powerjobAppName | quote }}
+
+  # 可选业务模块总开关
+  MUGSUN_GIS_ENABLED: {{ .Values.modules.gis.enabled | quote }}
+  MUGSUN_TRACK_ENABLED: {{ .Values.modules.track.enabled | quote }}
+  MUGSUN_TRACK_FLYWAY_ENABLED: {{ .Values.modules.track.flywayEnabled | quote }}
+  MUGSUN_AI_ENABLED: {{ .Values.modules.ai.enabled | quote }}
+
+  # 日志格式与落盘目录
+  MUGSUN_LOG_FORMAT: {{ .Values.logging.format | quote }}
+  LOGGING_FILE_PATH: {{ .Values.logging.filePath | quote }}
+
+  # OpenTelemetry OTLP 链路追踪开关与端点（兼容 mugsun-starter-trace 与通用环境变量）
+  MUGSUN_OTLP_ENABLED: {{ .Values.tracing.otlp.enabled | quote }}
+  MUGSUN_OTLP_ENDPOINT: {{ .Values.tracing.otlp.endpoint | quote }}
+  MUGSUN_TRACE_OTLP_ENABLED: {{ .Values.tracing.otlp.enabled | quote }}
+  MUGSUN_TRACE_OTLP_ENDPOINT: {{ .Values.tracing.otlp.endpoint | quote }}
+  MUGSUN_TRACE_OTLP_SERVICE_NAME: {{ .Values.tracing.otlp.serviceName | quote }}
+  {{- range $key, $val := .Values.extraConfigMapData }}
+  {{ $key }}: {{ $val | quote }}
+  {{- end }}

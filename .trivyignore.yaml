@@ -1,0 +1,10 @@
+# Scoped Trivy misconfiguration waivers (NEVER disable globally; every waiver requires an explicit file path + justification)
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - docker/postgres/Dockerfile
+    statement: "Official postgres/postgis entrypoint requires root to fix PGDATA ownership and drops privileges via gosu postgres."
+  - id: DS-0002
+    paths:
+      - docker/full/init.Dockerfile
+    statement: "One-shot secrets init container must chown isolated secret volumes to boot(10001)/postgres(999)/redis(999) and exits immediately."

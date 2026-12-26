@@ -1,0 +1,142 @@
+# Mugsun Boot 全栈可观测性编排（Prometheus + Grafana + Tempo + Loki + Alloy）
+#
+# 安全约定（无弱口令默认值）：
+#   启动前必须导出 MUGSUN_GRAFANA_PASSWORD（至少 12 位强口令）；缺省将直接拒绝启动。
+#   全部端口默认仅绑定 127.0.0.1，如需局域网访问请显式设置 MUGSUN_OBS_BIND=0.0.0.0。
+#
+# 本地开发快速启动（在 mugsun-boot 仓库根目录执行）：
+#   export MUGSUN_GRAFANA_PASSWORD='<请设置强口令>'
+#   docker compose -f deploy/observability/docker-compose.observability.yml up -d
+#
+# 与 mugsun-boot（宿主机运行）联调：
+#   - 指标：Prometheus 默认通过 host.docker.internal:8080 抓取 /actuator/prometheus
+#   - 链路：启动 boot 时设置 MUGSUN_OTLP_ENABLED=true MUGSUN_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces
+#   - 日志：启动 boot 时设置 MUGSUN_LOG_FORMAT=json，Alloy 自动采集 ../../logs/*.log 推送至 Loki
+name: mugsun-boot-observability
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    environment:
+      TZ: ${MUGSUN_TZ:-Asia/Shanghai}
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=${MUGSUN_PROMETHEUS_RETENTION:-15d}"
+      - "--web.enable-lifecycle"
+      - "--web.enable-remote-write-receiver"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./mugsun-boot-alerts.yml:/etc/prometheus/rules/mugsun-boot-alerts.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${MUGSUN_OBS_BIND:-127.0.0.1}:${MUGSUN_PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9090/-/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:2.7.2
+    environment:
+      TZ: ${MUGSUN_TZ:-Asia/Shanghai}
+    command:
+      - "-config.file=/etc/tempo/tempo.yml"
+    volumes:
+      - ./tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "${MUGSUN_OBS_BIND:-127.0.0.1}:${MUGSUN_TEMPO_HTTP_PORT:-3200}:3200"
+      - "${MUGSUN_OBS_BIND:-127.0.0.1}:${MUGSUN_OTLP_GRPC_PORT:-4317}:4317"
+      - "${MUGSUN_OBS_BIND:-127.0.0.1}:${MUGSUN_OTLP_HTTP_PORT:-4318}:4318"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3200/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.4.2
+    environment:
+      TZ: ${MUGSUN_TZ:-Asia/Shanghai}
+    command:
+      - "-config.file=/etc/loki/loki.yml"
+    volumes:
+      - ./loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    ports:
+      - "${MUGSUN_OBS_BIND:-127.0.0.1}:${MUGSUN_LOKI_PORT:-3100}:3100"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3100/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:v1.7.5
+    environment:
+      TZ: ${MUGSUN_TZ:-Asia/Shanghai}
+    command:
+      - "run"
+      - "--server.http.listen-addr=0.0.0.0:12345"
+      - "--storage.path=/var/lib/alloy/data"
+      - "/etc/alloy/config.alloy"
+    volumes:
+      - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - ${MUGSUN_LOG_DIR:-../../logs}:/var/log/mugsun:ro
+      - alloy-data:/var/lib/alloy/data
+    ports:
+      - "${MUGSUN_OBS_BIND:-127.0.0.1}:${MUGSUN_ALLOY_PORT:-12345}:12345"
+    depends_on:
+      loki:
+        condition: service_healthy
+    stop_grace_period: 20s
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      TZ: ${MUGSUN_TZ:-Asia/Shanghai}
+      GF_SECURITY_ADMIN_USER: ${MUGSUN_GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${MUGSUN_GRAFANA_PASSWORD:?请设置 MUGSUN_GRAFANA_PASSWORD（禁止空值或弱口令）}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_FEATURE_TOGGLES_ENABLE: "traceqlEditor"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${MUGSUN_OBS_BIND:-127.0.0.1}:${MUGSUN_GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  tempo-data:
+  loki-data:
+  alloy-data:
+  grafana-data:

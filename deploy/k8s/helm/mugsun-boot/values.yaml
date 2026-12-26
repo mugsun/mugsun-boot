@@ -1,0 +1,253 @@
+# Mugsun Boot Kubernetes / Helm 生产部署默认值。
+# 严禁在本文件写入任何明文口令或密钥：请先创建 Kubernetes Secret，再通过
+# secrets.existingSecret（整包注入）或 secrets.secretEnv（按 key 映射）引用。
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/mugsun/mugsun-boot
+  # 留空默认使用 Chart.yaml 的 appVersion（"1.0.0"）
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# 运行时基础设置
+timezone: "Asia/Shanghai"
+springProfilesActive: "prod"
+javaOpts: "-XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"
+terminationGracePeriodSeconds: 40
+
+# 滚动发布策略（零停机：至少保留现有全部副本，先起新副本就绪后再逐个淘汰旧副本）
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+
+# 服务端口与业务配置（对应 application.yml / application-prod.yml）
+app:
+  port: 8080
+  # 管理端公网入口 origin（禁止写死内网端口）
+  frontUrl: "https://mugsun.example.com"
+  # 附件访问域名前缀
+  fileDomain: "https://mugsun.example.com/api/file/"
+  # 本地附件落盘目录（配合 persistence.files 可写卷挂载）
+  fileStoragePath: "/var/lib/mugsun/files/"
+  # 可信反向代理 CIDR（逗号分隔）。默认留空 = 不采信任何 X-Forwarded-For。
+  # 经 Ingress/LB 部署时，请仅填写 Ingress 控制器实际网段的精确 CIDR（如 "10.1.0.0/16"），
+  # 切勿填写 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16 整段私网，防止内网主机伪造 XFF。
+  trustedProxies: ""
+  # 安全与国密配置（prod 强制 strict-keys=true；密钥一律由 Secret 注入）
+  gmEnabled: true
+  strictKeys: true
+  xssEnabled: false
+  xssMode: "clean"
+  socialEnabled: true
+  # 邮件与短信非密钥元数据（SMTP_USERNAME/SMTP_PASSWORD/SMS_AK/SMS_SK 由 Secret 注入）
+  smtpHost: "smtp.invalid"
+  smtpPort: "465"
+  smsSupplier: "alibaba"
+  smsSignature: "unset"
+  smsTemplateId: "unset"
+  # PowerJob Worker（默认关闭，按需开启）
+  powerjobEnabled: false
+  powerjobServer: ""
+  powerjobAppName: "mugsun"
+
+# 可选业务模块总开关（仅接受 true / false，空值或非法值将触发 ModuleSwitch 启动拒绝）
+modules:
+  gis:
+    enabled: true
+  track:
+    enabled: true
+    flywayEnabled: true
+  ai:
+    enabled: true
+
+# 日志配置（容器环境默认输出 ECS JSON 结构化日志，便于 Loki / Alloy 采集与 traceId 关联）
+logging:
+  # 可选值：json | plain
+  format: "json"
+  filePath: "/app/logs"
+
+# OpenTelemetry OTLP 链路追踪导出（默认关闭，开启后将 Span 通过 OTLP HTTP 发往 Tempo / OTel Collector）
+tracing:
+  otlp:
+    enabled: false
+    endpoint: "http://tempo.observability.svc.cluster.local:4318/v1/traces"
+    serviceName: "mugsun-boot"
+
+# 外部基础设施地址（生产建议使用托管高可用 PostgreSQL/MySQL/国产库 与 Redis 集群）
+external:
+  jdbcUrl: "jdbc:postgresql://postgres.infra.svc.cluster.local:5432/mugsun"
+  trackJdbcUrl: "jdbc:postgresql://postgres.infra.svc.cluster.local:5432/mugsun_track"
+  redisHost: "redis.infra.svc.cluster.local"
+  redisPort: "6379"
+  redisDb: "3"
+
+# 密钥引用（零明文）：必须预先创建 Kubernetes Secret，典型包含以下键：
+#   数据库：JDBC_USERNAME, JDBC_PASSWORD, TRACK_JDBC_USERNAME, TRACK_JDBC_PASSWORD
+#   Redis：REDIS_PASSWORD
+#   国密与安全：MUGSUN_SM4_KEY, MUGSUN_SM4_INDEX_KEY, MUGSUN_API_KEY,
+#               MUGSUN_SM2_PRIVATE_KEY, MUGSUN_SM2_PUBLIC_KEY,
+#               MUGSUN_SIGN_PRIVATE_KEY, MUGSUN_SIGN_PUBLIC_KEY,
+#               MUGSUN_FILE_SIGN_SECRET, MUGSUN_INIT_PASSWORD
+#   第三方通道（按需）：SMTP_USERNAME, SMTP_PASSWORD, SMS_AK, SMS_SK
+secrets:
+  existingSecret: "mugsun-boot-secrets"
+  # 可选按 key 细粒度映射（适合外部 Vault / ExternalSecrets 拆分为多个 Secret 时使用）：
+  # secretEnv:
+  #   JDBC_PASSWORD:
+  #     name: "mugsun-db-secret"
+  #     key: "password"
+  #     optional: false
+  secretEnv: {}
+  # 可选额外 envFrom Secret 列表
+  extraExistingSecrets: []
+
+# 额外注入的 ConfigMap 键值与容器环境变量
+extraConfigMapData: {}
+extraEnv: []
+
+serviceAccount:
+  create: true
+  # 最小权限原则：应用不调用 Kubernetes API，默认禁止挂载 ServiceAccount Token
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+# 安全加固（与 Dockerfile 固定 uid/gid 10001 一致）
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+# readOnlyRootFilesystem: true 所需的可写挂载目录
+persistence:
+  tmp:
+    sizeLimit: 256Mi
+  logs:
+    # 可选：emptyDir（默认，配合 stdout JSON 采集）| pvc（需落盘留存或审计归档）
+    type: emptyDir
+    sizeLimit: 2Gi
+    existingClaim: ""
+  files:
+    # 可选：emptyDir（使用云 OSS / MinIO / RustFS 时）| pvc（使用本地文件存储时，多副本需 RWX 卷）
+    type: emptyDir
+    sizeLimit: 5Gi
+    existingClaim: ""
+
+# 探针配置（对应 Spring Boot Actuator 存活/就绪探针端点）
+probes:
+  startup:
+    enabled: true
+    path: /actuator/health/liveness
+    initialDelaySeconds: 15
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+  liveness:
+    path: /actuator/health/liveness
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 4
+  readiness:
+    path: /actuator/health/readiness
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# 优雅下线前置等待：给 kube-proxy / Ingress 留出摘除 Endpoint 的传播窗口
+lifecycle:
+  preStopSleepSeconds: 5
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 768Mi
+  limits:
+    cpu: "2"
+    memory: 1536Mi
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: true
+  className: nginx
+  host: mugsun.example.com
+  path: /
+  pathType: Prefix
+  # TLS 证书 Secret 名称（生产建议通过 cert-manager 签发后填入）
+  tlsSecretName: ""
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "32m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+  # 如需改用 maxUnavailable，可将 minAvailable 置空并配置 maxUnavailable
+  maxUnavailable: ""
+
+# Prometheus Operator ServiceMonitor（集群安装 kube-prometheus-stack 后将 enabled 改为 true）
+serviceMonitor:
+  enabled: false
+  namespace: ""
+  interval: 15s
+  scrapeTimeout: 10s
+  path: /actuator/prometheus
+  scheme: http
+  labels: {}
+  # /actuator/prometheus 受 ActuatorAuthFilter 门控；生产请创建含监控令牌的 Secret 并在此引用
+  bearerTokenSecret:
+    name: ""
+    key: "token"
+  relabelings: []
+  metricRelabelings: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

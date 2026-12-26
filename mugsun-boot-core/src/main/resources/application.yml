@@ -1,0 +1,302 @@
+server:
+  port: 8080
+  tomcat:
+    # 超限上传被拒后剩余请求体超默认 2MB 会断连(spring-boot#41581)，32MB 覆盖 21MB 请求上限
+    max-swallow-size: 32MB
+  # 优雅停机：停接新请求、等待在途请求处理完毕，滚动发布/重启不硬砍在途请求
+  shutdown: graceful
+spring:
+  application:
+    name: mugsun-boot
+  # 本地密钥/验证码回显：把 config/application-local.yml.example 复制为 application-local.yml（gitignore）
+  config:
+    import:
+      # 可选模块自带配置（jar 不在 classpath 时 optional 静默跳过）
+      - optional:classpath:mugsun-module-track.yml
+      - optional:classpath:mugsun-module-gis.yml
+      - optional:classpath:mugsun-module-ai.yml
+      # 本地覆盖必须排在最后：import 列表后者覆盖前者，排在模块前会被模块默认值（如 track 数据源 URL）静默盖掉
+      - optional:file:./config/application-local.yml
+  lifecycle:
+    # 优雅停机在途请求最长等待
+    timeout-per-shutdown-phase: 20s
+  threads:
+    virtual:
+      enabled: true
+  servlet:
+    multipart:
+      # 附件与 G101 sourcemap 上限都是 20MB：容器在流式阶段截断，超限由 UploadSizeExceptionAdvice 给 400
+      max-file-size: 20MB
+      max-request-size: 21MB
+  task:
+    scheduling:
+      pool:
+        # 调度线程池显式扩容：多调度任务（通知重试/日志清理）互不饿死
+        size: 2
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    baseline-version: 0
+    placeholder-replacement: false
+  data:
+    redis:
+      # 本机已有 Redis 占 6379 时：导出 MUGSUN_REDIS_PORT（compose 映射端口同一变量）
+      host: ${MUGSUN_REDIS_HOST:localhost}
+      # port / database 对 JetCache EPP 可选：未配时合成 uri 默认 6379 / 0；此处显式给本机缺省
+      port: ${MUGSUN_REDIS_PORT:6379}
+      # 本地编排（docker-compose.yml）Redis 已开 requirepass：连它时导出同名 MUGSUN_REDIS_PASSWORD；无口令本地 Redis 留空即可（prod profile 由 REDIS_PASSWORD 注入覆盖）
+      password: ${MUGSUN_REDIS_PASSWORD:}
+      database: 3
+      timeout: 3000ms
+  mail:
+    host: smtp.example.com
+    port: 465
+    username: placeholder@example.com
+    password: placeholder
+    properties:
+      mail.smtp.connectiontimeout: 3000
+      mail.smtp.timeout: 3000
+      mail.smtp.writetimeout: 3000
+management:
+  endpoint:
+    health:
+      # 显式开启存活/就绪探针，非 K8s 容器/单机部署也可统一校验 /actuator/health/liveness|readiness
+      probes:
+        enabled: true
+  # 邮件为尽力而为通道：默认关闭 mail 健康指标，避免占位/未配真实 SMTP 时 /actuator/health 聚合恒 503（配真实 SMTP 后可开启）
+  health:
+    mail:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        # prometheus/metrics 由 ActuatorAuthFilter 门控（登录 + sys:monitor:list）；health/info 保持公开
+        include: health,info,metrics,prometheus
+  # Boot 3.5 起 management.defaults.metrics.export.enabled 默认视为 false，Prometheus 注册表须显式开启
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+# API 文档缺省关（fail-closed）：忘加 profile 直跑 jar 不再公开接口定义；本地开发走 dev profile 打开（application-dev.yml），
+# 本机个性化覆盖走 ./config/application-local.yml（导入排最后，可再打开）；生产误开由 ProdHardeningGuard 拒绝启动，prod profile 同样关
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+# 日志收口 logback-spring.xml：控制台/文件级别段均注入 traceId（TraceIdFilter 写 MDC）；
+# 默认落盘 ./logs（logging.file.path 可覆盖），按天+100MB 双滚动，error 单独成文件保留 90 天
+sa-token:
+  token-name: Authorization
+  # access 短时效量级（2 小时）：续期靠 /auth/refresh 轮换发新对，不再签发 30 天长效单 token
+  timeout: 7200
+  # 无操作活跃超时（30 分钟）：auto-renew 使每次鉴权请求刷新活跃时间，静默超时即失效（签发时 SaLoginParameter 同口径显式写入）
+  activity-timeout: 1800
+  auto-renew: true
+  # 令牌只从请求头读：关 Cookie 与请求体通道，防 cookie/body 注入冒用（本工程无 cookie 登录态消费者）
+  is-read-cookie: false
+  is-read-body: false
+  token-style: uuid
+  is-log: false
+  # 并发登录控制：允许同账号多端在线（is-concurrent），各端独立 token（is-share=false，方可按 token 踢单端），单账号最大并发终端数
+  is-concurrent: true
+  is-share: false
+  max-login-count: 12
+mybatis-flex:
+  datasource:
+    primary:
+      type: hikari
+      # 本机已有 PG 占 5432 时：导出 MUGSUN_DB_PORT（compose 映射端口同一变量）；整条 URL 可用 MUGSUN_DB_URL 覆盖
+      url: ${MUGSUN_DB_URL:jdbc:postgresql://${MUGSUN_DB_HOST:localhost}:${MUGSUN_DB_PORT:5432}/${MUGSUN_DB_NAME:mugsun}}
+      username: ${MUGSUN_DB_USERNAME:mugsun}
+      password: ${MUGSUN_DB_PASSWORD:mugsun}
+      connection-timeout: 15000
+      maximum-pool-size: 20
+      minimum-idle: 5
+      leak-detection-threshold: 30000
+  default-datasource-key: primary
+  global-config:
+    print-banner: false
+    tenant-column: tenant_id
+jetcache:
+  statIntervalMinutes: 1
+  areaInCacheName: false
+  local:
+    default:
+      type: linkedhashmap
+      keyConvertor: bean:tenantKeyConvertor
+      limit: 500
+      expireAfterWriteInMillis: 3600000
+  remote:
+    default:
+      type: redis.lettuce
+      keyConvertor: bean:tenantKeyConvertor
+      valueEncoder: bean:jsonValueEncoder
+      valueDecoder: bean:jsonValueDecoder
+      # syncLocal 多机失效广播频道；为空时 JetCache 不装配 BroadcastManager
+      broadcastChannel: mugsun
+      # 无口令缺省；有 spring.data.redis.password 时由 JetCacheRedisUriEnvironmentPostProcessor 覆盖为编码 uri
+      # 覆盖整个 jetcache.remote.default 时须同级保留 type（空 map 会冲掉继承的 type，见 FAQ）；channel 也须一并保留
+      # 显式 jetcache.remote.default.uri（命令行/环境变量）不会被 EPP 覆盖，但须百分号编码且与 spring.data.redis 一致
+      uri: redis://${MUGSUN_REDIS_HOST:localhost}:${MUGSUN_REDIS_PORT:6379}/3
+dromara:
+  x-file-storage:
+    default-platform: local-plus-1
+    local-plus:
+      - platform: local-plus-1
+        enable-storage: true
+        enable-access: true
+        domain: http://127.0.0.1:8080/file/
+        base-path: mugsun/
+        path-patterns: /file/**
+        storage-path: /tmp/mugsun-files/
+sms:
+  config-type: yaml
+  blends:
+    default:
+      supplier: alibaba
+      access-key-id: placeholder
+      access-key-secret: placeholder
+      signature: mugsun
+      template-id: SMS_000000
+powerjob:
+  worker:
+    enabled: false
+    app-name: mugsun
+    server-address: 127.0.0.1:7700
+    protocol: http
+    store-strategy: disk
+    port: 27777
+liteflow:
+  rule-source: flow/*.el.xml
+mugsun:
+  file:
+    local-access:
+      # 本地存储直出 /file/**：公开前缀匿名可取，其余对象须带短时签名（授权下载接口签发）
+      url-prefix: /file/
+      public-prefixes:
+        - mugsun/public/
+      # HMAC 密钥，多实例必须配置为同一值（≥32 字符）；留空则启动随机生成（仅单实例开发）
+      sign-secret: ${MUGSUN_FILE_SIGN_SECRET:}
+      expire-seconds: 300
+  oss:
+    outbound:
+      # 对象存储连通性探测（/system/oss/probe）SSRF 白名单；默认空 = 拒绝内网/回环/元数据地址。
+      # 内网自建 MinIO/RustFS 可在此登记主机名或 *.example.com；云元数据地址始终阻断
+      allow-hosts: []
+  openapi:
+    # 可信反向代理（CIDR 列表，逗号分隔，如 10.0.0.0/8,::1/128）。默认空：只用 remoteAddr，忽略 X-Forwarded-For。
+    # 仅当 remoteAddr 落在此列表内时，才从 X-Forwarded-For 右往左取第一个不在列表内的地址作为客户端 IP。
+    trusted-proxies: ${MUGSUN_OPENAPI_TRUSTED_PROXIES:}
+  ai:
+    outbound:
+      # AI 出站（知识库抓取 / 渠道 Webhook / MCP 远程）SSRF 白名单；默认空 = 一律拒绝内网/回环/元数据地址。
+      # 支持精确主机与 *.example.com 通配；命中即放行内网地址，如本地 Ollama：[localhost, ollama.internal]
+      allow-hosts: []
+    sql:
+      # 问数和 AI 应用数据库节点的查询里，函数只放行内置清单（聚合、窗口、数学、字符串、日期、类型转换）。
+      # 数据库自己的函数不在清单里时在这里追加，如 [to_days, my_fn]；追加前要确认它不读表、不执行 SQL。
+      # 会执行别的查询、读写文件、改配置、睡眠的函数（query_to_xml、pg_ 开头的等）写了也不生效
+      extra-functions: []
+  web:
+    # 管理端 origin；e2e :3007 / 反代域名设 MUGSUN_FRONT_URL，禁止代码写死端口
+    front-url: ${MUGSUN_FRONT_URL:http://localhost:3006}
+  security:
+    xss:
+      # 全局入站 XSS 防护开关（默认关闭以保持普通文本原样落库；合规要求统一拦截时置为 true）
+      enabled: ${MUGSUN_XSS_ENABLED:false}
+      # 模式：CLEAN（清理危险脚本）/ ESCAPE（HTML 转义）/ REJECT（拒绝并返回 400）
+      mode: ${MUGSUN_XSS_MODE:clean}
+  captcha:
+    enabled: true            # 全局开关，false = 所有场景都不要验证码；与租户开关(sys_tenant.captcha_enabled)取 AND
+    # 租户未单独设置时启用的题型（服务端随机选一种）：SLIDER | ROTATE | WORD_CLICK | ICON_CLICK | JIGSAW，不区分大小写。
+    # 默认五种全开、随机出题；ROTATE / ICON_CLICK 只能部分抵御自动求解，不要单独启用。非法值（含已移除的 IMAGE）启动失败
+    default-types: SLIDER,WORD_CLICK,ROTATE,ICON_CLICK,JIGSAW
+    store: redis             # redis | memory（memory 仅单机/开发，prod profile 启动即失败）
+    show-code: false         # 双因子登录验证码回显，仅 dev profile 开启（生产开启=防爆破体系架空）
+    slider:
+      width: 320             # 底图原始尺寸（前端按显示宽度缩放，answer.x 按 width/bgDisplayWidth 换算）
+      height: 180
+      piece-size: 46
+      expire-seconds: 120    # 挑战有效期
+      token-expire-seconds: 120
+      tolerance-px: 6        # 落点/轨迹位移容差（底图原始像素）
+      min-duration-ms: 300   # 服务端计时下限（签发→校验）与指针模式客户端时长下限
+      max-duration-ms: 15000
+      min-track-points: 8
+      max-track-points: 400
+      keyboard-min-duration-ms: 600
+      keyboard-min-key-presses: 3
+      keyboard-max-key-presses: 300
+      keyboard-step-px: 4    # 键盘模式每次按键移动的原始像素，challenge 下发 keyboardStep
+      decoy-count: 2         # 假缺口数（与真缺口同轮廓），0–3
+      bind-ip: false         # token 强制绑定 IP 哈希（默认只记录）
+      bind-ua: false         # prod 为 true
+    rotate:
+      # piece-size / tolerance-deg / keyboard-step / min-angle 见 CaptchaProperties.Rotate
+      hole-offset-px: 0      # 挖孔相对取圆中心的随机偏移上限（px）；0=关闭；实测 0–15 仍未把 NCC 压到 <20%
+    click:
+      # count / decoys / min-radius-px 等见 CaptchaProperties.Click
+      # ICON_CLICK 每题 seeded 网格形变强度（相对短边）；0=关；钳 [0,0.35]
+      seed-warp-strength: 0.14
+    background:
+      dir: classpath:captcha/bg/   # 或 file:/opt/mugsun/captcha-bg/；jpg/png，推荐 640×360，为空时纯色占位
+      rotate: random               # random | round-robin
+      reload-seconds: 600          # 目录重扫间隔，0=仅启动加载
+      placeholder-color: "#E6F4FF"
+    rate-limit:
+      challenge-per-minute: 30     # 单 IP 每分钟取挑战
+      global-challenge-per-second: 200   # 全局每秒上限（redis 跨节点；memory 单节点）
+      verify-fail-max: 5           # 指针模式窗口内失败上限
+      keyboard-fail-max: 3         # 键盘模式（更严）
+      keyboard-verify-per-minute: 6
+      fail-window-seconds: 600
+      lock-seconds: 600
+      sms-phone-per-day: 10        # 发送短信：单手机号每天
+      sms-ip-per-hour: 20          # 发送短信：单 IP 每小时
+      sms-phone-per-minute: 5      # 发送短信短窗口：单手机号每分钟（含无 token 请求，自动恢复）
+      sms-ip-per-minute: 30        # 发送短信短窗口：单 IP 每分钟
+  sms:
+    show-code: false         # 短信验证码回显仅 dev profile 开启（生产开启=未认证接管任意账号）
+  crypto:
+    gm-enabled: ${MUGSUN_GM_ENABLED:true}          # 国密总开关（传输 SM2 / 摘要 SM3 一处切）
+    sm4-key: ${MUGSUN_SM4_KEY:}                     # SM4 字段加密密钥（生产必须环境变量注入，缺省拒绝启动明文提示）
+    sm4-index-key: ${MUGSUN_SM4_INDEX_KEY:}         # HMAC-SM3 盲索引独立密钥（须与 MUGSUN_SM4_KEY 不同；未配时由主密钥域分隔 HKDF 派生）
+    api-key: ${MUGSUN_API_KEY:}                     # 接口传输 SM4-GCM 密钥（可选）：没配自动生成到 ${MUGSUN_HOME:~/.mugsun}/api-transport.key
+    strict-keys: ${MUGSUN_STRICT_KEYS:false}        # 生产 true：SM4 字段/SM2 传输密钥缺失即拒绝启动
+    sm2-private-key: ${MUGSUN_SM2_PRIVATE_KEY:}     # SM2 传输私钥 hex（留空则启动生成并告警）
+    sm2-public-key: ${MUGSUN_SM2_PUBLIC_KEY:}       # SM2 传输公钥 hex（04+128）
+    sign-private-key: ${MUGSUN_SIGN_PRIVATE_KEY:}   # 审计签名 SM2 私钥（可选）：没配自动生成到 audit-sign-sm2.key，与接口密钥分文件
+    sign-public-key: ${MUGSUN_SIGN_PUBLIC_KEY:}     # 审计签名 SM2 公钥
+  lock:
+    key-prefix: "mugsun:"    # 锁在 Redis 里的键前缀，和本工程其它 Redis 键一样以 mugsun: 开头；改它要先停掉所有实例
+  serial-number:
+    provider: redis          # redis 自增（默认）/ db 行锁
+  websocket:
+    sender-type: redis       # 推送扇出：local=单机直发（仅本地调试）/ redis=集群经 Redis Pub/Sub 扇出
+  social:
+    enabled: ${MUGSUN_SOCIAL_ENABLED:true}
+    # mock 社交来源仅 dev profile 配置（身份固定=后门，主配置绝不携带）
+    mock-enabled: ${MUGSUN_SOCIAL_MOCK:false}
+  ip2region:
+    # 离线 IP 归属地（登录日志 login_location 列）：缺省关闭。
+    # xdb 数据文件（约 11MB）不入库——官方仅经 GitHub 仓库 data/ 分发且不定期更新，
+    # 开启步骤：下载 https://github.com/lionsoul2014/ip2region/raw/master/data/ip2region_v4.xdb
+    # 至服务器本地目录，xdb-path 指向该文件后 enabled=true。
+    enabled: ${MUGSUN_IP2REGION_ENABLED:false}
+    xdb-path: ${MUGSUN_IP2REGION_XDB_PATH:}
+  auth:
+    totp:
+      issuer: ${MUGSUN_TOTP_ISSUER:Mugsun}
+  log:
+    # 控制台日志输出格式：plain（开发可读文本）| json（Boot 4 原生 ECS JSON，零 Jackson 2 依赖）
+    format: ${MUGSUN_LOG_FORMAT:plain}
+  trace:
+    enabled: ${MUGSUN_TRACE_ENABLED:true}
+    sampled: ${MUGSUN_TRACE_SAMPLED:true}
+    otlp:
+      # 开启后将 HTTP 与 @Async 虚拟线程 span 经 OTLP HTTP 导出至 Tempo / OTel Collector
+      enabled: ${MUGSUN_OTLP_ENABLED:false}
+      endpoint: ${MUGSUN_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+      timeout: ${MUGSUN_OTLP_TIMEOUT:10s}

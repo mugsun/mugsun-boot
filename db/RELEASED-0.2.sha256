@@ -1,0 +1,3 @@
+# 已发布的 Flyway 迁移（sha256  路径）。登记在这里的文件不可修改；发版时追加本版新增的迁移，清单只能追加。
+# 1.0.0 正式发布后将主库六方言与埋点库两方言基线登记进来：
+#   scripts/check-released-migrations.sh --print <文件...> >> db/RELEASED-0.2.sha256

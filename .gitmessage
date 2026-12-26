@@ -1,0 +1,8 @@
+# <type>(<scope>): <主题，50 字内，陈述本次改动>
+#
+# 正文（可选，3 行内）：为何改、影响范围、迁移步骤
+#
+# 脚注（可选）：BREAKING CHANGE: ... / Closes #123
+#
+# type: feat fix perf refactor docs test build ci chore revert
+# 规范详见 .github/COMMIT_CONVENTION.md

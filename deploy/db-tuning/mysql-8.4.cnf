@@ -1,0 +1,33 @@
+# MUGSUN 生产级 MySQL 8.4 InnoDB 调优参数模板（基准机：16 vCPU / 62 GiB RAM / SSD）
+[mysqld]
+character-set-server = utf8mb4
+collation-server = utf8mb4_unicode_ci
+default_time_zone = '+08:00'
+
+# --- InnoDB 缓冲池与日志（ACID 双 1 保底）---
+innodb_buffer_pool_size = 4G         # 专用数据库机建议总内存 60%~70%；混合宿主机 4G~8G
+innodb_buffer_pool_instances = 4
+innodb_redo_log_capacity = 2G        # MySQL 8.4 推荐参数（替代旧 innodb_log_file_size）
+innodb_flush_log_at_trx_commit = 1   # 严格 ACID 持久化，压测严禁调成 0/2 作弊
+sync_binlog = 1
+innodb_flush_method = O_DIRECT
+
+# --- SSD I/O 与并发 ---
+innodb_io_capacity = 2000
+innodb_io_capacity_max = 4000
+innodb_read_io_threads = 8
+innodb_write_io_threads = 8
+max_connections = 300
+thread_cache_size = 64
+table_open_cache = 2000
+
+# --- 排序与临时表 ---
+sort_buffer_size = 4M
+join_buffer_size = 4M
+tmp_table_size = 128M
+max_heap_table_size = 128M
+
+# --- 慢查询监控 ---
+slow_query_log = ON
+long_query_time = 0.2
+log_queries_not_using_indexes = OFF

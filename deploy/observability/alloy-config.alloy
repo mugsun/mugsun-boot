@@ -1,0 +1,70 @@
+// Grafana Alloy 采集配置：读取 mugsun-boot 日志文件，兼容 ECS JSON 与纯文本 Logback 格式，
+// 仅保留低基数标签（app/service/level），将高基数 trace_id/span_id 写入 Loki 3 Structured Metadata。
+
+local.file_match "mugsun_boot_logs" {
+  path_targets = [
+    {
+      __path__ = "/var/log/mugsun/*.log",
+      app      = "mugsun-boot",
+      job      = "mugsun-boot",
+    },
+  ]
+  sync_period = "5s"
+}
+
+loki.source.file "mugsun_boot" {
+  targets    = local.file_match.mugsun_boot_logs.targets
+  forward_to = [loki.process.mugsun_boot.receiver]
+}
+
+loki.process "mugsun_boot" {
+  // 解析 Boot 4 原生 ECS JSON 日志（MUGSUN_LOG_FORMAT=json），同时兼容 MDC traceId 与 OTel trace.id
+  stage.json {
+    expressions = {
+      level        = `"log.level"`,
+      service      = `"service.name"`,
+      trace_id     = `"trace.id"`,
+      mdc_trace_id = `traceId`,
+      span_id      = `"span.id"`,
+      logger       = `"log.logger"`,
+    }
+  }
+
+  // 兼容纯文本 Logback 日志行（LOG_LEVEL_PATTERN="%5p [%X{traceId}]"）
+  stage.regex {
+    expression = `^\S+\s+(?P<plain_level>TRACE|DEBUG|INFO|WARN|ERROR)\s+\[(?P<plain_trace_id>[0-9a-fA-F]{16,32})\]`
+  }
+
+  stage.template {
+    source   = "resolved_level"
+    template = "{{ if .level }}{{ .level }}{{ else }}{{ .plain_level }}{{ end }}"
+  }
+
+  stage.template {
+    source   = "resolved_trace_id"
+    template = "{{ if .trace_id }}{{ .trace_id }}{{ else if .mdc_trace_id }}{{ .mdc_trace_id }}{{ else }}{{ .plain_trace_id }}{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      level   = "resolved_level",
+      service = "",
+    }
+  }
+
+  stage.structured_metadata {
+    values = {
+      trace_id = "resolved_trace_id",
+      span_id  = "",
+      logger   = "",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

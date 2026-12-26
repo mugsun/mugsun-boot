@@ -1,0 +1,67 @@
+rules:
+  - id: mugsun-java-object-input-stream
+    patterns:
+      - pattern: new java.io.ObjectInputStream(...)
+    paths:
+      exclude:
+        - "**/src/test/**"
+    message: "禁止使用 Java 原生 ObjectInputStream 反序列化不可信数据（高危 RCE 风险），请使用 Jackson。"
+    languages: [java]
+    severity: ERROR
+
+  - id: mugsun-java-runtime-exec
+    pattern-either:
+      - pattern: Runtime.getRuntime().exec(...)
+      - pattern: new ProcessBuilder($CMD, ...)
+    paths:
+      exclude:
+        - "**/src/test/**"
+    message: "禁止在业务代码中直接执行系统命令，易引发命令注入。"
+    languages: [java]
+    severity: ERROR
+
+  - id: mugsun-java-xxe-xml-parser
+    pattern-either:
+      - patterns:
+          - pattern: DocumentBuilderFactory.newInstance()
+          - pattern-not-inside: |
+              $F = DocumentBuilderFactory.newInstance();
+              ...
+              $F.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+      - patterns:
+          - pattern: SAXParserFactory.newInstance()
+          - pattern-not-inside: |
+              $F = SAXParserFactory.newInstance();
+              ...
+              $F.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+      - patterns:
+          - pattern: XMLInputFactory.newInstance()
+          - pattern-not-inside: |
+              $F = XMLInputFactory.newInstance();
+              ...
+              $F.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+    paths:
+      exclude:
+        - "**/src/test/**"
+    message: "XML 解析器必须显式禁用 DTD/DOCTYPE 声明防 XXE 攻击。"
+    languages: [java]
+    severity: ERROR
+
+  - id: mugsun-java-bare-object-mapper-in-security
+    pattern-either:
+      - pattern: new ObjectMapper()
+      - pattern: new JsonMapper()
+      - pattern: JsonMapper.builder().build()
+      - pattern: JsonMapper.shared()
+    paths:
+      include:
+        - "**/auth/**/*.java"
+        - "**/security/**/*.java"
+        - "**/websocket/**/*.java"
+        - "**/tenant/**/*.java"
+        - "**/oauth/**/*.java"
+      exclude:
+        - "**/src/test/**"
+    message: "安全/认证/租户/WS 代码禁止裸建 ObjectMapper，必须注入 Spring 容器的 ObjectMapper（含 SafeNumberModule）。"
+    languages: [java]
+    severity: ERROR

@@ -1,0 +1,117 @@
+groups:
+  - name: mugsun-boot-core-alerts
+    interval: 15s
+    rules:
+      - alert: PodDown
+        expr: up{job=~"mugsun-boot.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: mugsun-boot
+        annotations:
+          summary: "Mugsun Boot 实例不可达 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} (job={{ $labels.job }}) 已连续 1 分钟无法被 Prometheus 抓取，请检查 Pod 状态、/actuator/health/liveness 探针与进程日志。"
+
+      - alert: HighErrorRate5xx
+        expr: |
+          (
+            sum by (instance) (rate(http_server_requests_seconds_count{job=~"mugsun-boot.*",status=~"5.."}[5m]))
+            /
+            clamp_min(sum by (instance) (rate(http_server_requests_seconds_count{job=~"mugsun-boot.*"}[5m])), 1e-6)
+          ) > 0.05
+          and
+          sum by (instance) (rate(http_server_requests_seconds_count{job=~"mugsun-boot.*"}[5m])) > 0.1
+        for: 3m
+        labels:
+          severity: critical
+          service: mugsun-boot
+        annotations:
+          summary: "Mugsun Boot HTTP 5xx 错误率过高 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 过去 5 分钟 HTTP 5xx 错误率达到 {{ $value | humanizePercentage }}（阈值 5%），请结合 Grafana Loki 错误日志与 Tempo 链路排查。"
+
+      - alert: HighP99Latency
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum by (instance, le) (rate(http_server_requests_seconds_bucket{job=~"mugsun-boot.*"}[5m]))
+          ) > 1.5
+        for: 5m
+        labels:
+          severity: warning
+          service: mugsun-boot
+        annotations:
+          summary: "Mugsun Boot HTTP P99 响应延迟过高 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 过去 5 分钟 HTTP P99 延迟达到 {{ $value | printf \"%.2f\" }}s（阈值 1.5s），请排查慢 SQL、Redis 耗时、下游熔断或 KDF 并发排队。"
+
+      - alert: HikariPoolExhausted
+        expr: |
+          hikaricp_connections_pending{job=~"mugsun-boot.*"} > 0
+          or
+          (
+            hikaricp_connections_active{job=~"mugsun-boot.*"}
+            /
+            clamp_min(hikaricp_connections_max{job=~"mugsun-boot.*"}, 1)
+          ) > 0.90
+        for: 2m
+        labels:
+          severity: critical
+          service: mugsun-boot
+        annotations:
+          summary: "HikariCP 数据库连接池告警 ({{ $labels.instance }} / {{ $labels.pool }})"
+          description: "连接池 {{ $labels.pool }}（实例 {{ $labels.instance }}）持续 2 分钟出现等待线程或活跃连接占比超过 90%，存在连接池耗尽风险，请检查慢查询与未关闭事务。"
+
+      - alert: JvmMemoryPressure
+        expr: |
+          (
+            sum by (instance) (jvm_memory_used_bytes{job=~"mugsun-boot.*",area="heap"})
+            /
+            clamp_min(sum by (instance) (jvm_memory_max_bytes{job=~"mugsun-boot.*",area="heap"}), 1)
+          ) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          service: mugsun-boot
+        annotations:
+          summary: "JVM 堆内存压力过高 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 堆内存使用率连续 5 分钟超过 85%（当前 {{ $value | humanizePercentage }}），请检查 GC 停顿与大对象分配以防 OOM。"
+
+      - alert: CircuitBreakerOpen
+        expr: resilience4j_circuitbreaker_state{job=~"mugsun-boot.*",state="open"} == 1
+        for: 1m
+        labels:
+          severity: critical
+          service: mugsun-boot
+        annotations:
+          summary: "外部调用熔断器已打开 ({{ $labels.name }} @ {{ $labels.instance }})"
+          description: "Resilience4j 熔断器 {{ $labels.name }}（实例 {{ $labels.instance }}）已处于 OPEN 状态超过 1 分钟，请检查对应下游（AI/短信/邮件/对象存储）可用性与重试指标。"
+
+  - name: mugsun-boot-supplemental-alerts
+    interval: 30s
+    rules:
+      - alert: JvmGcPauseHigh
+        expr: |
+          (
+            sum by (instance) (rate(jvm_gc_pause_seconds_sum{job=~"mugsun-boot.*"}[5m]))
+            /
+            clamp_min(sum by (instance) (rate(jvm_gc_pause_seconds_count{job=~"mugsun-boot.*"}[5m])), 1e-6)
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: mugsun-boot
+        annotations:
+          summary: "JVM 平均 GC 停顿偏高 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 过去 5 分钟单次 GC 平均停顿达到 {{ $value | printf \"%.2f\" }}s（阈值 0.5s）。"
+
+      - alert: AuthOverloadRejections
+        expr: |
+          sum by (instance) (rate(mugsun_kdf_rejected_total{job=~"mugsun-boot.*"}[5m])) > 0
+          or
+          sum by (instance) (rate(http_server_requests_seconds_count{job=~"mugsun-boot.*",uri=~"/auth/.*",status=~"429|503"}[5m])) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+          service: mugsun-boot
+        annotations:
+          summary: "认证接口触发限流或 KDF 并发保护 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 认证路径 /auth/* 持续出现 Argon2id KDF 信号量拒绝或 429/503 过载响应（当前 {{ $value | printf \"%.2f\" }} req/s），可能遭受凭证爆破或并发饱和。"

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!--
+        SpotBugs + FindSecBugs 存量基线豁免（仅按精确类与规则豁免，禁止全局关闭安全检测）。
+        任何新类或存量类新增的 SECURITY 缺陷都会立即阻断 mvn -B spotbugs:check。
+    -->
+
+    <!-- 动态 DDL / 迁移 / 白名单标识符 SQL 构造（均已经过 SqlSafeUtil / 表名列明白名单或为内部 DDL 迁移脚本） -->
+    <Match>
+        <Class name="~com\.mugsun\.boot\.config\..*SchemaRunner|db\.migration\.V17__gis_feature_wrap_index"/>
+        <Bug pattern="SQL_INJECTION_JDBC,SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE"/>
+    </Match>
+    <Match>
+        <Class name="~com\.mugsun\.boot\.common\.crypto\.(Sm4KeyMigrationTool|Sm4KeySelfCheck)|com\.mugsun\.boot\.gen\.(DdlService|GenService)|com\.mugsun\.boot\.ai\.support\.SqlQueryRunner|com\.mugsun\.boot\.ai\.service\.AiDatasetBizService"/>
+        <Bug pattern="SQL_INJECTION_JDBC,SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING"/>
+    </Match>
+    <Match>
+        <Class name="~com\.mugsun\.boot\.gis\.(GisFeatureStore|GisSpatialQueryService)|com\.mugsun\.boot\.track\..*"/>
+        <Bug pattern="SQL_INJECTION_JDBC,SQL_INJECTION_SPRING_JDBC,SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE"/>
+    </Match>
+
+    <!-- 弱口令拦截名单 / 脱敏占位常量 / 前缀常量（非真实硬编码凭据） -->
+    <Match>
+        <Class name="~com\.mugsun\.boot\.config\.InitPasswordHardeningGuard|com\.mugsun\.boot\.datasource\.TenantDatasourceController|com\.mugsun\.boot\.system\.controller\.SysApiKeyController|com\.mugsun\.boot\.ai\.service\.AiSecretBizService"/>
+        <Bug pattern="HARD_CODE_PASSWORD"/>
+    </Match>
+
+    <!-- 验证码视觉干扰绘制、日志采样与非加密序号随机后缀（非安全令牌用途） -->
+    <Match>
+        <Class name="~com\.mugsun\.boot\.captcha\.image\.(BackgroundLibrary|MultiTypeRenderer)|com\.mugsun\.boot\.monitor\.ApiLogFilter|com\.mugsun\.boot\.serial\.(AbstractSerialNumberGenerator|impl\.RedisSerialNumberGenerator)"/>
+        <Bug pattern="PREDICTABLE_RANDOM"/>
+    </Match>
+
+    <!-- TCP 端口连通性探测（OssService 已前置 OutboundUrlValidator 防 SSRF；Redis 仅探测本地开发端口） -->
+    <Match>
+        <Class name="~com\.mugsun\.boot\.system\.service\.OssService|com\.mugsun\.boot\.config\.RedisDevFallbackEnvironmentPostProcessor"/>
+        <Bug pattern="UNENCRYPTED_SOCKET"/>
+    </Match>
+
+    <!-- 存量审计确认的低风险/误报条目（代码模板路径、暂存清理、内部错误日志落库、有界正则与埋点内部计算） -->
+    <Match>
+        <Class name="~com\.mugsun\.boot\.system\.controller\.JobController|com\.mugsun\.boot\.track\.(TrackReplayQueryService|TrackSpatialService|job\.TrackTimelineIndexBackfillJob)|db\.track\.migration\.T4__track_event_timeline_index_partitions"/>
+        <Bug pattern="CRLF_INJECTION_LOGS"/>
+    </Match>
+    <Match>
+        <Class name="com.mugsun.boot.monitor.ErrorLogRecorder"/>
+        <Bug pattern="INFORMATION_EXPOSURE_THROUGH_AN_ERROR_MESSAGE"/>
+    </Match>
+    <Match>
+        <Class name="~com\.mugsun\.boot\.gen\.GenRenderService|com\.mugsun\.boot\.system\.file\.PendingObjectCleaner"/>
+        <Bug pattern="PATH_TRAVERSAL_IN"/>
+    </Match>
+    <Match>
+        <Class name="~com\.mugsun\.boot\.gen\.GenSchemeService|com\.mugsun\.boot\.gis\.xyz\.GisXyzGuard|com\.mugsun\.boot\.monitor\.AccessLogCapacityMonitor"/>
+        <Bug pattern="REDOS"/>
+    </Match>
+    <Match>
+        <Class name="~com\.mugsun\.boot\.track\.(TrackAnalysisService|TrackUserTimelineService)"/>
+        <Bug pattern="POTENTIAL_XML_INJECTION"/>
+    </Match>
+    <Match>
+        <Class name="com.mugsun.boot.track.TrackVisualService"/>
+        <Bug pattern="UNSAFE_HASH_EQUALS"/>
+    </Match>
+</FindBugsFilter>

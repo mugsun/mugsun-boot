@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!-- 质量门禁聚焦高/中危安全缺陷（FindSecBugs + SpotBugs SECURITY 类别） -->
+    <Match>
+        <Bug category="SECURITY"/>
+    </Match>
+</FindBugsFilter>

@@ -1,0 +1,46 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    platform: "mugsun-boot"
+
+rule_files:
+  - /etc/prometheus/rules/mugsun-boot-alerts.yml
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets:
+          - "127.0.0.1:9090"
+
+  - job_name: "mugsun-boot"
+    metrics_path: "/actuator/prometheus"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    # /actuator/prometheus 默认受 ActuatorAuthFilter 门控（需具备 sys:monitor:list 权限）。
+    # 生产或开启鉴权抓取时，请将监控令牌写入只读文件（0600）挂载到容器，并取消下方注释：
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /run/secrets/mugsun-monitor-token
+    static_configs:
+      # 默认抓取宿主机运行的 mugsun-boot（端口 8080）。
+      # 若与 docker-compose.full.yml 同网段联动，可替换为 ["172.30.88.12:8080"]。
+      - targets:
+          - "host.docker.internal:8080"
+        labels:
+          application: "mugsun-boot"
+
+  - job_name: "tempo"
+    static_configs:
+      - targets:
+          - "tempo:3200"
+
+  - job_name: "loki"
+    static_configs:
+      - targets:
+          - "loki:3100"
+
+  - job_name: "alloy"
+    static_configs:
+      - targets:
+          - "alloy:12345"

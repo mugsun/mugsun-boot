@@ -1,0 +1,75 @@
+package com.mugsun.boot.demo.controller;
+
+import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.log.OperationLog;
+import com.mugsun.boot.demo.entity.Order;
+import com.mugsun.boot.demo.mapper.OrderMapper;
+import com.mugsun.boot.demo.service.OrderService;
+import com.mugsun.core.tool.api.R;
+import com.mugsun.core.tool.exception.ServiceException;
+import com.mybatisflex.core.paginate.Page;
+import com.mybatisflex.core.query.QueryWrapper;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+/**
+ * 订单管理（主子表一对多）
+ *
+ * @author mugsun
+ */
+@RestController
+@RequestMapping("/demo/order")
+@SaCheckLogin
+public class OrderController {
+
+	private final OrderMapper orderMapper;
+	private final OrderService orderService;
+
+	public OrderController(OrderMapper orderMapper, OrderService orderService) {
+		this.orderMapper = orderMapper;
+		this.orderService = orderService;
+	}
+
+	@SaCheckPermission("demo:order:list")
+	@GetMapping("/page")
+	public R<Page<Order>> page(@RequestParam(defaultValue = "1") long pageNum,
+			@RequestParam(defaultValue = "10") long pageSize) {
+		return R.data(orderMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize),
+			QueryWrapper.create().orderBy("id", false)));
+	}
+
+	@SaCheckPermission("demo:order:list")
+	@GetMapping("/detail")
+	public R<Order> detail(@RequestParam Long id) {
+		return R.data(orderService.detail(id));
+	}
+
+	@SaCheckPermission("demo:order:save")
+	@RepeatSubmit
+	@OperationLog("保存订单")
+	@PostMapping("/submit")
+	public R<Void> submit(@RequestBody Order order) {
+		if (order == null) {
+			throw new ServiceException("请填写提交内容");
+		}
+		orderService.save(order);
+		return R.success("操作成功");
+	}
+
+	@SaCheckPermission("demo:order:remove")
+	@RepeatSubmit
+	@OperationLog("删除订单")
+	@PostMapping("/remove")
+	public R<Void> remove(@RequestBody List<Long> ids) {
+		if (ids == null || ids.isEmpty()) {
+			throw new ServiceException("请先选择要删除的记录");
+		}
+		PageBounds.requireBatchLimit(ids);
+		orderService.remove(ids);
+		return R.success("删除成功");
+	}
+}

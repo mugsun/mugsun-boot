@@ -1,0 +1,80 @@
+package com.mugsun.boot.demo.controller;
+
+import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.log.OperationLog;
+import com.mugsun.boot.demo.entity.Product;
+import com.mugsun.boot.demo.mapper.ProductMapper;
+import com.mugsun.core.tool.api.R;
+import com.mugsun.core.tool.exception.ServiceException;
+import com.mybatisflex.core.paginate.Page;
+import com.mybatisflex.core.query.QueryWrapper;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+/**
+ * 商品管理
+ *
+ * @author mugsun
+ */
+@RestController
+@RequestMapping("/demo/product")
+@SaCheckLogin
+public class ProductController {
+
+	private final ProductMapper productMapper;
+
+	public ProductController(ProductMapper productMapper) {
+		this.productMapper = productMapper;
+	}
+
+	@SaCheckPermission("demo:product:list")
+	@GetMapping("/page")
+	public R<Page<Product>> page(@RequestParam(defaultValue = "1") long pageNum,
+			@RequestParam(defaultValue = "10") long pageSize) {
+		return R.data(productMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize),
+			QueryWrapper.create().orderBy("id", false)));
+	}
+
+	@SaCheckPermission("demo:product:list")
+	@GetMapping("/detail")
+	public R<Product> detail(@RequestParam Long id) {
+		return R.data(productMapper.selectOneById(id));
+	}
+
+	@SaCheckPermission("demo:product:save")
+	@RepeatSubmit
+	@OperationLog("保存商品")
+	@PostMapping("/submit")
+	public R<Void> submit(@RequestBody Product product) {
+		if (product == null) {
+			throw new ServiceException("请填写提交内容");
+		}
+		if (product.getId() == null) {
+			product.sanitizeForInsert();
+			productMapper.insertSelective(product);
+		} else {
+			product.sanitizeForUpdate();
+			productMapper.update(product);
+		}
+		return R.success("操作成功");
+	}
+
+	@SaCheckPermission("demo:product:remove")
+	@RepeatSubmit
+	@OperationLog("删除商品")
+	@Transactional(rollbackFor = Exception.class)
+	@PostMapping("/remove")
+	public R<Void> remove(@RequestBody List<Long> ids) {
+		if (ids == null || ids.isEmpty()) {
+			throw new ServiceException("请先选择要删除的记录");
+		}
+		PageBounds.requireBatchLimit(ids);
+		productMapper.deleteBatchByIds(ids);
+		return R.success("删除成功");
+	}
+}

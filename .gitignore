@@ -1,0 +1,29 @@
+target/
+build/
+*.class
+*.jar
+*.war
+!.mvn/wrapper/maven-wrapper.jar
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+logs/
+*.log
+*.tmp
+application-local.yml
+config/application-*-lab.yml
+.DS_Store
+Thumbs.db
+**/__pycache__/
+
+# 本地开发密钥文件（Sm4CryptoConfig 的 sm4-local-key-file）
+.mugsun/
+
+# jqwik 属性测试种子数据库
+.jqwik-database

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>com.mugsun</groupId>
+		<artifactId>mugsun-boot</artifactId>
+		<version>1.0.0</version>
+	</parent>
+	<artifactId>mugsun-boot-ai</artifactId>
+	<name>mugsun-boot-ai</name>
+	<description>Mugsun AI 可选模块</description>
+	<dependencies>
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-boot-core</artifactId>
+		</dependency>
+		<!-- MCP 限流令牌桶有界缓存（版本由 Spring Boot BOM 托管） -->
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.apache.tika</groupId>
+			<artifactId>tika-core</artifactId>
+		</dependency>
+		<!-- PDF/DOCX/PPTX 正文抽取；OCR 不在 standard-package；排除 tess4j 防误拉 -->
+		<dependency>
+			<groupId>org.apache.tika</groupId>
+			<artifactId>tika-parsers-standard-package</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>org.apache.tika</groupId>
+					<artifactId>tika-parser-ocr-module</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>net.sourceforge.tess4j</groupId>
+					<artifactId>*</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<!-- 只用 WebClient 调外部接口（不起响应式服务端）。Spring Boot 4 起 WebClient.Builder 的自动装配在这个启动包里，
+		     spring-boot-starter-webflux 不再提供 -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webclient</artifactId>
+		</dependency>
+		<!-- Spring AI：只引入模型接口（ChatModel、EmbeddingModel、工具调用）和对话客户端（ChatClient）。模型由本模块的
+		     MugsunChatModel 接入「大模型配置」，请求仍经 AiLlmClient 发出。禁止加 starter、自动装配、MCP
+		     和模型厂商接入包：根 pom 的 enforcer 规则会拦截 -->
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-model</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-client-chat</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- 只在测试时用：翻译文件的检查（AbstractI18nBundleTest）写在 mugsun-boot-core 的测试代码里，gis、track 也是这样引的 -->
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-boot-core</artifactId>
+			<type>test-jar</type>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>

@@ -1,0 +1,287 @@
+name: Quality Gate (V3.2 3-Stage OIDC)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.ref == 'refs/heads/main' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Stage 1: Untrusted PR/push build, test & PITest collector (strictly read-only; ZERO signing privileges)
+  stage1-collect-untrusted:
+    name: Stage 1 - Build, Verify & PITest (Untrusted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_DB: mugsun
+          POSTGRES_USER: mugsun
+          POSTGRES_PASSWORD: mugsun
+        options: >-
+          --health-cmd="pg_isready -U mugsun"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping || exit 1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      MUGSUN_TEST_USE_SERVICES: "true"
+      POSTGRES_DB: mugsun
+      POSTGRES_USER: mugsun
+      POSTGRES_PASSWORD: mugsun
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+    steps:
+      - name: Checkout mugsun-boot (PR/HEAD)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Full install with JaCoCo coverage (unit + integration + guards)
+        run: mvn -B -Pcoverage install
+
+      - name: SpotBugs + FindSecBugs static security check
+        run: mvn -B spotbugs:check
+
+      - name: PITest 100% mutation gate on core security classes
+        run: >-
+          mvn -B -pl mugsun-boot-core -Pmutation
+          test-compile org.pitest:pitest-maven:mutationCoverage
+
+      - name: Package raw test, coverage & mutation evidence
+        run: |
+          mkdir -p /tmp/boot-evidence
+          PIT_XML=$(find mugsun-boot-core/target/pit-reports -name "mutations.xml" | head -n 1)
+          test -s "$PIT_XML"
+          cp "$PIT_XML" /tmp/boot-evidence/pitest-mutations.xml
+          for mod in mugsun-boot-core mugsun-boot-gis mugsun-boot-track mugsun-boot-ai; do
+            if [ -s "$mod/target/site/jacoco/jacoco.xml" ]; then
+              cp "$mod/target/site/jacoco/jacoco.xml" "/tmp/boot-evidence/jacoco-${mod}.xml"
+            fi
+          done
+          python3 - <<'PY'
+          import json, os, pathlib
+          pathlib.Path('/tmp/boot-evidence/meta.json').write_text(json.dumps({
+              'commit': os.environ['GITHUB_SHA'],
+              'ref': os.environ['GITHUB_REF'],
+              'event': os.environ['GITHUB_EVENT_NAME'],
+          }, indent=2))
+          PY
+
+      - name: Upload untrusted raw evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: boot-gate-raw
+          path: /tmp/boot-evidence/
+          retention-days: 14
+
+  # Stage 2: Trusted Judge (loads .trivyignore.yaml & .semgrep rules ONLY from main; scans PR subject tree without executing PR code)
+  stage2-trusted-judge:
+    name: Stage 2 - Trusted Security Scan & Policy Judge
+    needs: [stage1-collect-untrusted]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted mugsun-boot policy (main)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          path: trusted-boot
+          persist-credentials: false
+
+      - name: Checkout subject mugsun-boot source (PR/HEAD, data-only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: subject-boot
+          persist-credentials: false
+
+      - name: Set up JDK 21 (Maven cache for offline Trivy POM resolution)
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Warm local ~/.m2 from trusted main (zero untrusted code execution)
+        run: mvn -B -q -f trusted-boot/pom.xml install -DskipTests
+
+      - name: Prepare evidence directory & download Stage 1 artifacts
+        run: mkdir -p /tmp/boot-evidence
+
+      - name: Download raw evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: boot-gate-raw
+          path: /tmp/boot-evidence
+
+      - name: Trivy FS scan (using trusted main .trivyignore.yaml)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_OFFLINE_SCAN: "true"
+        with:
+          scan-type: fs
+          scan-ref: subject-boot
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          skip-dirs: target,logs
+          trivyignores: trusted-boot/.trivyignore.yaml
+          format: json
+          output: /tmp/boot-evidence/trivy-boot.json
+          exit-code: "0"
+
+      - name: Trivy CycloneDX SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_OFFLINE_SCAN: "true"
+        with:
+          scan-type: fs
+          scan-ref: subject-boot
+          skip-dirs: target,logs
+          format: cyclonedx
+          output: /tmp/boot-evidence/sbom-boot.cdx.json
+
+      - name: Set up Python 3.12 (for Semgrep 1.108.0 compatibility)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Semgrep SAST in isolated venv (using trusted main rules)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --quiet 'setuptools<81' semgrep==1.108.0
+          "$RUNNER_TEMP/semgrep-venv/bin/semgrep" --version
+          "$RUNNER_TEMP/semgrep-venv/bin/semgrep" scan \
+            --config trusted-boot/.semgrep/mugsun-security.yml \
+            --error --json --metrics=off \
+            -o /tmp/boot-evidence/semgrep-boot.json subject-boot
+
+      - name: Deterministic evidence verification & manifest generation
+        run: |
+          python3 - "${GITHUB_STEP_SUMMARY}" <<'PY'
+          import hashlib, json, os, pathlib, sys, xml.etree.ElementTree as ET
+          ev = pathlib.Path('/tmp/boot-evidence')
+          required = ['trivy-boot.json', 'semgrep-boot.json', 'sbom-boot.cdx.json', 'pitest-mutations.xml']
+          missing = [f for f in required if not (ev / f).is_file() or (ev / f).stat().st_size == 0]
+          if missing:
+              print(f"MISSING_EVIDENCE: {missing}", file=sys.stderr)
+              sys.exit(1)
+
+          trivy = json.loads((ev / 'trivy-boot.json').read_text())
+          semgrep = json.loads((ev / 'semgrep-boot.json').read_text())
+          pit_root = ET.parse(ev / 'pitest-mutations.xml').getroot()
+          muts = pit_root.findall('mutation')
+          killed = sum(1 for m in muts if m.attrib.get('status') in ('KILLED', 'TIMED_OUT'))
+          pit_ok = len(muts) >= 100 and killed == len(muts)
+
+          secrets = sum(len(r.get('Secrets') or []) for r in trivy.get('Results', []))
+          misconfigs = sum(
+              1 for r in trivy.get('Results', [])
+              for m in (r.get('Misconfigurations') or []) if m.get('Status') == 'FAIL'
+          )
+          sast_errors = len(semgrep.get('results') or [])
+          cves = set()
+          for r in trivy.get('Results', []):
+              for v in r.get('Vulnerabilities') or []:
+                  cves.add((v.get('Severity'), v.get('PkgName'), v.get('VulnerabilityID')))
+          crit_cves = sum(1 for c in cves if c[0] == 'CRITICAL')
+          high_cves = sum(1 for c in cves if c[0] == 'HIGH')
+
+          is_main = os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' and os.environ.get('GITHUB_REF') == 'refs/heads/main'
+          trust_level = 'CI_MAIN_VERIFIED' if is_main else 'CI_PR_UNATTESTED'
+          verdict = 'PASS' if (pit_ok and secrets == 0 and misconfigs == 0 and sast_errors == 0) else 'BLOCKED'
+
+          manifest = {
+              'schema_version': '3.2.0',
+              'trust_level': trust_level,
+              'pitest': {'total': len(muts), 'killed': killed, 'ok': pit_ok},
+              'secrets': secrets,
+              'misconfigs': misconfigs,
+              'sast_errors': sast_errors,
+              'unique_critical_cves': crit_cves,
+              'unique_high_cves': high_cves,
+              'verdict': verdict,
+              'sha256': {
+                  f.name: hashlib.sha256(f.read_bytes()).hexdigest()
+                  for f in sorted(list(ev.glob('*.json')) + list(ev.glob('*.xml')))
+              }
+          }
+          (ev / 'boot-evidence-manifest.json').write_text(json.dumps(manifest, indent=2))
+          summary = (
+              f"## Mugsun-Boot Quality Gate (V3.2)\n"
+              f"- Verdict: **{verdict}** (`{trust_level}`)\n"
+              f"- PITest Core Security: `{killed}/{len(muts)}`\n"
+              f"- Secrets: `{secrets}` | Misconfigs: `{misconfigs}` | SAST Errors: `{sast_errors}`\n"
+              f"- Unique Upstream CVEs: CRITICAL=`{crit_cves}` / HIGH=`{high_cves}`\n"
+          )
+          with open(pathlib.Path(sys.argv[1]), 'a', encoding='utf-8') as sf:
+              sf.write(summary)
+          if verdict != 'PASS':
+              sys.exit(1)
+          PY
+
+      - name: Upload verified backend manifest & SBOM
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: boot-gate-manifest
+          path: |
+            /tmp/boot-evidence/boot-evidence-manifest.json
+            /tmp/boot-evidence/sbom-boot.cdx.json
+          retention-days: 30
+
+  # Stage 3: Isolated OIDC Sigstore Attestation (main push / manual release ONLY)
+  stage3-oidc-attest:
+    name: Stage 3 - Sigstore OIDC Attestation
+    needs: [stage2-trusted-judge]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download verified manifest & SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: boot-gate-manifest
+          path: /tmp/boot-attest
+
+      - name: Attest build provenance (Sigstore OIDC)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            /tmp/boot-attest/boot-evidence-manifest.json
+            /tmp/boot-attest/sbom-boot.cdx.json

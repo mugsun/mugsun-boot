@@ -1,0 +1,80 @@
+# 只读演示模式（--spring.profiles.active=prod,demo）：
+# 只读白名单过滤器 + 只读/日志/埋点三账号隔离 + Flyway 校验 + 写库任务关闭 + 资源闸门。
+# 目前仅支持 PostgreSQL 部署演示环境；达梦/人大金仓/openGauss/MySQL 暂不支持 demo。
+#
+# 账号（建账号 SQL 见 docs/demo/sql/demo-accounts.sql）：
+#   业务库   MUGSUN_DB_USERNAME=mugsun_demo_ro      只授 SELECT
+#   日志     MUGSUN_DEMO_LOG_DB_USERNAME=mugsun_demo_log  只授 5 张日志表 INSERT
+#   埋点库   TRACK_JDBC_USERNAME=mugsun_demo_track  只授 INSERT、SELECT
+# 迁移与启动期初始化由 owner 账号一次性执行：非 demo profile + --mugsun.demo.migrate-only=true（执行完即退出）。
+mugsun:
+  demo:
+    enabled: true
+    # 埋点采集（/track/collect|replay|api-body）：独立埋点库与独立账号（仅 INSERT/SELECT），
+    # 匿名写入存在存储型 XSS 风险，默认关闭。
+    track-collect: ${MUGSUN_DEMO_TRACK_COLLECT:false}
+    # WebSocket 允许的来源：demo 下仅放行管理端 origin，逗号分隔
+    ws-allowed-origins: ${MUGSUN_DEMO_WS_ALLOWED_ORIGINS:${mugsun.web.front-url}}
+    # 导出/下载/SSE 并发上限，按实例计
+    heavy-concurrency: ${MUGSUN_DEMO_HEAVY_CONCURRENCY:2}
+    # 按 IP 限流（Bucket4j + Redis，多实例共享）
+    rate:
+      login-per-ip-per-minute: ${MUGSUN_DEMO_LOGIN_PER_IP_PER_MINUTE:20}
+      track-per-ip-per-minute: ${MUGSUN_DEMO_TRACK_PER_IP_PER_MINUTE:120}
+      csp-per-ip-per-minute: ${MUGSUN_DEMO_CSP_PER_IP_PER_MINUTE:30}
+    # 埋点库容量：超过告警线打 WARN，超过上限暂停采集（503）
+    track-capacity:
+      warn-mb: ${MUGSUN_DEMO_TRACK_WARN_MB:2048}
+      max-mb: ${MUGSUN_DEMO_TRACK_MAX_MB:4096}
+  # 反向代理后面按真实访客 IP 锁定与限流：默认只信任回环（同机 Nginx）。Nginx/网关在别的容器或主机上时
+  # 必须显式写它的地址或网段（一键部署是 pc 的 172.30.88.10/32），不要整段信任私网：私网里任何主机都能伪造 XFF。
+  # 没配（只有回环默认值）或设为空都会在启动时打 WARN
+  openapi:
+    trusted-proxies: ${MUGSUN_OPENAPI_TRUSTED_PROXIES:127.0.0.0/8,::1/128}
+  captcha:
+    # 与平台默认一致：五种全开，每次随机出一种
+    default-types: SLIDER,WORD_CLICK,ROTATE,ICON_CLICK,JIGSAW
+  track:
+    # 埋点库不迁移（埋点账号无 DDL 权限），启动时只读校验迁移版本
+    flyway-enabled: false
+  ai:
+    # 演示环境关闭 AI 模块（模型通道可能访问外部服务）
+    enabled: false
+spring:
+  # demo 下不跑 Flyway（业务账号只读），启动时由 DemoSchemaGuard 只读校验版本，不一致拒绝启动
+  flyway:
+    enabled: false
+  mvc:
+    hiddenmethod:
+      filter:
+        # demo 下强制关闭 HiddenHttpMethodFilter（_method 表单参数改写方法），防止被误开
+        enabled: false
+  data:
+    redis:
+      # 演示环境使用独立的 Redis db（默认 4，正式环境默认 3），重置时只 FLUSHDB 这一个
+      database: ${MUGSUN_DEMO_REDIS_DB:4}
+# jetcache.remote.default 不在 demo 覆盖（避免空 map 冲掉 application.yml 的 type / broadcastChannel）；
+# 若必须覆盖 remote.default，须同级保留 type: redis.lettuce 与 broadcastChannel（空 map / 裸键会触发 JetCacheCondition StringIndexOutOfBounds）。
+# uri 仍由 JetCacheRedisUriEnvironmentPostProcessor 按 spring.data.redis 合成
+#（demo 已把 database 换成 MUGSUN_DEMO_REDIS_DB，默认 4）。
+mybatis-flex:
+  datasource:
+    # 连接池（三个池合计 13）：演示库 PG 的 max_connections=30，扣掉 superuser 保留的 3 个还剩 27；
+    # 不设时每个池 Hikari 默认 10，三个池会把 27 个全占满，迁移、psql 运维和重置任务都连不上。
+    # 演示并发很低：导出/SSE 有 heavy-concurrency=2 闸门、登录 20 次/分钟/IP，操作日志落库被本地锁 + 链头行锁串行，
+    # 所以业务只读池 5、日志池 4、埋点池 4 足够，另外留 14 个给 owner 迁移、运维和备份。
+    primary:
+      maximum-pool-size: ${MUGSUN_DEMO_DB_POOL_MAX:5}
+      minimum-idle: 1
+    track:
+      maximum-pool-size: ${MUGSUN_DEMO_TRACK_POOL_MAX:4}
+      minimum-idle: 1
+    # 日志专用数据源（LogDataSourceRouter）：五张日志表只 INSERT；操作日志链另需 SELECT 与链头 UPDATE(update_time)，见 demo-accounts.sql。
+    # 必须连主库（默认即 primary.url），否则启动失败
+    log:
+      type: hikari
+      url: ${MUGSUN_DEMO_LOG_DB_URL:${mybatis-flex.datasource.primary.url}}
+      username: ${MUGSUN_DEMO_LOG_DB_USERNAME:mugsun_demo_log}
+      maximum-pool-size: ${MUGSUN_DEMO_LOG_POOL_MAX:4}
+      minimum-idle: 1
+      password: ${MUGSUN_DEMO_LOG_DB_PASSWORD:}

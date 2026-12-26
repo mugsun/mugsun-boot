@@ -1,0 +1,17 @@
+apiVersion: v2
+name: mugsun-boot
+description: Production-hardened Helm chart for Mugsun Boot (Spring Boot 4 enterprise platform)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - mugsun
+  - mugsun-boot
+  - spring-boot
+  - enterprise
+home: https://github.com/mugsun/mugsun-boot
+sources:
+  - https://github.com/mugsun/mugsun-boot
+maintainers:
+  - name: mugsun
+    url: https://github.com/mugsun/mugsun-boot

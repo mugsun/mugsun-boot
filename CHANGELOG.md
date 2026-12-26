@@ -1,0 +1,20 @@
+# Changelog
+
+本文件记录 `mugsun-boot` 的重要变更，格式遵循 Keep a Changelog 与语义化版本。
+
+## [1.0.0] - 2026-12-26
+
+### 新增
+- Spring Boot 4 + JDK 21 + Jackson 3（`tools.jackson`）单体后端参考实现，
+  依赖 `mugsun-core 1.0.0`。
+- 核心模块（`mugsun-boot-core`）：RBAC、多租户（行级 / 独立库 / Schema）、
+  数据权限、行为验证码、TOTP MFA、国密 SM2/SM4-GCM 与盲索引、工作流、
+  代码生成、低代码表单、开放平台（OAuth2 / API Key）、消息与附件、
+  审计日志哈希链、读写分离（`@ReadOnly`）及等保 2.0 三级合规报告。
+- 可选模块：GIS（`mugsun-boot-gis`，PostGIS / 矢量瓦片 / 空间分析）、
+  埋点分析（`mugsun-boot-track`，看板 / 错误聚合 / 会话回放 / 独立月分区库）、
+  AI（`mugsun-boot-ai`，模型对话 / 知识库 / 流程编排 / `/v1/**` / 鉴权 `/api/mcp`）。
+- 6 套数据库方言单基线迁移（PostgreSQL / 金仓、MySQL 8、达梦 DM8、
+  openGauss、Oracle 23c、SQL Server 2022）及 2 套埋点库单基线迁移。
+- 云原生交付：多阶段 `Dockerfile`、`docker-compose.full.yml`、
+  生产级 Helm Chart 与 CI 安全门禁（Enforcer、SpotBugs、PITest、gitleaks）。

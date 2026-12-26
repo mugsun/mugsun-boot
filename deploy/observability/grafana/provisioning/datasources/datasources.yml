@@ -1,0 +1,85 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: tempo
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    isDefault: false
+    editable: false
+    jsonData:
+      httpMethod: GET
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-1h"
+        spanEndTimeShift: "1h"
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: true
+        query: '{app="mugsun-boot"} | trace_id="$${__trace.traceId}"'
+      tracesToMetrics:
+        datasourceUid: prometheus
+        spanStartTimeShift: "-1h"
+        spanEndTimeShift: "1h"
+        tags:
+          - key: service.name
+            value: application
+          - key: http.route
+            value: uri
+        queries:
+          - name: "HTTP Request Rate"
+            query: "sum(rate(http_server_requests_seconds_count{$$__tags}[5m]))"
+          - name: "HTTP 5xx Error Rate"
+            query: "sum(rate(http_server_requests_seconds_count{$$__tags,status=~\"5..\"}[5m]))"
+      serviceMap:
+        datasourceUid: prometheus
+      nodeGraph:
+        enabled: true
+      lokiSearch:
+        datasourceUid: loki
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    isDefault: false
+    editable: false
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        - datasourceUid: tempo
+          matcherType: label
+          matcherRegex: "trace_id"
+          name: TraceID
+          url: "$${__value.raw}"
+        - datasourceUid: tempo
+          matcherType: regex
+          matcherRegex: "\"trace\\.id\"\\s*:\\s*\"([0-9a-fA-F]{16,32})\""
+          name: EcsTraceID
+          url: "$${__value.raw}"
+        - datasourceUid: tempo
+          matcherType: regex
+          matcherRegex: "\"traceId\"\\s*:\\s*\"([0-9a-fA-F]{16,32})\""
+          name: MdcTraceID
+          url: "$${__value.raw}"
+        - datasourceUid: tempo
+          matcherType: regex
+          matcherRegex: "\\[([0-9a-fA-F]{16,32})\\]"
+          name: PlainTraceID
+          url: "$${__value.raw}"

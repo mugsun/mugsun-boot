@@ -1,0 +1,90 @@
+package com.mugsun.boot.demo.service;
+
+import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.demo.entity.Order;
+import com.mugsun.boot.demo.entity.OrderItem;
+import com.mugsun.boot.demo.mapper.OrderMapper;
+import com.mugsun.boot.demo.mapper.OrderItemMapper;
+import com.mugsun.core.tool.exception.ServiceException;
+import com.mybatisflex.core.query.QueryWrapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+/**
+ * 订单主子表级联服务。
+ *
+ * @author mugsun
+ */
+@Service
+public class OrderService {
+
+	private final OrderMapper orderMapper;
+	private final OrderItemMapper orderItemMapper;
+
+	public OrderService(OrderMapper orderMapper, OrderItemMapper orderItemMapper) {
+		this.orderMapper = orderMapper;
+		this.orderItemMapper = orderItemMapper;
+	}
+
+	/** 详情：主表 + 子表列表 */
+	public Order detail(Long id) {
+		Order order = orderMapper.selectOneById(id);
+		if (order != null) {
+			order.setOrderItemList(orderItemMapper.selectListByQuery(
+				QueryWrapper.create().eq("order_id", id)));
+		}
+		return order;
+	}
+
+	/** 级联保存：存主表 → 子表按归属校验与 id 差异处理（防跨主表改子行，不再「删旧插新」累积软删行） */
+	@Transactional(rollbackFor = Exception.class)
+	public void save(Order order) {
+		if (order.getId() == null) {
+			order.sanitizeForInsert();
+			orderMapper.insertSelective(order);
+		} else {
+			order.sanitizeForUpdate();
+			orderMapper.update(order);
+		}
+		Long mainId = order.getId();
+		java.util.Set<Long> ownedChildIds = orderItemMapper.selectListByQuery(
+			QueryWrapper.create().select("id").eq("order_id", mainId))
+			.stream().map(OrderItem::getId).collect(java.util.stream.Collectors.toSet());
+		List<OrderItem> subList = order.getOrderItemList() == null
+			? java.util.List.of() : order.getOrderItemList();
+		java.util.Set<Long> keepIds = new java.util.HashSet<>();
+		for (OrderItem sub : subList) {
+			sub.setOrderId(mainId);
+			if (sub.getId() == null) {
+				sub.sanitizeForInsert();
+				orderItemMapper.insertSelective(sub);
+			} else {
+				if (!ownedChildIds.contains(sub.getId())) {
+					throw new ServiceException("子表记录不属于当前主表，请刷新后重试");
+				}
+				sub.sanitizeForUpdate();
+				orderItemMapper.update(sub);
+			}
+			// 新插行由 insertSelective 回填雪花 id，与存量行一并纳入保留集，防被下方移除条件误删
+			keepIds.add(sub.getId());
+		}
+		// 被移除的子行逻辑删（is_deleted=1，与平台逻辑删除口径一致）
+		QueryWrapper removeQuery = QueryWrapper.create().eq("order_id", mainId);
+		if (!keepIds.isEmpty()) {
+			removeQuery.notIn("id", keepIds);
+		}
+		orderItemMapper.deleteByQuery(removeQuery);
+	}
+
+	/** 级联删除：删子表 → 删主表 */
+	@Transactional(rollbackFor = Exception.class)
+	public void remove(List<Long> ids) {
+		if (ids != null && !ids.isEmpty()) {
+			PageBounds.requireBatchLimit(ids);
+			orderItemMapper.deleteByQuery(QueryWrapper.create().in("order_id", ids));
+			orderMapper.deleteBatchByIds(ids);
+		}
+	}
+}

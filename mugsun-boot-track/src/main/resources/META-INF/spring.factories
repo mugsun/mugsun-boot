@@ -1,0 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+com.mugsun.boot.track.config.TrackDbUrlEnvironmentPostProcessor
