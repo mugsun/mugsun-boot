@@ -61,6 +61,18 @@ class TenantContextTest {
 		assertArrayEquals(new Object[]{"A"}, outer);
 	}
 
+	/** 嵌套指定不同租户作用域退出后，外层租户上下文完整恢复且不串号 */
+	@Test
+	void nestedExecuteRestoresOuterTenantScope() {
+		Object[] outer = TenantContext.execute("230117", () -> {
+			Object[] inner = TenantContext.execute("scope-162ac487", TenantContext::resolveTenantIds);
+			assertArrayEquals(new Object[]{"scope-162ac487"}, inner);
+			return TenantContext.resolveTenantIds();
+		});
+		assertArrayEquals(new Object[]{"230117"}, outer);
+		assertNull(TenantContext.current());
+	}
+
 	/** 作用域退出后 ThreadLocal 归位，无残留串号 */
 	@Test
 	void scopeExitRestoresCleanState() {

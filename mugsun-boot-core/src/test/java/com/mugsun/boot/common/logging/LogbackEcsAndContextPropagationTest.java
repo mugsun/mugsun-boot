@@ -24,8 +24,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class LogbackEcsAndContextPropagationTest {
 
+	private static final String FIXTURE_CORRELATION_UUID = "a5e150c2-94ca-443f-8656-dcec702fcde2";
+
 	@Test
-	@DisplayName("MUGSUN_LOG_FORMAT=json 输出合法 ECS JSON 且携带 traceId；plain 输出可读文本")
+	@DisplayName("MUGSUN_LOG_FORMAT=json 输出合法 ECS JSON 且携带 traceId 与关联标识；plain 输出可读文本")
 	void consoleEncoderSwitchesBetweenEcsJsonAndPlain() throws Exception {
 		LoggerContext ctx = new LoggerContext();
 		ctx.setMDCAdapter(new ch.qos.logback.classic.util.LogbackMDCAdapter());
@@ -38,7 +40,9 @@ class LogbackEcsAndContextPropagationTest {
 
 		try {
 			LoggingEvent event = new LoggingEvent("fqcn", logger, Level.INFO, "hello structured log", null, null);
-			event.setMDCPropertyMap(java.util.Map.of("traceId", "trace-ecs-9988"));
+			event.setMDCPropertyMap(java.util.Map.of(
+				"traceId", "trace-ecs-9988",
+				"correlationId", FIXTURE_CORRELATION_UUID));
 			String jsonLine = new String(jsonEncoder.encode(event), StandardCharsets.UTF_8).trim();
 			JsonNode node = TestJson.prodObjectMapper().readTree(jsonLine);
 			assertThat(node.path("message").asText()).isEqualTo("hello structured log");
@@ -46,6 +50,7 @@ class LogbackEcsAndContextPropagationTest {
 			assertThat(node.path("log").path("level").asText()).as("ECS JSON=%s", jsonLine).isEqualTo("INFO");
 			assertThat(node.path("ecs").path("version").asText()).as("ECS JSON=%s", jsonLine).isNotBlank();
 			assertThat(jsonLine).contains("trace-ecs-9988");
+			assertThat(jsonLine).contains(FIXTURE_CORRELATION_UUID);
 		} finally {
 			jsonEncoder.stop();
 		}

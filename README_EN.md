@@ -1,22 +1,102 @@
-# mugsun-boot
+<div align="center">
+  <a href="https://docs.mugsun.com/en/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/logo.svg" />
+      <img src="https://docs.mugsun.com/logo.svg" alt="Mugsun" width="220" />
+    </picture>
+  </a>
 
-[中文](./README.md) | [Docs](https://docs.mugsun.com/en/boot/) | [Changelog](./CHANGELOG.md)
+  <h1>mugsun-boot</h1>
 
-[![CI](https://github.com/mugsun/mugsun-boot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mugsun/mugsun-boot/actions/workflows/ci.yml)
-[![compose-full smoke](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml/badge.svg?branch=main)](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+  <p><strong>Production-ready modular monolith on JDK 21, Spring Boot 4.1 &amp; Jackson 3 — single-baseline 6-dialect Flyway migrations, SM2/SM3/SM4 cryptography, and pluggable AI / GIS / Analytics modules.</strong></p>
 
-The backend of mugsun: a Spring Boot 4 monolith that builds into a single executable JAR. It needs PostgreSQL and Redis at runtime.
+  <p>
+    <a href="https://github.com/mugsun/mugsun-boot/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-boot?style=flat-square&color=1d84ff" alt="Release" /></a>
+    <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+    <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/quality-gate.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/quality-gate.yml?branch=main&style=flat-square&label=Quality%20Gate" alt="Quality Gate" /></a>
+    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" /></a>
+    <a href="./pom.xml"><img src="https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.1" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-boot?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
+  </p>
 
-It ships with what most admin systems need, such as accounts and permissions, multi-tenancy and workflow. GIS, product analytics and AI are three optional modules that you can leave out of the build.
+  <p>
+    <a href="./README.md">简体中文</a> · <strong>English</strong>
+    &nbsp;&nbsp;|&nbsp;&nbsp;
+    <a href="https://docs.mugsun.com/en/boot/">Docs</a> ·
+    <a href="#60-second-quick-start">Quick Start</a> ·
+    <a href="https://docs.mugsun.com/en/guide/architecture">Architecture</a> ·
+    <a href="https://docs.mugsun.com/en/guide/benchmark">Benchmarks</a> ·
+    <a href="./CHANGELOG.md">Changelog</a>
+  </p>
+</div>
 
-The screenshot below is the Tracking > Overview page of the admin console.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/track/track-overview-dark-en.png" />
+    <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/readme/track-overview-en.png" />
+    <img src="https://docs.mugsun.com/readme/track-overview-en.png" alt="Mugsun Admin Console Analytics Overview" width="100%" />
+  </picture>
+</p>
 
-![The analytics overview page in the admin console](https://docs.mugsun.com/readme/track-overview-en.png)
+<details>
+<summary><strong>Explore more real UI screenshots (auto light/dark: RBAC / AI Orchestration / Codegen / GIS)</strong></summary>
 
-## Try it with Docker
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/pc/system-menu-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/readme/system-menu.png" />
+        <img src="https://docs.mugsun.com/readme/system-menu.png" alt="Dynamic Menu &amp; RBAC Permissions" width="100%" />
+      </picture>
+      <p align="center"><sub>Dynamic Menu &amp; Button-Level RBAC Permissions</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration.png" />
+        <img src="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration.png" alt="AI App Orchestration &amp; Knowledge Base" width="100%" />
+      </picture>
+      <p align="center"><sub>AI Model Gateway, App Orchestration &amp; pgvector RAG</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/codegen/gen-preview-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/codegen/gen-preview.png" />
+        <img src="https://docs.mugsun.com/screenshots/codegen/gen-preview.png" alt="Visual Codegen &amp; Live Source Preview" width="100%" />
+      </picture>
+      <p align="center"><sub>Data Modeling, Full-Stack Codegen &amp; Live Preview</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/gis/gis-workspace-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/gis/gis-workspace.png" />
+        <img src="https://docs.mugsun.com/screenshots/gis/gis-workspace.png" alt="GIS 2D/3D Spatial Workspace" width="100%" />
+      </picture>
+      <p align="center"><sub>GIS 2D/3D Layer Workspace, Spatial Queries &amp; MVT Tiles</sub></p>
+    </td>
+  </tr>
+</table>
 
-All you need is Docker (Compose v2.17+). The database, Redis, the backend and the admin console all run in containers.
+</details>
+
+---
+
+## Why mugsun-boot
+
+- **Modern, Clean Java Baseline**: Built on **JDK 21**, **Spring Boot 4.1.3**, and pure **Jackson 3** (`tools.jackson.*`, with Maven Enforcer banning Jackson 2 bridges), powered by MyBatis-Flex, Sa-Token, JetCache, and [mugsun-core](https://github.com/mugsun/mugsun-core) `1.0.0`.
+- **Single-JAR Modular Monolith**: **5 Maven modules** (`1,001` main Java classes, `119` REST controllers, `1,963` test methods). Optional **GIS**, **Analytics**, and **AI** modules can be pruned at build time via Maven profiles or toggled at runtime via env vars.
+- **One Codebase, Six SQL Dialects**: Single-baseline `V1__baseline.sql` migrations for **PostgreSQL 16**, **MySQL 8.4**, **Dameng DM8**, **openGauss 6**, **Oracle 23**, and **SQL Server 2022** (plus **KingbaseES 9** PG-compat), protected by immutable SHA-256 release checks in CI.
+- **Defense-in-Depth & Verified Quality**: Native **SM2 / SM3 / SM4-GCM** cryptography, concurrency-bounded **Argon2id**, **SM3+SM2 tamper-evident audit hash-chain**, fail-closed multi-tenancy, and a **3-Stage OIDC Quality Gate** (**100% PITest mutation coverage** across 13 core security classes, jqwik property tests, and Sigstore provenance attestation).
+
+---
+
+## 60-Second Quick Start
+
+All you need is Docker (Compose v2.17+). Launch PostgreSQL (PostGIS + pgvector), Redis, the backend, and the admin console in three commands:
 
 ```bash
 git clone https://github.com/mugsun/mugsun-boot.git && cd mugsun-boot
@@ -24,201 +104,198 @@ docker compose -f docker-compose.full.yml up -d --build
 docker compose -f docker-compose.full.yml run --rm init show
 ```
 
-The last command prints the admin password. Open <http://127.0.0.1:8088> and sign in as `admin`.
-
-The Compose file contains no default passwords. The database password, the admin password and the encryption keys are generated on first start and kept in Docker volumes.
-
-The admin console listens on localhost only. To reach it from another machine, set `MUGSUN_HTTP_BIND=0.0.0.0` before starting.
-
-CI runs these commands from scratch every week, including the sign-in and the first tracked event. The setup is meant for evaluation. For production, see [Configuration](https://docs.mugsun.com/en/boot/configuration) and the [security checklist](https://docs.mugsun.com/en/boot/security-checklist).
+1. The last command prints the randomly generated admin password. Zero default passwords are baked in — database credentials, admin password, and SM2/SM4 keys are generated on first boot into isolated `0600` Docker volumes.
+2. Open <http://127.0.0.1:8088> and sign in as `admin`. The console binds to localhost by default; set `MUGSUN_HTTP_BIND=0.0.0.0` before starting to expose it on your LAN.
+3. Verified from scratch every week by [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) (cold boot, sign-in, and first tracked event). For production hardening, see [Configuration](https://docs.mugsun.com/en/boot/configuration) and the [Security Checklist](https://docs.mugsun.com/en/boot/security-checklist).
 
 <details>
-<summary>More startup options</summary>
+<summary><strong>Local Development (JDK 21 + Maven 3.9+) &amp; Health Check</strong></summary>
 
-| To | Do this |
-| --- | --- |
-| Change the port | Set `MUGSUN_HTTP_PORT` before starting (default `8088`) |
-| Change the time zone | Set `MUGSUN_TZ` before starting (default `Asia/Shanghai`), for example `MUGSUN_TZ=UTC` |
-| Change the subnet | Set `MUGSUN_NET_PREFIX` to the first three octets before starting (default `172.30.88`), for example `MUGSUN_NET_PREFIX=10.88.0`. If the stack already exists, run `down` (without `-v`) first, then start it again |
-| See the sign-in hint | `docker compose -f docker-compose.full.yml logs ready` |
-| Start over with empty data | `docker compose -f docker-compose.full.yml down -v`, which deletes data and keys |
-| Build the admin console from local source | Put `mugsun-pc` next to this repository and start with `MUGSUN_PC_SRC=../mugsun-pc` |
-| Pin the database image | Set `MUGSUN_PG_IMAGE=ghcr.io/mugsun/postgis-pgvector@sha256:...` |
-
-The default database image is `ghcr.io/mugsun/postgis-pgvector:16-3.4`, built for amd64 and arm64. You don't have to build it locally.
-
-</details>
-
-## What's inside
-
-| Area | What you get |
-| --- | --- |
-| Accounts and permissions | Users, roles and departments. Menu and button permissions are configured in the console, and data scopes limit which rows a role can see. |
-| Multi-tenancy | One database and one set of tables serve many tenants. Business tables are isolated by `tenant_id` automatically. |
-| Workflow | Built on Warm-Flow. You draw flows in the console, with conditions, parallel branches and countersigning. |
-| Code generation | Turns a table into backend code, admin console pages and menu SQL. |
-| Forms | Design a form by drag and drop, or run CRUD on a business table directly. |
-| Open platform | Two ways in: OAuth2 (with PKCE) and API keys. |
-| Messages and files | In-app messages, SMS and email. Attachments go to local disk, MinIO or Alibaba Cloud OSS. |
-| Jobs and logs | Scheduled jobs run on PowerJob. The operation log is tamper-evident, and sign-ins and API calls have their own logs. |
-| Security | Sign-in has a [behavioural captcha](https://docs.mugsun.com/en/pc/captcha) and two-factor authentication. SM2 and SM4 are supported, APIs can be encrypted and fields can be masked. |
-| Analytics (optional) | Receives data from [@mugsun/track-web](https://github.com/mugsun/mugsun-track) and serves dashboards, error monitoring and session replay. |
-| GIS (optional) | Layers, scenes and spatial queries, with vector tile output. Basemaps can come from Tianditu, Amap and similar services. |
-| AI (optional) | Model access, chat and knowledge bases, with retrieval on pgvector. There is also an OpenAI-style chat endpoint. |
-
-Each feature has its own page under [Features](https://docs.mugsun.com/en/boot/features/). A mapping to the MLPS 2.0 Level 3 requirements is in [docs/security](./docs/security/等保2.0三级条款映射.md) (in Chinese).
-
-## Local development
-
-You need JDK 21, Maven 3.9+ and Docker.
-
-The [mugsun-core](https://github.com/mugsun/mugsun-core) `1.0.0` dependency is on Maven Central and is downloaded during the build, so there is nothing to install first.
+[mugsun-core](https://github.com/mugsun/mugsun-core) `1.0.0` is published on Maven Central and resolves automatically. Always build and run from the repository root with `-am` so local modules stay in sync:
 
 ```bash
 git clone https://github.com/mugsun/mugsun-boot.git && cd mugsun-boot
 docker compose up -d    # PostgreSQL on 5432, Redis on 6379
 ./mvnw -pl mugsun-boot-server -am package -DskipTests
-export MUGSUN_INIT_PASSWORD='<initial password for admin>'
+export MUGSUN_INIT_PASSWORD='<your-admin-password>'
 java -jar mugsun-boot-server/target/mugsun-boot.jar --spring.profiles.active=dev
 ```
 
-The backend is up when `curl http://localhost:8080/ping` answers. API docs are at <http://localhost:8080/swagger-ui/index.html>; they are turned off under the `prod` profile.
-
-`MUGSUN_INIT_PASSWORD` is only used to create `admin` when the database is first initialised. Under the `prod` profile the backend refuses to start without it.
-
-The admin console lives in [mugsun-pc](https://github.com/mugsun/mugsun-pc). Run `pnpm dev` there and open <http://localhost:3006>.
-
-Build and run from the repository root, and keep `-am` in the build command.
-
-Without `-am`, `mugsun-boot-core` comes from the jar in your local Maven repository, which may hold stale code from another branch.
-
-<details>
-<summary>Ports in use, no Redis, a different database address</summary>
-
-If 5432 or 6379 is taken, pick other host ports. The backend reads the same variables at startup:
+Verify the backend with a traced health check:
 
 ```bash
-export MUGSUN_DB_PORT=55432 MUGSUN_REDIS_PORT=56379
-docker compose up -d
+curl -H "X-Request-Id: req-966f1f595cae" http://localhost:8080/ping
 ```
 
-With the `dev` profile, a backend that cannot reach Redis falls back to in-process storage and logs a warning; you can still sign in.
+- OpenAPI UI is served at <http://localhost:8080/swagger-ui/index.html> (disabled under the `prod` profile).
+- `MUGSUN_INIT_PASSWORD` seeds `admin` only on initial database creation; under `prod`, startup fails closed if unset.
+- Run the admin console from [mugsun-pc](https://github.com/mugsun/mugsun-pc) with `pnpm dev` and open <http://localhost:3006>.
+- Put machine-specific overrides in `config/application-local.yml` (git-ignored; see `config/application-local.yml.example`).
+- Override colliding local ports via `MUGSUN_DB_PORT` / `MUGSUN_REDIS_PORT`. Under `dev`, an unreachable Redis falls back to in-process storage with a warning (set `mugsun.redis.mode=redis` to disable fallback; production requires Redis).
 
-Set `mugsun.redis.mode=redis` to forbid the fallback. Production must have Redis.
-
-| Variable | Purpose |
+| Dev Env Variable | Purpose |
 | --- | --- |
-| `MUGSUN_DB_HOST` `MUGSUN_DB_PORT` `MUGSUN_DB_NAME` | Database address |
-| `MUGSUN_DB_USERNAME` `MUGSUN_DB_PASSWORD` | Database account |
-| `MUGSUN_DB_URL` | A full JDBC URL instead of the parts above |
-| `MUGSUN_REDIS_HOST` `MUGSUN_REDIS_PORT` | Redis address; database 3 is used by default |
-| `TRACK_JDBC_URL` | Address of the analytics database `mugsun_track`; defaults to the same host as the main database |
-| `MUGSUN_FRONT_URL` | Address of the admin console, used for CORS and OAuth redirects; defaults to `http://localhost:3006` |
+| `MUGSUN_DB_HOST` `MUGSUN_DB_PORT` `MUGSUN_DB_NAME` | Primary database host, port, and database name |
+| `MUGSUN_DB_USERNAME` `MUGSUN_DB_PASSWORD` `MUGSUN_DB_URL` | Database credentials or full JDBC URL override |
+| `MUGSUN_REDIS_HOST` `MUGSUN_REDIS_PORT` | Redis address (defaults to database index `3`) |
+| `TRACK_JDBC_URL` | Separate `mugsun_track` analytics DB URL (defaults to main DB host) |
+| `MUGSUN_FRONT_URL` | Admin console origin for CORS & OAuth callbacks (default `http://localhost:3006`) |
 
-The `prod` profile does not read these variables. It uses `JDBC_URL`, `REDIS_HOST` and others, described in [Configuration](https://docs.mugsun.com/en/boot/configuration).
-
-Put machine-specific settings in `config/application-local.yml`. The file is ignored by git.
-
-The template is `application-local.yml.example` in the same directory.
-
-Without Docker, use `scripts/init-db.sql` as a reference to create the databases by hand.
+> The `prod` profile reads `JDBC_URL`, `REDIS_HOST`, and related production variables — see [Configuration](https://docs.mugsun.com/en/boot/configuration). Without Docker, see `scripts/init-db.sql` for manual DB creation.
 
 </details>
 
-## Build only the modules you need
+<details>
+<summary><strong>Docker Compose Startup Options (Ports / Time Zone / Subnet / Local Console)</strong></summary>
 
-All four modules go into the JAR by default. Use a Maven profile to pick a subset:
-
-```bash
-./mvnw -pl mugsun-boot-server -am package -DskipTests -Pbasic,'!full'
-```
-
-| Profile | Modules in the JAR |
+| Goal | Action |
 | --- | --- |
-| `full` (default) | core, gis, track and ai |
-| `basic` | core only |
-| `gis-only` `track-only` `ai-only` | core plus one optional module |
-| `kingbase` `dameng` | Adds the JDBC driver for KingbaseES or Dameng |
+| Change host port | Set `MUGSUN_HTTP_PORT` before starting (default `8088`) |
+| Allow LAN access | Set `MUGSUN_HTTP_BIND=0.0.0.0` before starting (default `127.0.0.1`) |
+| Change time zone | Set `MUGSUN_TZ` (default `Asia/Shanghai`, e.g. `MUGSUN_TZ=UTC`) |
+| Avoid subnet conflict | Set `MUGSUN_NET_PREFIX` to the first three octets (default `172.30.88`, e.g. `10.88.0`); run `down` (without `-v`) first if already up |
+| Print sign-in hint | `docker compose -f docker-compose.full.yml logs ready` |
+| Wipe & reset stack | `docker compose -f docker-compose.full.yml down -v` (deletes data and secret volumes) |
+| Build local console | Place `mugsun-pc` beside this repo and run with `MUGSUN_PC_SRC=../mugsun-pc` |
+| Pin PostgreSQL image | Set `MUGSUN_PG_IMAGE=ghcr.io/mugsun/postgis-pgvector@sha256:...` (defaults to multi-arch `16-3.4`) |
 
-`basic` and the three `*-only` profiles must be combined with `'!full'`.
+</details>
 
-You can also switch a module off without rebuilding. Set its variable to `false` at startup:
+---
 
-| Variable | Module |
-| --- | --- |
-| `MUGSUN_GIS_ENABLED` | GIS |
-| `MUGSUN_TRACK_ENABLED` | Analytics |
-| `MUGSUN_AI_ENABLED` | AI |
-
-These three variables accept only `true` and `false`.
-
-The full rules for these switches are in [Architecture](https://docs.mugsun.com/en/guide/architecture). How the modules are split is described in the [module design notes](./docs/可选模块装配.md) (in Chinese).
-
-## Other databases
-
-The default is PostgreSQL 16 with the PostGIS and pgvector extensions. Flyway manages the schema and upgrades it at startup.
-
-KingbaseES and Dameng each have a Maven profile, and openGauss has its own set of scripts. Coverage and deployment steps are in the [domestic database guide](./docs/信创国产库适配指南.md) (in Chinese).
-
-Analytics data lives in a separate database, `mugsun_track`, apart from the business data.
-
-## Layout
+## System Architecture
 
 ```mermaid
 flowchart LR
-    PC["Admin console<br/>mugsun-pc"]
-    SDK["Your web pages<br/>@mugsun/track-web"]
+    n_3ddf26["Admin Console<br/>mugsun-pc"]
+    n_20753f["Web App<br/>@mugsun/track-web"]
 
-    subgraph BOOT["mugsun-boot (one JAR)"]
-        CORE["core<br/>accounts, tenants, workflow"]
-        TRACK["track (optional)<br/>analytics"]
-        GIS["gis (optional)<br/>maps and spatial queries"]
-        AI["ai (optional)<br/>models and knowledge bases"]
+    subgraph BOOT["mugsun-boot (Executable JAR · Spring Boot 4.1 + JDK 21)"]
+        CORE["core<br/>RBAC · Multi-Tenancy · Workflow · OAuth2 · Audit"]
+        TRACK["track (optional)<br/>Event Analytics · Web Vitals · Session Replay"]
+        GIS["gis (optional)<br/>Layers · Spatial Queries · MVT Vector Tiles"]
+        AI["ai (optional)<br/>Model Gateway · RAG · Spring AI"]
     end
 
-    PG[("PostgreSQL 16<br/>PostGIS + pgvector")]
-    REDIS[("Redis 7")]
+    n_51400b[("PostgreSQL 16<br/>PostGIS + pgvector<br/>(6 SQL Dialects)")]
+    n_65d269[("Redis 7<br/>Sessions · Cache · Rate Limit")]
 
-    PC -->|"/api"| BOOT
-    SDK -->|"/track/collect"| TRACK
-    BOOT --> PG
-    BOOT --> REDIS
+    n_3ddf26 -->|"/api"| BOOT
+    n_20753f -->|"/track/collect"| TRACK
+    BOOT --> n_51400b
+    BOOT --> n_65d269
 ```
 
-| Directory | Contents |
+---
+
+## Core Capabilities
+
+| Domain | Included Out of the Box |
 | --- | --- |
-| `mugsun-boot-core` | Core features such as accounts, permissions, tenants and workflow |
-| `mugsun-boot-track` | Ingestion, aggregation and replay of analytics data |
-| `mugsun-boot-gis` | Layers, spatial queries and vector tiles |
-| `mugsun-boot-ai` | Models, chat and knowledge bases |
-| `mugsun-boot-server` | Packaging only; it assembles the modules above into one executable JAR |
+| Accounts & RBAC | Users, roles, departments, and positions; data-driven menus, button permissions, and role-based row-level data scopes. |
+| Multi-Tenancy | Shared-schema `tenant_id` isolation with tenant packages and dedicated datasource routing; fail-closed when tenant context is missing. |
+| Workflow Engine | Built on Warm-Flow with visual flow graphs, conditional branches, parallel gateways, countersigning, and rollback. |
+| Codegen & Low-Code Forms | Generate backend code, Vue console views, and menu SQL from database tables; drag-and-drop forms and live table CRUD. |
+| Open Platform | Built-in OAuth2 (with PKCE) and API Key authentication with scoped access control. |
+| Messaging & Storage | Hot-reloaded in-app, SMS, and email templates; attachments on local disk, MinIO, or Alibaba Cloud OSS. |
+| Jobs & Audit Logs | Distributed jobs via PowerJob; segregated sign-in, API access, and tamper-evident operation audit logs. |
+| Analytics (Optional) | Ingests [@mugsun/track-web](https://github.com/mugsun/mugsun-track) events into a dedicated `mugsun_track` database for dashboards, issue tracking, Web Vitals, and replay. |
+| GIS Engine (Optional) | 2D/3D layers, spatial queries, and PostGIS `ST_AsMVT` vector tiles (gracefully falls back to Java-side JTS/GeographicLib when PostGIS is absent). |
+| AI Platform (Optional) | Multi-provider LLM gateway, app orchestration, pgvector knowledge bases, OpenAI-compatible chat API, and zero-config `ChatClient.Builder` injection ([Spring AI notes](./docs/Spring-AI接入.md), ZH). |
 
-Data access uses MyBatis-Flex, authentication uses Sa-Token and caching uses JetCache.
+See [Features](https://docs.mugsun.com/en/boot/features/) and [Behavioral Captcha](https://docs.mugsun.com/en/pc/captcha) for full guides.
 
-The AI module ships Spring AI's model interfaces and chat client: inject `ChatClient.Builder` in your code to call the models configured on the Models page, with no extra configuration. See [docs/Spring-AI接入.md](./docs/Spring-AI接入.md) (in Chinese). The platform's own chat, knowledge bases and vector search are still implemented by the module itself.
+---
 
-## Current limits
+## 5 Maven Modules & Pluggable Toggles
 
-The current release is `1.0.0`. Read the [changelog](./CHANGELOG.md) and the [upgrade guide](https://docs.mugsun.com/en/boot/upgrade) before upgrading.
+| Module Directory | Responsibility | Footprint |
+| --- | --- | --- |
+| `mugsun-boot-core` | Core domain: RBAC, multi-tenancy, workflow, codegen, forms, OAuth2, messaging, crypto & audit | 717 classes / 81 controllers |
+| `mugsun-boot-gis` | Optional: GIS layers, scenes, spatial queries (JTS / GeographicLib / PostGIS), MVT vector tiles | 59 classes / 9 controllers |
+| `mugsun-boot-track` | Optional: analytics ingestion, dashboards, error issues, user journeys & session replay | 103 classes / 9 controllers |
+| `mugsun-boot-ai` | Optional: LLM gateway, pgvector knowledge bases, app orchestration & guarded Spring AI | 122 classes / 20 controllers |
+| `mugsun-boot-server` | Assembly shell: packages selected modules and JDBC drivers into a single executable `mugsun-boot.jar` | Packaging & full-stack ITs |
 
-- There is no public demo. The commands above give you a complete local setup.
-- Scheduled jobs need a PowerJob server that you deploy yourself, plus `POWERJOB_ENABLED=true`. The default Compose files do not include it.
+### Build-Time Profiles & Runtime Env Switches
 
-## Related repositories
+```bash
+# Example: package core only (exclude GIS / Track / AI); always add '!full' for custom profiles
+./mvnw -pl mugsun-boot-server -am package -DskipTests -Pbasic,'!full'
 
-| Repository | What it is |
+# Example: full modules + MySQL 8 driver and Flyway plugin
+./mvnw -pl mugsun-boot-server -am package -DskipTests -Pfull,mysql
+```
+
+| Mechanism | Profile / Variable | Effect |
+| --- | --- | --- |
+| Assembly Profiles | `full` (default) / `basic` / `gis-only` / `track-only` / `ai-only` | Select modules bundled into `mugsun-boot.jar` (combine custom profiles with `'!full'`) |
+| DB Driver Profiles | `mysql` / `kingbase` / `dameng` / `oracle` / `sqlserver` | Bundle target JDBC driver and Flyway dialect extension |
+| Quality Profiles | `fast` / `coverage` / `mutation` | Parallel unit tests / JaCoCo coverage / PITest 100% mutation testing |
+| Runtime Switches | `MUGSUN_GIS_ENABLED` / `MUGSUN_TRACK_ENABLED` / `MUGSUN_AI_ENABLED` | Toggle optional modules without rebuilding (accepts strictly `true` or `false`) |
+
+See [Architecture](https://docs.mugsun.com/en/guide/architecture) and [Module Assembly Design](./docs/可选模块装配.md) (ZH) for complete switch rules.
+
+---
+
+## 6-Dialect Database Matrix & Single-Baseline Flyway
+
+Every supported dialect maintains an equivalent single-baseline `V1__baseline.sql` for clean installs. Released scripts are pinned in `db/RELEASED-0.2.sha256` and verified immutable by CI.
+
+| Database Dialect | Migration Path & Baseline | Tables | Maven Profile / Driver Setup |
+| --- | --- | ---: | --- |
+| **PostgreSQL 16** (Default) | `db/migration/V1__baseline.sql` (+ `V17` GiST Java migration) | 111 | Built-in driver (PostGIS + pgvector; Track DB `T1__baseline.sql`: 22 tables) |
+| **MySQL 8.4** (8.0+) | `db/migration-mysql/V1__baseline.sql` | 109 | `-Pmysql` (90-case live MySQL 8.4 CI smoke gate; Track DB: 17 tables) |
+| **Dameng DM8** | `db/migration-dm/V1__baseline.sql` | 109 | `-Pdameng` (`DmJdbcDriver18` + `db-migration-dameng-flyway`) |
+| **openGauss 6** (5.1 / 6.0) | `db/migration-og/V1__baseline.sql` | 109 | `DBCOMPATIBILITY 'PG'`, initialized via `gsql` (see guide) |
+| **Oracle 23** (19c+) | `db/migration-oracle/V1__baseline.sql` | 109 | `-Poracle` (`ojdbc11` + `flyway-database-oracle`) |
+| **SQL Server 2022** | `db/migration-sqlserver/V1__baseline.sql` | 109 | `-Psqlserver` (`mssql-jdbc` + `flyway-sqlserver`) |
+
+> **KingbaseES 9**: PostgreSQL-compatible via `-Pkingbase` and `db/migration/V1__baseline.sql`. See the [Domestic Database Guide](./docs/信创国产库适配指南.md) (ZH) and [Migration Notes](./mugsun-boot-core/src/main/resources/db/migration/README.md) (ZH).
+
+---
+
+## Security & Engineering Guardrails
+
+| Pillar | Implementation |
 | --- | --- |
-| [mugsun-pc](https://github.com/mugsun/mugsun-pc) | The admin console. Its menus and button permissions come from this backend |
-| [mugsun-core](https://github.com/mugsun/mugsun-core) | Shared dependencies: the response envelope, global exception handling and API encryption |
-| [mugsun-track](https://github.com/mugsun/mugsun-track) | The browser tracking SDK. It reports to the analytics module here |
-| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | Source of the documentation site, [docs.mugsun.com](https://docs.mugsun.com/en/) |
+| **SM2 / SM3 / SM4 Cryptography** | **SM2** password transport encryption on sign-in/reset (unified failure response prevents format oracles); **SM4-GCM** authenticated encryption for sensitive columns, credentials, and API payloads; **SM3** digest and blind indexing. |
+| **Password & MFA Hardening** | Concurrency-bounded **Argon2id** (`KdfBoundedPasswordEncoder`) with transparent BCrypt migration; TOTP 2FA with 10 Argon2id-hashed one-time recovery codes; [behavioral captcha](https://docs.mugsun.com/en/pc/captcha) and `PlaintextPasswordTlsGate`. |
+| **Tamper-Evident Audit Chain** | Every `sys_oper_log` row chains `SM3(canonical ‖ prev_hash)` and carries an **SM2** signature; one-click chain verification pinpoints the exact first tampered record. MLPS 2.0 Level 3 mapping in [docs/security](./docs/security/等保2.0三级条款映射.md) (ZH). |
+| **Architecture & Enforcer Guards** | 12 architectural guard tests (`com.mugsun.boot.arch`) enforce tenant isolation, production-parity Jackson 3 tests, module toggles, and repo cleanliness; Maven Enforcer bans Jackson 2 bridges, `io.modelcontextprotocol*`, and non-whitelisted Spring AI packages (only 4 core libraries allowed). |
+| **3-Stage OIDC Quality Gate** | [quality-gate.yml](./.github/workflows/quality-gate.yml): **Stage 1** runs full tests, JaCoCo, SpotBugs + FindSecBugs, **jqwik** property tests, and **PITest 100% mutation coverage** on 13 core security classes; **Stage 2** evaluates from trusted `main` rules with Trivy (vuln/secret/misconfig), CycloneDX SBOM, Semgrep SAST, and Gitleaks; **Stage 3** issues **Sigstore OIDC** build provenance attestations on `main`. |
+| **10M-Row Benchmarks** | Full latency, throughput, and soak-stability benchmarks are published at [Benchmarks](https://docs.mugsun.com/en/guide/benchmark). |
 
-## Contributing
+---
 
-Read the [contributing guide](https://github.com/mugsun/.github/blob/main/CONTRIBUTING_EN.md) before you send a change. For schema changes, follow the [migration notes](./mugsun-boot-core/src/main/resources/db/migration/README.md) (in Chinese): released baseline and migration scripts must not be edited; add new versioned scripts for subsequent changes.
+## Operational Notes
 
-Report security issues privately as described in [SECURITY.md](https://github.com/mugsun/.github/blob/main/SECURITY.md). Please do not open a public issue.
+- Current stable release is **`v1.0.0`**. Review [CHANGELOG.md](./CHANGELOG.md) and the [Upgrade Guide](https://docs.mugsun.com/en/boot/upgrade) before upgrading.
+- There is no shared public demo; run the 3-command Docker Compose stack above for an isolated local instance in 60 seconds.
+- Scheduled jobs require an external PowerJob Server with `POWERJOB_ENABLED=true` (not bundled in the default Compose files).
 
-## License
+---
 
-MIT, see [LICENSE](./LICENSE). Third-party notices are in [NOTICE](./NOTICE).
+## Mugsun Ecosystem
+
+| Repository | Version | Role |
+| --- | --- | --- |
+| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | `v1.0.0` | Modular Spring Boot 4 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects) |
+| [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
+| [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central foundation (BOM + zero-Spring core tool + 16 Spring Boot 4 starters) |
+| [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
+| [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.1` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
+| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [docs.mugsun.com](https://docs.mugsun.com/en/) & `llms.txt` source |
+| [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.0.0` | 11 Agent Skills for AI coding workflows (planning, design, SQL migrations, TDD, patrol & review) |
+
+---
+
+> ⭐ **100% MIT open source — no paywalls, no encrypted bundles.** If Mugsun saves your team engineering time, give the repository a **Star** or open an [Issue](https://github.com/mugsun/mugsun-boot/issues) with feedback and feature requests.
+
+## Contributing & License
+
+- Please read the [Contributing Guide](https://github.com/mugsun/.github/blob/main/CONTRIBUTING_EN.md) before opening a PR. For schema changes, follow the [Migration Notes](./mugsun-boot-core/src/main/resources/db/migration/README.md) (ZH): released baselines are immutable; add versioned migrations across all 6 dialects.
+- Report security vulnerabilities privately via [SECURITY.md](https://github.com/mugsun/.github/blob/main/SECURITY.md); please do not open public issues.
+- Released under the [MIT License](./LICENSE). Third-party notices are in [NOTICE](./NOTICE).
+
+<!-- doc-rev: r1-0b1fd512 -->
