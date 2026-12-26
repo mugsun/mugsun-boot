@@ -88,7 +88,7 @@
 ## Why mugsun-boot
 
 - **Modern, Clean Java Baseline**: Built on **JDK 21**, **Spring Boot 4.1.3**, and pure **Jackson 3** (`tools.jackson.*`, with Maven Enforcer banning Jackson 2 bridges), powered by MyBatis-Flex, Sa-Token, JetCache, and [mugsun-core](https://github.com/mugsun/mugsun-core) `1.0.0`.
-- **Single-JAR Modular Monolith**: **5 Maven modules** (`1,001` main Java classes, `119` REST controllers, `1,963` test methods). Optional **GIS**, **Analytics**, and **AI** modules can be pruned at build time via Maven profiles or toggled at runtime via env vars.
+- **Single-JAR Modular Monolith**: **5 Maven modules** (`1,001` main Java classes, `119` REST controllers, `1,964` test methods). Optional **GIS**, **Analytics**, and **AI** modules can be pruned at build time via Maven profiles or toggled at runtime via env vars.
 - **One Codebase, Six SQL Dialects**: Single-baseline `V1__baseline.sql` migrations for **PostgreSQL 16**, **MySQL 8.4**, **Dameng DM8**, **openGauss 6**, **Oracle 23**, and **SQL Server 2022** (plus **KingbaseES 9** PG-compat), protected by immutable SHA-256 release checks in CI.
 - **Defense-in-Depth & Verified Quality**: Native **SM2 / SM3 / SM4-GCM** cryptography, concurrency-bounded **Argon2id**, **SM3+SM2 tamper-evident audit hash-chain**, fail-closed multi-tenancy, and a **3-Stage OIDC Quality Gate** (**100% PITest mutation coverage** across 13 core security classes, jqwik property tests, and Sigstore provenance attestation).
 
@@ -121,10 +121,10 @@ export MUGSUN_INIT_PASSWORD='<your-admin-password>'
 java -jar mugsun-boot-server/target/mugsun-boot.jar --spring.profiles.active=dev
 ```
 
-Verify the backend with a traced health check:
+Verify the backend is ready:
 
 ```bash
-curl -H "X-Request-Id: req-966f1f595cae" http://localhost:8080/ping
+curl http://localhost:8080/ping
 ```
 
 - OpenAPI UI is served at <http://localhost:8080/swagger-ui/index.html> (disabled under the `prod` profile).
@@ -167,8 +167,8 @@ curl -H "X-Request-Id: req-966f1f595cae" http://localhost:8080/ping
 
 ```mermaid
 flowchart LR
-    n_3ddf26["Admin Console<br/>mugsun-pc"]
-    n_20753f["Web App<br/>@mugsun/track-web"]
+    PC["Admin Console<br/>mugsun-pc"]
+    WEB["Web App<br/>@mugsun/track-web"]
 
     subgraph BOOT["mugsun-boot (Executable JAR · Spring Boot 4.1 + JDK 21)"]
         CORE["core<br/>RBAC · Multi-Tenancy · Workflow · OAuth2 · Audit"]
@@ -177,13 +177,13 @@ flowchart LR
         AI["ai (optional)<br/>Model Gateway · RAG · Spring AI"]
     end
 
-    n_51400b[("PostgreSQL 16<br/>PostGIS + pgvector<br/>(6 SQL Dialects)")]
-    n_65d269[("Redis 7<br/>Sessions · Cache · Rate Limit")]
+    PG[("PostgreSQL 16<br/>PostGIS + pgvector<br/>(6 SQL Dialects)")]
+    REDIS[("Redis 7<br/>Sessions · Cache · Rate Limit")]
 
-    n_3ddf26 -->|"/api"| BOOT
-    n_20753f -->|"/track/collect"| TRACK
-    BOOT --> n_51400b
-    BOOT --> n_65d269
+    PC -->|"/api"| BOOT
+    WEB -->|"/track/collect"| TRACK
+    BOOT --> PG
+    BOOT --> REDIS
 ```
 
 ---
@@ -244,7 +244,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 
 | Database Dialect | Migration Path & Baseline | Tables | Maven Profile / Driver Setup |
 | --- | --- | ---: | --- |
-| **PostgreSQL 16** (Default) | `db/migration/V1__baseline.sql` (+ `V17` GiST Java migration) | 111 | Built-in driver (PostGIS + pgvector; Track DB `T1__baseline.sql`: 22 tables) |
+| **PostgreSQL 16** (Default) | `db/migration/V1__baseline.sql` (+ `V17` GiST Java migration) | 111 | Built-in driver (PostGIS + pgvector; Track DB `T1__baseline.sql`: 19 tables, incl. 2 default partitions) |
 | **MySQL 8.4** (8.0+) | `db/migration-mysql/V1__baseline.sql` | 109 | `-Pmysql` (90-case live MySQL 8.4 CI smoke gate; Track DB: 17 tables) |
 | **Dameng DM8** | `db/migration-dm/V1__baseline.sql` | 109 | `-Pdameng` (`DmJdbcDriver18` + `db-migration-dameng-flyway`) |
 | **openGauss 6** (5.1 / 6.0) | `db/migration-og/V1__baseline.sql` | 109 | `DBCOMPATIBILITY 'PG'`, initialized via `gsql` (see guide) |
@@ -263,7 +263,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 | **Password & MFA Hardening** | Concurrency-bounded **Argon2id** (`KdfBoundedPasswordEncoder`) with transparent BCrypt migration; TOTP 2FA with 10 Argon2id-hashed one-time recovery codes; [behavioral captcha](https://docs.mugsun.com/en/pc/captcha) and `PlaintextPasswordTlsGate`. |
 | **Tamper-Evident Audit Chain** | Every `sys_oper_log` row chains `SM3(canonical ‖ prev_hash)` and carries an **SM2** signature; one-click chain verification pinpoints the exact first tampered record. MLPS 2.0 Level 3 mapping in [docs/security](./docs/security/等保2.0三级条款映射.md) (ZH). |
 | **Architecture & Enforcer Guards** | 12 architectural guard tests (`com.mugsun.boot.arch`) enforce tenant isolation, production-parity Jackson 3 tests, module toggles, and repo cleanliness; Maven Enforcer bans Jackson 2 bridges, `io.modelcontextprotocol*`, and non-whitelisted Spring AI packages (only 4 core libraries allowed). |
-| **3-Stage OIDC Quality Gate** | [quality-gate.yml](./.github/workflows/quality-gate.yml): **Stage 1** runs full tests, JaCoCo, SpotBugs + FindSecBugs, **jqwik** property tests, and **PITest 100% mutation coverage** on 13 core security classes; **Stage 2** evaluates from trusted `main` rules with Trivy (vuln/secret/misconfig), CycloneDX SBOM, Semgrep SAST, and Gitleaks; **Stage 3** issues **Sigstore OIDC** build provenance attestations on `main`. |
+| **3-Stage OIDC Quality Gate** | [quality-gate.yml](./.github/workflows/quality-gate.yml): **Stage 1** runs full tests, JaCoCo, SpotBugs + FindSecBugs, **jqwik** property tests, and **PITest 100% mutation coverage** on 13 core security classes; **Stage 2** evaluates from trusted `main` rules with Trivy (vuln/secret/misconfig), CycloneDX SBOM, and Semgrep SAST; **Stage 3** issues **Sigstore OIDC** build provenance attestations on `main`; [ci.yml](./.github/workflows/ci.yml) and [repo-checks.yml](./.github/workflows/repo-checks.yml) run full-history Gitleaks secret scanning and workflow lint. |
 | **10M-Row Benchmarks** | Full latency, throughput, and soak-stability benchmarks are published at [Benchmarks](https://docs.mugsun.com/en/guide/benchmark). |
 
 ---
@@ -280,7 +280,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 
 | Repository | Version | Role |
 | --- | --- | --- |
-| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | `v1.0.0` | Modular Spring Boot 4 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects) |
+| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | **`v1.0.0`** | **Modular Spring Boot 4 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects)** |
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
 | [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central foundation (BOM + zero-Spring core tool + 16 Spring Boot 4 starters) |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
@@ -297,5 +297,3 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 - Please read the [Contributing Guide](https://github.com/mugsun/.github/blob/main/CONTRIBUTING_EN.md) before opening a PR. For schema changes, follow the [Migration Notes](./mugsun-boot-core/src/main/resources/db/migration/README.md) (ZH): released baselines are immutable; add versioned migrations across all 6 dialects.
 - Report security vulnerabilities privately via [SECURITY.md](https://github.com/mugsun/.github/blob/main/SECURITY.md); please do not open public issues.
 - Released under the [MIT License](./LICENSE). Third-party notices are in [NOTICE](./NOTICE).
-
-<!-- doc-rev: r1-0b1fd512 -->

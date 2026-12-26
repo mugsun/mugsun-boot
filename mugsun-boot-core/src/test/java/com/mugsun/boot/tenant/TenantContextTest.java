@@ -65,8 +65,8 @@ class TenantContextTest {
 	@Test
 	void nestedExecuteRestoresOuterTenantScope() {
 		Object[] outer = TenantContext.execute("230117", () -> {
-			Object[] inner = TenantContext.execute("scope-162ac487", TenantContext::resolveTenantIds);
-			assertArrayEquals(new Object[]{"scope-162ac487"}, inner);
+			Object[] inner = TenantContext.execute("230118", TenantContext::resolveTenantIds);
+			assertArrayEquals(new Object[]{"230118"}, inner);
 			return TenantContext.resolveTenantIds();
 		});
 		assertArrayEquals(new Object[]{"230117"}, outer);

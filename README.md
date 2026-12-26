@@ -88,7 +88,7 @@
 ## 为什么选择 mugsun-boot
 
 - **前沿且干净的技术基线**：基于 **JDK 21**、**Spring Boot 4.1.3** 与纯 **Jackson 3**（`tools.jackson.*`，Maven Enforcer 强制禁止 Jackson 2 桥接包），集成 MyBatis-Flex、Sa-Token、JetCache 与 [mugsun-core](https://github.com/mugsun/mugsun-core) `1.0.0`。
-- **单可执行 JAR 模块化单体**：全仓 **5 个 Maven 模块**（`1,001` 个主源类、`119` 个 REST 控制器、`1,963` 个测试方法）；**GIS、埋点分析、AI** 既支持打包期按 Maven Profile 裁剪，也支持运行期环境变量开关。
+- **单可执行 JAR 模块化单体**：全仓 **5 个 Maven 模块**（`1,001` 个主源类、`119` 个 REST 控制器、`1,964` 个测试方法）；**GIS、埋点分析、AI** 既支持打包期按 Maven Profile 裁剪，也支持运行期环境变量开关。
 - **一套代码适配六大数据库方言**：PostgreSQL 16、MySQL 8.4、达梦 DM8、openGauss 6、Oracle 23 与 SQL Server 2022（兼容人大金仓 KingbaseES 9），均维护单一 `V1__baseline.sql` 并由 CI 哈希锁守卫不可篡改。
 - **生产级安全与工程护栏**：内置国密 **SM2 / SM3 / SM4-GCM**、并发有界 **Argon2id**、**SM3+SM2 防篡改审计哈希链**、Fail-Closed 多租户隔离，以及三阶段 OIDC 质量门禁（13 个核心安全类 **PITest 100% 变异覆盖** + jqwik 属性测试 + Sigstore 溯源证明）。
 
@@ -121,10 +121,10 @@ export MUGSUN_INIT_PASSWORD='<your-admin-password>'
 java -jar mugsun-boot-server/target/mugsun-boot.jar --spring.profiles.active=dev
 ```
 
-使用带链路标识的探活请求确认服务就绪：
+执行探活请求确认服务就绪：
 
 ```bash
-curl -H "X-Request-Id: req-966f1f595cae" http://localhost:8080/ping
+curl http://localhost:8080/ping
 ```
 
 - OpenAPI 接口文档位于 <http://localhost:8080/swagger-ui/index.html>（`prod` 配置下自动关闭）。
@@ -167,8 +167,8 @@ curl -H "X-Request-Id: req-966f1f595cae" http://localhost:8080/ping
 
 ```mermaid
 flowchart LR
-    n_3ddf26["管理后台<br/>mugsun-pc"]
-    n_20753f["业务页面<br/>@mugsun/track-web"]
+    PC["管理后台<br/>mugsun-pc"]
+    WEB["业务页面<br/>@mugsun/track-web"]
 
     subgraph BOOT["mugsun-boot（单可执行 JAR · Spring Boot 4.1 + JDK 21）"]
         CORE["core<br/>RBAC · 多租户 · 工作流 · 开放平台 · 国密审计"]
@@ -177,13 +177,13 @@ flowchart LR
         AI["ai（可选）<br/>模型网关 · 知识库 · Spring AI"]
     end
 
-    n_51400b[("PostgreSQL 16<br/>PostGIS + pgvector<br/>（6 大方言单基线可切换）")]
-    n_65d269[("Redis 7<br/>会话 · 缓存 · 限流")]
+    PG[("PostgreSQL 16<br/>PostGIS + pgvector<br/>（6 大方言单基线可切换）")]
+    REDIS[("Redis 7<br/>会话 · 缓存 · 限流")]
 
-    n_3ddf26 -->|"/api"| BOOT
-    n_20753f -->|"/track/collect"| TRACK
-    BOOT --> n_51400b
-    BOOT --> n_65d269
+    PC -->|"/api"| BOOT
+    WEB -->|"/track/collect"| TRACK
+    BOOT --> PG
+    BOOT --> REDIS
 ```
 
 ---
@@ -244,7 +244,7 @@ flowchart LR
 
 | 数据库方言 | 迁移目录与基线 | 主库表数 | Maven Profile / 接入方式 |
 | --- | --- | ---: | --- |
-| **PostgreSQL 16**（默认） | `db/migration/V1__baseline.sql`（含 `V17` GiST Java 迁移） | 111 | 内置驱动（含 PostGIS + pgvector；埋点库 `T1__baseline.sql` 22 张表） |
+| **PostgreSQL 16**（默认） | `db/migration/V1__baseline.sql`（含 `V17` GiST Java 迁移） | 111 | 内置驱动（含 PostGIS + pgvector；埋点库 `T1__baseline.sql` 19 张表，含 2 张默认分区） |
 | **MySQL 8.4**（8.0+） | `db/migration-mysql/V1__baseline.sql` | 109 | `-Pmysql`（CI 90 用例真实 MySQL 8.4 冒烟验证；埋点库 17 张表） |
 | **达梦 DM8** | `db/migration-dm/V1__baseline.sql` | 109 | `-Pdameng`（`DmJdbcDriver18` + `db-migration-dameng-flyway`） |
 | **openGauss 6**（5.1 / 6.0） | `db/migration-og/V1__baseline.sql` | 109 | `DBCOMPATIBILITY 'PG'`，通过 `gsql` 灌库（详见适配指南） |
@@ -263,7 +263,7 @@ flowchart LR
 | **口令与多因子认证** | 并发有界 **Argon2id** 密码编码器（兼容历史 BCrypt 并登录透明升级）；支持 TOTP 双因子与 10 组 Argon2id 哈希一次性恢复码；内置[行为验证码](https://docs.mugsun.com/pc/captcha)与 TLS 明文口令守卫。 |
 | **防篡改审计哈希链** | 操作日志 `sys_oper_log` 按 `SM3(规范字段 ‖ prev_hash)` 串联并逐条 **SM2** 签名，支持一键全链验签并精确定位首个被篡改记录；等保 2.0 三级映射见 [docs/security](./docs/security/等保2.0三级条款映射.md)。 |
 | **架构与依赖守卫** | 12 项架构守卫测试（`com.mugsun.boot.arch`）守护租户边界、生产同构 Jackson 3、模块开关与仓库整洁度；Maven Enforcer 强制禁用 Jackson 2 桥接包、`io.modelcontextprotocol*` 及非白名单 Spring AI 包（仅放行 4 个受控核心包）。 |
-| **三阶段 OIDC 质量门禁** | [quality-gate.yml](./.github/workflows/quality-gate.yml)：**Stage 1** 执行全量单测、JaCoCo、SpotBugs + FindSecBugs、**jqwik** 属性测试及 13 个核心安全类 **PITest 100% 变异覆盖**；**Stage 2** 由受信任 `main` 策略执行 Trivy（漏洞/密钥/误配）、CycloneDX SBOM、Semgrep SAST 与 Gitleaks；**Stage 3** 通过 **Sigstore OIDC** 为 `main` 产出的证据清单与 SBOM 签发构建溯源证明。 |
+| **三阶段 OIDC 质量门禁** | [quality-gate.yml](./.github/workflows/quality-gate.yml)：**Stage 1** 执行全量单测、JaCoCo、SpotBugs + FindSecBugs、**jqwik** 属性测试及 13 个核心安全类 **PITest 100% 变异覆盖**；**Stage 2** 由受信任 `main` 策略执行 Trivy（漏洞/密钥/误配）、CycloneDX SBOM 与 Semgrep SAST；**Stage 3** 通过 **Sigstore OIDC** 为 `main` 产出的证据清单与 SBOM 签发构建溯源证明；另有 [ci.yml](./.github/workflows/ci.yml) 与 [repo-checks.yml](./.github/workflows/repo-checks.yml) 执行全历史 Gitleaks 密钥扫描与工作流校验。 |
 | **千万级数据压测** | 全链路数据库分规模延迟、并发吞吐与长稳压测报告见[压测基准](https://docs.mugsun.com/guide/benchmark)。 |
 
 ---
@@ -280,7 +280,7 @@ flowchart LR
 
 | 仓库 | 版本 | 定位 |
 | --- | --- | --- |
-| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | `v1.0.0` | Spring Boot 4 模块化后端（权限、多租户、工作流、埋点、GIS、AI，六库方言） |
+| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | **`v1.0.0`** | **Spring Boot 4 模块化后端（权限、多租户、工作流、埋点、GIS、AI，六库方言）** |
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus 管理后台，动态菜单权限与亮暗双主题 |
 | [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central 公共基座（BOM + 零 Spring 工具包 + 16 个 Spring Boot 4 Starter） |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | 自托管浏览器埋点 SDK（`@mugsun/track-web`，行为、Web Vitals、错误与会话回放） |
@@ -297,5 +297,3 @@ flowchart LR
 - 提交前请阅读[贡献指南](./CONTRIBUTING.md)；涉及库表变更请遵循[迁移脚本说明](./mugsun-boot-core/src/main/resources/db/migration/README.md)（已发布基线与脚本不可修改，后续按同号六方言新增）。
 - 安全漏洞请按 [SECURITY.md](https://github.com/mugsun/.github/blob/main/SECURITY.md) 私下报告，切勿开启公开 Issue。
 - 本项目采用 [MIT](./LICENSE) 协议开源，第三方组件声明见 [NOTICE](./NOTICE)。
-
-<!-- doc-rev: r1-0b1fd512 -->
