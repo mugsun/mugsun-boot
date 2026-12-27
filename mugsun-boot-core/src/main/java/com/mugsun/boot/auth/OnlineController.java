@@ -160,7 +160,7 @@ public class OnlineController {
 		String deviceType = body.get("deviceType");
 		String tokenMask = body.get("tokenMask");
 		if (loginId == null || loginId.isBlank()) {
-			throw new ServiceException("缺少 loginId");
+			throw new ServiceException("缺少会话标识");
 		}
 		if (deviceType == null || deviceType.isBlank()) {
 			StpUtil.kickout(loginId);

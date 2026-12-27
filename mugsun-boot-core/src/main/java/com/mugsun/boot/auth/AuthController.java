@@ -311,7 +311,7 @@ public class AuthController {
 	public R<Map<String, Object>> smsCode(@RequestBody Map<String, String> body, HttpServletRequest request) {
 		String phone = com.mugsun.boot.common.sms.SmsGateway.normalizePhone(body.get("phone"));
 		if (phone == null) {
-			throw new ServiceException("手机号不能为空。请填上手机号后再获取验证码或登录");
+			throw new ServiceException("手机号不能为空。请填上手机号后再获取验证码");
 		}
 		// ⓪ 宽松短窗口频率限制：单 IP 每分钟（含无 token 请求，60 秒自动恢复）
 		captchaGate.hitSmsBurstIp(request);
@@ -434,7 +434,7 @@ public class AuthController {
 			throw new ServiceException("模拟第三方登录未启用（仅限本地联调），请使用已配置的真实登录方式或联系管理员");
 		}
 		if (!mockCfg.getRedirectUri().equals(redirectUri)) {
-			throw new ServiceException("redirect_uri 不合法");
+			throw new ServiceException("回调地址不合法");
 		}
 		String code = "mockcode-" + IdUtil.fastSimpleUUID();
 		String sep = redirectUri.contains("?") ? "&" : "?";

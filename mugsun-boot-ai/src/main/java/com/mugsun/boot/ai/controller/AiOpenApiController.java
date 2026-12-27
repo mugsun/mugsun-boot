@@ -15,8 +15,11 @@ import com.mugsun.boot.ai.service.AiSecretBizService;
 import com.mugsun.boot.ai.support.AiLlmClient;
 import com.mugsun.boot.ai.support.OpenApiGate;
 import com.mugsun.boot.tenant.TenantContext;
+import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.exception.ServiceException;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
@@ -32,6 +35,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/v1")
 public class AiOpenApiController {
+
+	private static final Logger log = LoggerFactory.getLogger(AiOpenApiController.class);
 
 	private final AiSecretBizService secretBizService;
 	private final AiModelBizService modelBizService;
@@ -117,7 +122,8 @@ public class AiOpenApiController {
 			} catch (ServiceException e) {
 				throw e;
 			} catch (Exception e) {
-				throw new ServiceException(e.getMessage() == null ? "OpenAPI 调用失败" : e.getMessage());
+				log.warn("OpenAPI 调用失败 tenantId={}", secret.getTenantId(), e);
+				throw new ServiceException(I18n.get("OpenAPI 调用失败，请稍后重试"));
 			}
 		});
 	}

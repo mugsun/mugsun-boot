@@ -4,6 +4,7 @@ import com.alicp.jetcache.anno.CacheInvalidate;
 import com.alicp.jetcache.anno.CacheType;
 import com.alicp.jetcache.anno.Cached;
 import com.mugsun.boot.system.spi.ParamLookupPort;
+import com.mugsun.core.tool.exception.ServiceException;
 import org.springframework.stereotype.Service;
 
 /**
@@ -40,7 +41,7 @@ public class ParamService {
 		com.mugsun.boot.common.module.ModuleSwitch.State st =
 			com.mugsun.boot.common.module.ModuleSwitch.checkParam(paramKey, paramValue);
 		if (st != null && !st.legal()) {
-			throw new IllegalArgumentException(paramKey + ": " + com.mugsun.boot.common.module.ModuleSwitch.MSG_INVALID);
+			throw new ServiceException(com.mugsun.boot.common.module.ModuleSwitch.MSG_INVALID);
 		}
 		paramLookup.upsertValue(paramKey, paramValue);
 		evict(paramKey);

@@ -42,6 +42,7 @@ class AiFlowNoticeNodeTest {
 	private final ObjectMapper om = new ObjectMapper();
 	private final AtomicLong ids = new AtomicLong(1);
 	private AiChannelBizService channels;
+	private AiMcpBizService mcp;
 	private AiFlowExecutor executor;
 
 	@BeforeEach
@@ -67,11 +68,12 @@ class AiFlowNoticeNodeTest {
 		doAnswer(inv -> 1).when(nodeRunMapper).update(any());
 
 		channels = mock(AiChannelBizService.class);
+		mcp = mock(AiMcpBizService.class);
 		when(channels.send(any(), anyString(), anyMap())).thenReturn(DELIVERED);
 		executor = new AiFlowExecutor(om, runMapper, nodeRunMapper,
 			mock(AiModelBizService.class), mock(AiLlmClient.class),
 			mock(AiKnowledgeBizService.class), mock(AiDatasourceBizService.class),
-			mock(AiMcpBizService.class), channels,
+			mcp, channels,
 			WebClient.builder(), mock(OutboundWebClientFactory.class));
 	}
 
@@ -131,5 +133,50 @@ class AiFlowNoticeNodeTest {
 
 		assertEquals("failed", result.get("status"));
 		assertEquals(reason, result.get("errorMsg"));
+	}
+
+	@Test
+	void missingChannelIdUsesChineseFieldLabel() throws Exception {
+		Map<String, Object> result = run(Map.of("content", "审完了"), INPUT);
+
+		assertEquals("failed", result.get("status"));
+		assertEquals("notice 节点请配置通知渠道", result.get("errorMsg"));
+	}
+
+	@Test
+	void blankOrNullNoticeErrorFallsBackToFriendlyChinese() throws Exception {
+		Map<String, Object> noMsg = new HashMap<>();
+		noMsg.put("ok", false);
+		noMsg.put("message", null);
+		when(channels.send(any(), anyString(), anyMap())).thenReturn(noMsg);
+
+		Map<String, Object> result = run(Map.of("channelId", 5, "content", "审完了"), INPUT);
+
+		assertEquals("failed", result.get("status"));
+		assertEquals("通知发送失败，请稍后重试", result.get("errorMsg"));
+	}
+
+	@Test
+	void mcpRawExceptionOrNullFallsBackToFriendlyChinese() throws Exception {
+		when(mcp.invoke(any(), anyString(), anyMap()))
+			.thenReturn(Map.of("ok", false, "error", "java.net.ConnectException: Connection refused"));
+
+		String dsl = om.writeValueAsString(Map.of(
+			"nodes", List.of(
+				Map.of("id", "s", "type", "start", "data", Map.of("type", "start")),
+				Map.of("id", "m", "type", "mcp", "data", Map.of("type", "mcp", "toolId", 3, "toolName", "lookup")),
+				Map.of("id", "e", "type", "end", "data", Map.of("type", "end"))),
+			"edges", List.of(Map.of("source", "s", "target", "m"), Map.of("source", "m", "target", "e"))));
+		AiApp app = new AiApp();
+		app.setId(100L);
+		app.setTenantId("000000");
+		app.setDsl(dsl);
+		app.setAppType("workflow");
+		app.setStatus(1);
+
+		Map<String, Object> result = executor.run(app, INPUT, 1L, "000000");
+
+		assertEquals("failed", result.get("status"));
+		assertEquals("MCP 工具调用失败，请稍后重试", result.get("errorMsg"));
 	}
 }

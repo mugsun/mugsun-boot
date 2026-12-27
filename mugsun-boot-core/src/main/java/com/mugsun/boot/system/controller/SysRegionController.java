@@ -13,6 +13,8 @@ import com.mugsun.core.tool.exception.ServiceException;
 import com.mugsun.core.excel.ExcelUtil;
 import com.mybatisflex.core.query.QueryWrapper;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -33,6 +35,7 @@ import com.mugsun.boot.log.OperationLog;
 @SaCheckLogin
 public class SysRegionController {
 
+	private static final Logger log = LoggerFactory.getLogger(SysRegionController.class);
 	private static final int MAX_LEVEL = 5;
 
 	private final SysRegionMapper regionMapper;
@@ -191,7 +194,8 @@ public class SysRegionController {
 				"attachment; filename=\"regions.xlsx\"; filename*=UTF-8''" + encoded + ".xlsx");
 			ExcelUtil.write(response.getOutputStream(), "行政区划", stream, RegionExcel.class);
 		} catch (java.io.IOException e) {
-			throw new ServiceException("Excel 导出失败：" + e.getMessage());
+			log.warn("行政区划 Excel 导出失败", e);
+			throw new ServiceException(I18n.get("Excel 导出失败，请稍后重试"));
 		}
 	}
 

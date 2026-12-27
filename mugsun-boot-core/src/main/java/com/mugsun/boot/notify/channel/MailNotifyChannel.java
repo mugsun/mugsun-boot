@@ -151,7 +151,8 @@ public class MailNotifyChannel implements MessageChannel {
 			String config = cfg.getConfig();
 			return config == null || config.isBlank() ? objectMapper.createObjectNode() : objectMapper.readTree(config);
 		} catch (Exception e) {
-			throw new ServiceException(I18n.get("邮件渠道配置 JSON 非法: {0}", e.getMessage()));
+			log.warn("邮件渠道配置 JSON 解析失败 channelId={}", cfg.getId(), e);
+			throw new ServiceException(I18n.get("邮件渠道配置 JSON 格式不正确，请检查配置后重试"));
 		}
 	}
 }

@@ -247,7 +247,8 @@ class ModuleSwitchLayersTest {
 	void paramServiceRejects() {
 		ParamService svc = new ParamService(mock(com.mugsun.boot.system.spi.ParamLookupPort.class), null);
 		assertThatThrownBy(() -> svc.setValue(ModuleSwitch.PARAM_GIS, "yes"))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOf(ServiceException.class)
+			.hasMessage(ModuleSwitch.MSG_INVALID);
 	}
 
 	@Test

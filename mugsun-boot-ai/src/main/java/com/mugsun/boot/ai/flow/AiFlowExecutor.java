@@ -21,6 +21,8 @@ import com.mugsun.boot.ai.support.UrlSafetyGate;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.exception.ServiceException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -40,6 +42,8 @@ import java.util.concurrent.TimeoutException;
  */
 @Component
 public class AiFlowExecutor {
+
+	private static final Logger log = LoggerFactory.getLogger(AiFlowExecutor.class);
 
 	private final ObjectMapper objectMapper;
 	private final AiAppRunMapper runMapper;
@@ -391,7 +395,8 @@ public class AiFlowExecutor {
 					Map<String, Object> mcpRes = mcpBizService.invoke(toolId,
 						data.path("toolName").asText("echo"), args);
 					if (Boolean.FALSE.equals(mcpRes.get("ok"))) {
-						throw new ServiceException(String.valueOf(mcpRes.get("error")));
+						throw new ServiceException(safeNodeError(
+							mcpRes.get("error"), I18n.get("MCP 工具调用失败，请稍后重试"), "mcp", toolId));
 					}
 					output = objectMapper.writeValueAsString(mcpRes);
 					bindOut(vars, data, output);
@@ -401,11 +406,12 @@ public class AiFlowExecutor {
 					String content = render(data.path("content").asText(
 						String.valueOf(vars.getOrDefault("output", vars.getOrDefault("input", "")))), vars);
 					if (channelId == null) {
-						throw new ServiceException("notice 节点请配置 channelId");
+						throw new ServiceException(I18n.get("notice 节点请配置通知渠道"));
 					}
 					Map<String, Object> sent = channelBizService.send(channelId, content, noticeVars(data, vars));
 					if (!Boolean.TRUE.equals(sent.get("ok"))) {
-						throw new ServiceException(String.valueOf(sent.get("message")));
+						throw new ServiceException(safeNodeError(
+							sent.get("message"), I18n.get("通知发送失败，请稍后重试"), "notice", channelId));
 					}
 					output = objectMapper.writeValueAsString(sent);
 					bindOut(vars, data, output);
@@ -1049,6 +1055,32 @@ public class AiFlowExecutor {
 			s = s.replace("{{global." + e.getKey() + "}}", String.valueOf(e.getValue()));
 		}
 		return s;
+	}
+
+	private static String safeNodeError(Object raw, String fallback, String nodeType, Long targetId) {
+		if (raw == null) {
+			log.warn("{} 节点执行失败且未返回错误详情 targetId={}", nodeType, targetId);
+			return fallback;
+		}
+		String text = String.valueOf(raw).trim();
+		if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+			log.warn("{} 节点执行失败且返回空错误详情 targetId={}", nodeType, targetId);
+			return fallback;
+		}
+		if (looksLikeInternalError(text)) {
+			log.warn("{} 节点执行失败（已脱敏上游错误） targetId={} detail={}", nodeType, targetId, text);
+			return fallback;
+		}
+		return text;
+	}
+
+	private static boolean looksLikeInternalError(String text) {
+		return text.contains("Exception:")
+			|| text.contains("Exception ")
+			|| text.contains("Error:")
+			|| text.contains("\n\tat ")
+			|| text.contains("java.")
+			|| text.contains("org.springframework.");
 	}
 
 	private static String trimMsg(String m) {

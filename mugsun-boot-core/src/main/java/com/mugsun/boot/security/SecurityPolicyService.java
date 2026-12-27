@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -148,21 +149,22 @@ public class SecurityPolicyService {
 			throw new ServiceException(I18n.get("密码至少 {0} 位", getMinLength()));
 		}
 		if (isComplexityEnabled()) {
-			int categories = 0;
-			if (raw.matches(".*[a-z].*")) {
-				categories++;
+			List<String> missing = new ArrayList<>(4);
+			if (!raw.matches(".*[A-Z].*")) {
+				missing.add(I18n.get("大写字母"));
 			}
-			if (raw.matches(".*[A-Z].*")) {
-				categories++;
+			if (!raw.matches(".*[a-z].*")) {
+				missing.add(I18n.get("小写字母"));
 			}
-			if (raw.matches(".*\\d.*")) {
-				categories++;
+			if (!raw.matches(".*\\d.*")) {
+				missing.add(I18n.get("数字"));
 			}
-			if (raw.matches(".*[^a-zA-Z0-9].*")) {
-				categories++;
+			if (!raw.matches(".*[^a-zA-Z0-9].*")) {
+				missing.add(I18n.get("特殊字符"));
 			}
-			if (categories < 3) {
-				throw new ServiceException("密码需包含大写、小写、数字、特殊字符中至少 3 类");
+			if (4 - missing.size() < 3) {
+				throw new ServiceException(I18n.get("密码需包含大写、小写、数字、特殊字符中至少 3 类，当前缺少：{0}",
+					String.join("、", missing)));
 			}
 		}
 	}
