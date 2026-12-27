@@ -53,24 +53,47 @@ I={
 'phone':('老式电话',f'<path d="M8 22c0-8 48-8 48 0v6H44v-6H20v6H8z" {f}/><path d="M20 30h24l6 24H14z" {f}/><circle cx="32" cy="42" r="5" {a}/>'),
 'glasses':('眼镜',f'<circle cx="16" cy="38" r="10" {f}/><circle cx="48" cy="38" r="10" {f}/><path d="M26 38c4-4 8-4 12 0M6 36L10 20M58 36L54 20" {a}/>'),
 'anchor':('船锚',f'<circle cx="32" cy="12" r="6" {f}/><path d="M32 18v38M20 28h24M10 38c2 12 12 18 22 18s20-6 22-18" {a}/>'),
+'apple':('苹果',f'<path d="M32 20c-8-4-18 2-18 14 0 12 8 22 15 22 2 0 3-1 3-1s1 1 3 1c7 0 15-10 15-22 0-12-10-18-18-14z" {f}/><path d="M32 20c0-6 3-10 7-12" {a}/><path d="M34 14c6-4 12-2 12 2-4 4-9 2-12-2z" {t(T)}/>'),
+'balloon':('气球',f'<path d="M32 6c-12 0-20 9-20 20 0 12 10 20 20 20s20-8 20-20C52 15 44 6 32 6z" {f}/><path d="M28 46l4 5 4-5M32 51c0 4 4 5 4 7" {a}/><path d="M22 18c2-4 5-6 9-6" {t(T)}/>'),
+'butterfly':('蝴蝶',f'<path d="M32 28C24 14 8 10 8 24c0 9 9 12 16 10-8 2-12 10-6 16 6 5 14-2 14-12z" {f}/><path d="M32 28c8-14 24-18 24-4 0 9-9 12-16 10 8 2 12 10 6 16-6 5-14-2-14-12z" {f}/><path d="M32 18v34M32 18l-5-8M32 18l5-8" {t(P)}/>'),
+'cake':('蛋糕',f'<rect x="10" y="30" width="44" height="24" rx="4" {f}/><path d="M10 40c6 4 10-4 16 0s10-4 16 0 8-4 12 0" {t(P)}/><path d="M22 30v-8M32 30v-8M42 30v-8" {a}/><circle cx="22" cy="17" r="2.5" {tf(T)}/><circle cx="32" cy="17" r="2.5" {tf(T)}/><circle cx="42" cy="17" r="2.5" {tf(T)}/>'),
+'compass':('指南针',f'<circle cx="32" cy="32" r="24" {f}/><polygon points="32,14 38,32 32,50 26,32" fill="{T}" stroke="{B}" stroke-width="3" stroke-linejoin="round"/><circle cx="32" cy="32" r="3" fill="{B}"/>'),
+'feather':('羽毛',f'<path d="M52 10C34 10 18 22 14 44c18-2 32-12 38-34z" {f}/><path d="M10 54L46 18M24 40h10M32 32h9" {a}/>'),
+'guitar':('吉他',f'<path d="M22 30c-5-2-10 1-11 6-1 3 0 6 2 8-4 4-4 10 1 13 5 3 12 2 16-3 3-3 3-7 2-10 3-2 4-6 3-9l15-15 5-5-6-6-5 5-15 15c-2-1-5 0-7 1z" {f}/><circle cx="22" cy="43" r="3.5" {t(T)}/><path d="M14 51l5-5" {a}/>'),
+'headphones':('耳机',f'<path d="M12 36v-4a20 20 0 0 1 40 0v4" {a}/><rect x="8" y="34" width="10" height="18" rx="4" {f}/><rect x="46" y="34" width="10" height="18" rx="4" {f}/>'),
+'magnet':('磁铁',f'<path d="M14 12v22a18 18 0 0 0 36 0V12h-10v22a8 8 0 0 1-16 0V12z" {f}/><path d="M14 20h10M40 20h10" {t(P)}/>'),
+'mushroom':('蘑菇',f'<path d="M10 34a22 22 0 0 1 44 0z" {f}/><path d="M24 34v16a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4V34" {a}/><circle cx="24" cy="24" r="3" fill="{P}"/><circle cx="38" cy="22" r="3.5" fill="{T}"/>'),
+'owl':('猫头鹰',f'<path d="M16 20c0-8 7-12 16-12s16 4 16 12v18c0 10-7 16-16 16s-16-6-16-16z" {f}/><circle cx="24" cy="26" r="6" fill="#fff" stroke="{B}" stroke-width="3.5"/><circle cx="40" cy="26" r="6" fill="#fff" stroke="{B}" stroke-width="3.5"/><circle cx="24" cy="26" r="2" fill="{B}"/><circle cx="40" cy="26" r="2" fill="{B}"/><path d="M29 34l3 4 3-4M16 14l6 4M48 14l-6 4" {a}/>'),
+'palette':('调色板',f'<path d="M32 8C18 8 8 18 8 32s10 24 22 24c4 0 6-2 6-5 0-2-1-3-1-5 0-3 2-5 5-5h6c6 0 10-4 10-10C56 18 45 8 32 8z" {f}/><circle cx="20" cy="26" r="3" fill="{P}"/><circle cx="28" cy="18" r="3" fill="{T}"/><circle cx="40" cy="20" r="3" fill="{B}"/><circle cx="20" cy="38" r="3" fill="{T}"/>'),
+'shield':('盾牌',f'<path d="M32 6L12 14v16c0 14 9 22 20 28 11-6 20-14 20-28V14z" {f}/><path d="M24 30l6 6 12-12" {t(T)}/>'),
+'snowman':('雪人',f'<circle cx="32" cy="20" r="10" {f}/><circle cx="32" cy="42" r="14" {f}/><circle cx="28" cy="18" r="1.8" fill="{B}"/><circle cx="36" cy="18" r="1.8" fill="{B}"/><path d="M22 30h20M18 38l-8-4M46 38l8-4" {t(P)}/>'),
+'telescope':('望远镜',f'<path d="M10 28l34-12 6 14-34 12z" {f}/><path d="M44 16l8-3 4 10-8 3M32 34v22M32 38l-12 18M32 38l12 18" {a}/>'),
+'trophy':('奖杯',f'<path d="M18 10h28v14c0 9-6 16-14 16s-14-7-14-16z" {f}/><path d="M18 14H10v6a8 8 0 0 0 8 8M46 14h8v6a8 8 0 0 1-8 8M32 40v12M22 52h20" {a}/>'),
 'puzzle_bulb_skip':None,
 }
 I.pop('puzzle_bulb_skip')
 # 易混组（同组图标同一题内最多出现一个）；写入 manifest.json 的 confusable 字段，服务端只从清单读取
 GROUPS={
- "round-radiant":["sun","star","flower","gift"],"round-face":["moon","smile","cat"],"key-lock":["key","lock"],
- "flying":["plane","rocket"],"cup-bell":["cup","bell"],"plant-flame":["leaf","tree","drop","fire"],
+ "round-radiant":["sun","star","flower","gift","compass"],"round-face":["moon","smile","cat","owl","snowman","palette"],
+ "key-lock":["key","lock","shield"],"flying":["plane","rocket","butterfly","balloon"],
+ "cup-bell":["cup","bell","trophy","cake","mushroom"],"plant-flame":["leaf","tree","drop","fire","feather","apple"],
  "water-craft":["fish","boat","anchor"],"wheeled":["car","bike"],"paper":["note","book","envelope"],
- "teardrop":["pin","drop","bulb"],"gem-crown":["diamond","crown"],"phone-camera":["phone","camera"],
- "tools":["pencil","hammer","scissors"],"peak-roof":["mountain","house"],"clock-glasses":["clock","glasses"],
- "house-phone":["house","phone"],"sun-clock":["sun","clock"]}
+ "teardrop":["pin","drop","bulb","balloon"],"gem-crown":["diamond","crown","trophy","shield"],
+ "phone-camera":["phone","camera","headphones"],"tools":["pencil","hammer","scissors","magnet","telescope"],
+ "peak-roof":["mountain","house","mushroom"],"clock-glasses":["clock","glasses","compass","headphones"],
+ "house-phone":["house","phone"],"sun-clock":["sun","clock","compass"],"music":["note","guitar","headphones"]}
+NAME_EN={
+ 'cat':'cat face','lock':'padlock','smile':'smiley face','bike':'bicycle','boat':'sailboat',
+ 'note':'music note','bolt':'lightning bolt','drop':'water drop','fire':'flame','bulb':'light bulb',
+ 'pin':'map pin','piggy':'piggy bank','phone':'old telephone',
+}
 import sys
 D=(sys.argv[1].rstrip('/')+'/') if len(sys.argv)>1 else './out/';[os.makedirs(D+p,exist_ok=True) for p in('svg','png/64','png/128')];man=[]
 for k,(n,s) in I.items():
   svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">{s}</svg>'
   open(D+f'svg/{k}.svg','w').write(svg)
   for z in(64,128):cairosvg.svg2png(bytestring=svg.encode(),write_to=D+f'png/{z}/{k}.png',output_width=z,output_height=z)
-  man.append({'slug':k,'name_zh':n,'confusable':[g for g,v in GROUPS.items() if k in v]})
+  man.append({'slug':k,'name_zh':n,'name_en':NAME_EN.get(k,k),'confusable':[g for g,v in GROUPS.items() if k in v]})
 json.dump(man,open(D+'manifest.json','w'),ensure_ascii=False,indent=1)
 from PIL import Image,ImageDraw,ImageFont
 fn=ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',18) if os.path.exists('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc') else ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc',18)

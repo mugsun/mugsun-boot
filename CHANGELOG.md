@@ -12,6 +12,8 @@
   按需裁剪 `gis`/`track`/`ai` 与数据库方言并保留 `mugsun-bom:1.0.0`。
 - 新增 `deploy/demo/` 只读演示站一键部署套件（Caddy 自动 HTTPS、
   零编译 GHCR 镜像编排、双层只读防护与 `reset-demo.sh` 定时重置）。
+- 扩充 `captcha/` 内置验证码素材：`bg/` 增至 24 张、`rotate/` 增至 28 张
+  （含 12 张 16:9 满幅旋转场景）、`icons/` 增至 60 个（同步补齐 `name_en`）。
 
 ### 变更
 - `Dockerfile` 构建阶段启用 `--platform=$BUILDPLATFORM`、补齐 MIT OCI 标签并

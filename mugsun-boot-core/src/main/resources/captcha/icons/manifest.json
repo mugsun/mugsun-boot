@@ -214,7 +214,8 @@
   "name_zh": "音符",
   "name_en": "music note",
   "confusable": [
-   "paper"
+   "paper",
+   "music"
   ]
  },
  {
@@ -342,6 +343,142 @@
   "name_en": "anchor",
   "confusable": [
    "water-craft"
+  ]
+ },
+ {
+  "slug": "apple",
+  "name_zh": "苹果",
+  "name_en": "apple",
+  "confusable": [
+   "plant-flame"
+  ]
+ },
+ {
+  "slug": "balloon",
+  "name_zh": "气球",
+  "name_en": "balloon",
+  "confusable": [
+   "flying",
+   "teardrop"
+  ]
+ },
+ {
+  "slug": "butterfly",
+  "name_zh": "蝴蝶",
+  "name_en": "butterfly",
+  "confusable": [
+   "flying"
+  ]
+ },
+ {
+  "slug": "cake",
+  "name_zh": "蛋糕",
+  "name_en": "cake",
+  "confusable": [
+   "cup-bell"
+  ]
+ },
+ {
+  "slug": "compass",
+  "name_zh": "指南针",
+  "name_en": "compass",
+  "confusable": [
+   "round-radiant",
+   "clock-glasses",
+   "sun-clock"
+  ]
+ },
+ {
+  "slug": "feather",
+  "name_zh": "羽毛",
+  "name_en": "feather",
+  "confusable": [
+   "plant-flame"
+  ]
+ },
+ {
+  "slug": "guitar",
+  "name_zh": "吉他",
+  "name_en": "guitar",
+  "confusable": [
+   "music"
+  ]
+ },
+ {
+  "slug": "headphones",
+  "name_zh": "耳机",
+  "name_en": "headphones",
+  "confusable": [
+   "phone-camera",
+   "clock-glasses",
+   "music"
+  ]
+ },
+ {
+  "slug": "magnet",
+  "name_zh": "磁铁",
+  "name_en": "magnet",
+  "confusable": [
+   "tools"
+  ]
+ },
+ {
+  "slug": "mushroom",
+  "name_zh": "蘑菇",
+  "name_en": "mushroom",
+  "confusable": [
+   "cup-bell",
+   "peak-roof"
+  ]
+ },
+ {
+  "slug": "owl",
+  "name_zh": "猫头鹰",
+  "name_en": "owl",
+  "confusable": [
+   "round-face"
+  ]
+ },
+ {
+  "slug": "palette",
+  "name_zh": "调色板",
+  "name_en": "palette",
+  "confusable": [
+   "round-face"
+  ]
+ },
+ {
+  "slug": "shield",
+  "name_zh": "盾牌",
+  "name_en": "shield",
+  "confusable": [
+   "key-lock",
+   "gem-crown"
+  ]
+ },
+ {
+  "slug": "snowman",
+  "name_zh": "雪人",
+  "name_en": "snowman",
+  "confusable": [
+   "round-face"
+  ]
+ },
+ {
+  "slug": "telescope",
+  "name_zh": "望远镜",
+  "name_en": "telescope",
+  "confusable": [
+   "tools"
+  ]
+ },
+ {
+  "slug": "trophy",
+  "name_zh": "奖杯",
+  "name_en": "trophy",
+  "confusable": [
+   "cup-bell",
+   "gem-crown"
   ]
  }
 ]
