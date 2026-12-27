@@ -19,6 +19,10 @@
 - `docker-compose.full.yml` 指向最新 `mugsun-pc` 提交并默认支持拉取 GHCR
   预构建镜像（`mugsun-boot:1.0.0` / `mugsun-pc:1.0.0`）。
 
+### 优化
+- 原分辨率高清重编码 `captcha/` 验证码素材（`bg` 12 张 + `rotate` 16 张
+  MozJPEG 渐进式编码、`icons` 44 张无损重压），总计瘦身 253.7 KiB。
+
 ## [1.0.0] - 2026-12-26
 
 ### 新增
