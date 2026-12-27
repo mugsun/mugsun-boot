@@ -127,6 +127,9 @@ jobs:
       - name: Test migration guard
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
 
+      - name: Test customizer CLI
+        run: python3 scripts/test_customize.py -v
+
       - name: Set up JDK 21
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:

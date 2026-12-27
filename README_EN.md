@@ -109,6 +109,16 @@ docker compose -f docker-compose.full.yml run --rm init show
 3. Verified from scratch every week by [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) (cold boot, sign-in, and first tracked event). For production hardening, see [Configuration](https://docs.mugsun.com/en/boot/configuration) and the [Security Checklist](https://docs.mugsun.com/en/boot/security-checklist).
 4. **Prebuilt Multi-Arch Image (`linux/amd64` / `linux/arm64`)**: Pull directly via `docker pull ghcr.io/mugsun/mugsun-boot:1.0.0` (used by default in the production [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)).
 
+### One-Command `demo.mugsun.com` Public Demo Deployment
+
+Turnkey zero-compilation read-only demo kit for a 2 vCPU / 4 GB VPS (see [`deploy/demo/README.md`](./deploy/demo/README.md)): pulls prebuilt GHCR `1.0.0` multi-arch images, adds Caddy 2 Auto-HTTPS, enforces `prod,demo` dual-layer (app + PostgreSQL role) read-only protection, and ships `reset-demo.sh` for scheduled resets:
+
+```bash
+./deploy/demo/deploy-demo.sh --domain demo.mugsun.com
+# Full clean reset every 2 hours (or --soft for 1s zero-downtime reset)
+./deploy/demo/reset-demo.sh --env-file ~/.mugsun-demo.env
+```
+
 <details>
 <summary><strong>Local Development (JDK 21 + Maven 3.9+) &amp; Health Check</strong></summary>
 
@@ -237,6 +247,24 @@ See [Features](https://docs.mugsun.com/en/boot/features/) and [Behavioral Captch
 
 See [Architecture](https://docs.mugsun.com/en/guide/architecture) and [Module Assembly Design](./docs/可选模块装配.md) (ZH) for complete switch rules.
 
+### One-Command Package Rename & Module Pruning CLI
+
+Zero-dependency Python 3 customizer ([`scripts/customize.py`](./scripts/customize.py)) rewrites project Maven coordinates and Java root packages (while strictly preserving upstream `com.mugsun:mugsun-bom:1.0.0` and `mugsun-starter-*` dependencies), prunes unwanted optional modules (`gis`, `track`, `ai`) and SQL dialects, and updates `AutoConfiguration.imports`, `@MapperScan`, `logback-spring.xml`, `Dockerfile`, and the Helm chart:
+
+```bash
+# Keep core + ai + server on PostgreSQL and emit a standalone project
+python3 scripts/customize.py \
+  --group-id com.acme.erp --artifact-id acme-erp --name "Acme ERP" \
+  --package com.acme.erp --modules ai --db postgresql --output /tmp/acme-erp
+
+# Keep core + server only on MySQL 8 and preview changes without writing
+python3 scripts/customize.py \
+  --group-id io.demo.ops --artifact-id ops-platform \
+  --modules none --db mysql --dry-run
+```
+
+Supports `--interactive` guided prompts and `--force` overwrite; generated projects compile and pass `./mvnw -B -Pfast test` out of the box.
+
 ---
 
 ## 6-Dialect Database Matrix & Single-Baseline Flyway
@@ -272,7 +300,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 ## Operational Notes
 
 - Current stable release is **`v1.0.0`**. Review [CHANGELOG.md](./CHANGELOG.md) and the [Upgrade Guide](https://docs.mugsun.com/en/boot/upgrade) before upgrading.
-- There is no shared public demo; run the 3-command Docker Compose stack above for an isolated local instance in 60 seconds.
+- For public read-only demo hosting, use the turnkey [`deploy/demo/`](./deploy/demo/README.md) kit (zero-build GHCR images, Caddy Auto-HTTPS, dual-layer read-only guards, and scheduled resets); for local evaluation, run the 3-command Docker Compose stack above.
 - Scheduled jobs require an external PowerJob Server with `POWERJOB_ENABLED=true` (not bundled in the default Compose files).
 
 ---

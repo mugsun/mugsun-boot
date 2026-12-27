@@ -1,0 +1,146 @@
+# Mugsun 公开只读演示站生产叠加编排（零编译、Auto-HTTPS、2C4G 内存调优）
+#
+# 叠在 docker-compose.full.yml 与 docker-compose.demo.yml 之上运行，直接使用 GHCR 预构建镜像
+# （ghcr.io/mugsun/mugsun-boot:1.0.0 与 ghcr.io/mugsun/mugsun-pc:1.0.0），在 2C4G VPS 上无需 Maven / Node 编译。
+#
+# 推荐通过一键脚本启动（自动生成随机口令、拉取镜像并等待健康检查）：
+#   ./deploy/demo/deploy-demo.sh --domain demo.mugsun.com
+#
+# 手工启动（在 mugsun-boot 仓库根目录执行）：
+#   docker compose -p mugsun-demo --env-file ~/.mugsun-demo.env \
+#     -f docker-compose.full.yml -f docker-compose.demo.yml -f deploy/demo/docker-compose.prod.yml \
+#     up -d postgres redis boot pc caddy
+#
+# 启动拓扑与依赖顺序：
+#   init -> postgres(max_connections=30) / redis(allkeys-lru)
+#        -> boot-migrate (owner 账号一次性迁移与播种后退出)
+#        -> demo-accounts (创建 mugsun_demo_ro / mugsun_demo_log / mugsun_demo_track 最小权限账号)
+#        -> demo-prepare  (清除只读演示账号首次强制改密标记，避免与 DEMO_READONLY 死锁)
+#        -> boot (prod,demo 双层只读防护) -> pc (enforce CSP，仅信任 Caddy .11/32) -> caddy (.11 Auto-HTTPS)
+name: mugsun-demo
+
+services:
+  postgres:
+    # 与 docs/demo/deploy.md 连接池预算一致：max_connections=30（超级用户保留 3，demo 三池合计 13，余量 14）
+    entrypoint:
+      - sh
+      - -c
+      - '. /secrets/db.env && export POSTGRES_PASSWORD="$$MUGSUN_DB_PASSWORD" && exec docker-entrypoint.sh postgres -c max_connections=30 -c shared_buffers=192MB -c work_mem=4MB -c effective_cache_size=512MB'
+    mem_limit: ${DEMO_POSTGRES_MEM_LIMIT:-768m}
+
+  redis:
+    command:
+      - redis-server
+      - /secrets/redis.conf
+      - --maxmemory
+      - ${DEMO_REDIS_MAXMEMORY:-128mb}
+      - --maxmemory-policy
+      - allkeys-lru
+    mem_limit: ${DEMO_REDIS_MEM_LIMIT:-192m}
+
+  boot-migrate:
+    environment:
+      JAVA_OPTS: ${DEMO_BOOT_MIGRATE_JAVA_OPTS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom}
+    mem_limit: ${DEMO_BOOT_MIGRATE_MEM_LIMIT:-1024m}
+
+  demo-prepare:
+    # 只读演示模式下 POST /auth/update-password 会返回 403 DEMO_READONLY；
+    # 若不清除 DataInitializer 播种的 must_change_password=1，访客登录后会被 ForceChangePasswordInterceptor 锁死。
+    image: ${MUGSUN_PG_IMAGE:-ghcr.io/mugsun/postgis-pgvector:16-3.4}
+    pull_policy: missing
+    environment:
+      PGHOST: ${MUGSUN_NET_PREFIX:-172.30.88}.13
+      TZ: ${MUGSUN_TZ:-Asia/Shanghai}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        . /secrets/db.env
+        export PGPASSWORD="$$MUGSUN_DB_PASSWORD"
+        psql -U postgres -d mugsun -v ON_ERROR_STOP=1 -q <<'SQL'
+        UPDATE sys_user
+           SET must_change_password = 0
+         WHERE username = 'admin'
+           AND tenant_id = '000000'
+           AND is_deleted = 0
+           AND must_change_password <> 0;
+        UPDATE sys_param
+           SET param_value = '0'
+         WHERE param_key = 'security.password.expire-days'
+           AND is_deleted = 0
+           AND param_value <> '0';
+        SQL
+        echo "demo account prepared (must_change_password=0, expire-days=0)"
+    volumes:
+      - secrets-postgres:/secrets:ro
+    depends_on:
+      demo-accounts:
+        condition: service_completed_successfully
+    mem_limit: 128m
+    restart: "no"
+
+  boot:
+    environment:
+      JAVA_OPTS: ${DEMO_BOOT_JAVA_OPTS:--XX:MaxRAMPercentage=70.0 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom}
+      # 允许公开演示站同时在线的访客会话数（避免第 13 位访客挤掉前一位）
+      SA_TOKEN_MAX_LOGIN_COUNT: ${MUGSUN_DEMO_MAX_LOGIN_COUNT:-200}
+      MUGSUN_DEMO_WS_ALLOWED_ORIGINS: ${MUGSUN_DEMO_WS_ALLOWED_ORIGINS:-${MUGSUN_DEMO_FRONT_URL:-https://demo.mugsun.com}}
+    depends_on:
+      demo-prepare:
+        condition: service_completed_successfully
+    mem_limit: ${DEMO_BOOT_MEM_LIMIT:-1280m}
+
+  pc:
+    environment:
+      # 仅信任前置 Caddy 容器固定 IP（.11/32）传来的 X-Forwarded-For / X-Forwarded-Proto
+      MUGSUN_GATEWAY_CIDRS: ${MUGSUN_GATEWAY_CIDRS:-${MUGSUN_NET_PREFIX:-172.30.88}.11/32}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    mem_limit: ${DEMO_PC_MEM_LIMIT:-128m}
+
+  caddy:
+    # 多架构 OCI index 固定 digest（caddy:2-alpine / v2.11.9）
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      TZ: ${MUGSUN_TZ:-Asia/Shanghai}
+      DEMO_DOMAIN: ${DEMO_DOMAIN:-demo.mugsun.com}
+      DEMO_SITE_ADDRESS: ${DEMO_SITE_ADDRESS:-${DEMO_DOMAIN:-demo.mugsun.com}}
+      MUGSUN_PC_UPSTREAM: ${MUGSUN_PC_IP:-${MUGSUN_NET_PREFIX:-172.30.88}.10}:8080
+    ports:
+      - "${DEMO_HTTP_BIND:-0.0.0.0}:${DEMO_HTTP_PORT:-80}:80"
+      - "${DEMO_HTTPS_BIND:-0.0.0.0}:${DEMO_HTTPS_PORT:-443}:443"
+      - "${DEMO_HTTPS_BIND:-0.0.0.0}:${DEMO_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ${DEMO_CADDYFILE:-./deploy/demo/Caddyfile}:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: ${MUGSUN_NET_PREFIX:-172.30.88}.11
+    depends_on:
+      boot:
+        condition: service_healthy
+      pc:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:2020/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    mem_limit: ${DEMO_CADDY_MEM_LIMIT:-128m}
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

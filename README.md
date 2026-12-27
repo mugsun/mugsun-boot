@@ -109,6 +109,16 @@ docker compose -f docker-compose.full.yml run --rm init show
 3. 本套命令每周由 [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) 从零验证（含容器冷启动、登录与首条埋点上报）；生产部署请阅读[配置指南](https://docs.mugsun.com/boot/configuration)与[上线安全清单](https://docs.mugsun.com/boot/security-checklist)。
 4. **预构建多架构镜像（`linux/amd64` / `linux/arm64`）**：可直接拉取 `docker pull ghcr.io/mugsun/mugsun-boot:1.0.0`（Kubernetes 生产部署见 [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)，默认即使用 `ghcr.io/mugsun/mugsun-boot:1.0.0`）。
 
+### `demo.mugsun.com` 演示站一键部署
+
+面向 2C4G 云主机的零编译只读演示站部署套件（见 [`deploy/demo/README.md`](./deploy/demo/README.md)）：直接拉取 GHCR `1.0.0` 多架构预构建镜像，集成 Caddy 2 自动 HTTPS、`prod,demo` 应用+数据库双层只读防护与 `reset-demo.sh` 定时一键重置：
+
+```bash
+./deploy/demo/deploy-demo.sh --domain demo.mugsun.com
+# 每 2 小时全量重置（支持 --soft 1 秒零停机轻量重置）
+./deploy/demo/reset-demo.sh --env-file ~/.mugsun-demo.env
+```
+
 <details>
 <summary><strong>本地源码开发（JDK 21 + Maven 3.9+）与健康探活</strong></summary>
 
@@ -237,6 +247,24 @@ flowchart LR
 
 开关规则见[架构设计](https://docs.mugsun.com/guide/architecture)，模块化装配边界见[可选模块设计说明](./docs/可选模块装配.md)。
 
+### 一键自定义包名与模块裁剪 CLI
+
+零外部依赖的 Python 3 脚手架 [`scripts/customize.py`](./scripts/customize.py)，一键将仓库重写为业务自有 Maven 坐标与 Java 根包名（完整保留上游 `com.mugsun:mugsun-bom:1.0.0` 与 `mugsun-starter-*` 依赖）、裁剪不需要的可选模块（`gis` / `track` / `ai`）与数据库方言，并同步更新 `Spring AutoConfiguration.imports`、`@MapperScan`、`logback-spring.xml`、`Dockerfile` 与 Helm Chart：
+
+```bash
+# 仅保留 core + ai + server，锁定 PostgreSQL 方言并生成独立工程
+python3 scripts/customize.py \
+  --group-id com.acme.erp --artifact-id acme-erp --name "Acme ERP" \
+  --package com.acme.erp --modules ai --db postgresql --output /tmp/acme-erp
+
+# 仅保留 core + server（裁剪全部可选模块），锁定 MySQL 8 方言，先预览不写盘
+python3 scripts/customize.py \
+  --group-id io.demo.ops --artifact-id ops-platform \
+  --modules none --db mysql --dry-run
+```
+
+支持 `--interactive` 交互式引导与 `--force` 覆盖非空目录；生成的工程可直接运行 `./mvnw -B -Pfast test`。
+
 ---
 
 ## 六大数据库方言与单基线迁移
@@ -272,7 +300,7 @@ flowchart LR
 ## 使用须知
 
 - 当前稳定版本为 **`v1.0.0`**，升级前请查阅[更新日志](./CHANGELOG.md)与[升级指南](https://docs.mugsun.com/boot/upgrade)。
-- 不提供公网共享演示环境，推荐使用上方的 3 条 Docker Compose 命令在本地 60 秒独立起全套环境。
+- 公开只读演示站部署请使用 [`deploy/demo/`](./deploy/demo/README.md) 套件（2C4G 云主机零编译、Caddy 自动 HTTPS、应用+数据库双层只读与定时重置）；本地试用推荐使用上方 3 条 Docker Compose 命令。
 - 分布式定时任务需自行部署 PowerJob Server 并设置 `POWERJOB_ENABLED=true`（默认 Compose 未包含它）。
 
 ---

@@ -7,6 +7,11 @@
 ### 新增
 - 新增 `.github/workflows/publish-image.yml` 多架构（`amd64`/`arm64`）
   GHCR 镜像发布与 Sigstore OIDC 溯源证明工作流。
+- 新增零外部依赖 CLI 工具 `scripts/customize.py` 及单测
+  `scripts/test_customize.py`（接入 CI），支持一键重写包名与坐标、
+  按需裁剪 `gis`/`track`/`ai` 与数据库方言并保留 `mugsun-bom:1.0.0`。
+- 新增 `deploy/demo/` 只读演示站一键部署套件（Caddy 自动 HTTPS、
+  零编译 GHCR 镜像编排、双层只读防护与 `reset-demo.sh` 定时重置）。
 
 ### 变更
 - `Dockerfile` 构建阶段启用 `--platform=$BUILDPLATFORM`、补齐 MIT OCI 标签并

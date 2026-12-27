@@ -1,0 +1,102 @@
+# Mugsun Public Demo Reverse Proxy (Caddy 2)
+# - Production (default): Auto-HTTPS via Let's Encrypt/ZeroSSL for {$DEMO_DOMAIN:demo.mugsun.com}
+# - Local HTTP smoke mode: set DEMO_SITE_ADDRESS=:80 (disables ACME, serves plain HTTP)
+#
+# End-to-end zero-trust client IP chain:
+#   Client -> Caddy (.11, strips untrusted XFF, sets X-Forwarded-For / X-Forwarded-Proto)
+#          -> pc Nginx (.10, MUGSUN_GATEWAY_CIDRS=.11/32, restores $remote_addr, adds enforce CSP)
+#          -> boot (.12, MUGSUN_OPENAPI_TRUSTED_PROXIES=.10/32, prod,demo read-only + IP rate-limit)
+{
+	admin off
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 120s
+			idle 120s
+		}
+	}
+}
+
+# Container-internal loopback healthcheck (works identically in Auto-HTTPS and :80 HTTP modes)
+http://127.0.0.1:2020 {
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle {
+		respond 404
+	}
+}
+
+{$DEMO_SITE_ADDRESS:demo.mugsun.com} {
+	encode zstd gzip
+
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+
+	@https protocol https
+
+	# Replace (never duplicate) security headers across both SPA and /api/* responses.
+	# Content-Security-Policy (enforce mode + /api/csp-report) is issued by mugsun-pc Nginx.
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(self)"
+		Cross-Origin-Opener-Policy "same-origin"
+	}
+	header @https {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	# Defense-in-depth edge blocks (health/ping remain open for uptime checks)
+	@blocked_paths {
+		path /.env /.env.* /.git /.git/*
+		path /api/actuator/prometheus /api/actuator/prometheus/*
+		path /api/actuator/metrics /api/actuator/metrics/*
+		path /api/v3/api-docs /api/v3/api-docs/*
+		path /api/swagger-ui* /api/doc.html
+	}
+	handle @blocked_paths {
+		respond 404
+	}
+
+	# Backend API + WebSocket + SSE pass-through via pc Nginx (preserves XFF trust boundary)
+	handle /api/* {
+		request_body {
+			max_size 25MB
+		}
+		reverse_proxy {$MUGSUN_PC_UPSTREAM:172.30.88.10:8080} {
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+				read_timeout 300s
+				write_timeout 300s
+			}
+		}
+	}
+
+	# Frontend SPA & static assets (mugsun-pc)
+	handle {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy {$MUGSUN_PC_UPSTREAM:172.30.88.10:8080} {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 30s
+			}
+		}
+	}
+}
