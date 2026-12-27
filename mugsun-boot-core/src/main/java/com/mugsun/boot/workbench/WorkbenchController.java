@@ -16,6 +16,8 @@ import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import com.mugsun.boot.system.spi.OverviewCounts;
 import com.mugsun.boot.system.spi.SystemAnalyticsPort;
 import com.mugsun.boot.system.spi.UserProfile;
+import com.mugsun.boot.tenant.TenantValidator;
+import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import com.mugsun.boot.workbench.entity.SysWorkbenchShortcut;
 import com.mugsun.boot.workbench.mapper.SysWorkbenchShortcutMapper;
 import com.mugsun.core.i18n.message.I18n;
@@ -56,11 +58,12 @@ public class WorkbenchController {
 	private final NoticeReadService noticeReadService;
 	private final WorkbenchLogPort workbenchLogPort;
 	private final OrgDirectoryPort orgDirectoryPort;
+	private final TenantValidator tenantValidator;
 
 	public WorkbenchController(SysWorkbenchShortcutMapper shortcutMapper, ObjectMapper objectMapper,
 							   SystemAnalyticsPort analyticsPort, AppTodoReader appTodoReader,
 							   NoticeReadService noticeReadService, WorkbenchLogPort workbenchLogPort,
-							   OrgDirectoryPort orgDirectoryPort) {
+							   OrgDirectoryPort orgDirectoryPort, TenantValidator tenantValidator) {
 		this.shortcutMapper = shortcutMapper;
 		this.objectMapper = objectMapper;
 		this.analyticsPort = analyticsPort;
@@ -68,6 +71,7 @@ public class WorkbenchController {
 		this.noticeReadService = noticeReadService;
 		this.workbenchLogPort = workbenchLogPort;
 		this.orgDirectoryPort = orgDirectoryPort;
+		this.tenantValidator = tenantValidator;
 	}
 
 	/** 概览：统计卡计数 + 图表聚合数据 + 近 7 日活跃趋势 + 个人登录/操作动态（按当前租户隔离；超管「查看全部」视图才给全平台口径） */
@@ -82,6 +86,11 @@ public class WorkbenchController {
 		List<Map<String, Object>> activity7d = safeActivity7d(tenant);
 		Map<String, Object> todayBucket = activity7d.get(activity7d.size() - 1);
 
+		UserProfile currentProfile = safeCurrentProfile();
+		String effectiveTenantId = tenant != null ? tenant
+			: (currentProfile == null ? null : currentProfile.tenantId());
+		boolean tenantViewAll = tenant == null && isSuperAdmin;
+
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("userCount", counts.userCount());
 		data.put("deptCount", counts.deptCount());
@@ -90,6 +99,9 @@ public class WorkbenchController {
 		data.put("noticeUnread", noticeUnread());
 		data.put("todayLoginCount", toLong(todayBucket.get("loginCount")));
 		data.put("todayOperCount", toLong(todayBucket.get("operCount")));
+		data.put("currentTenantId", effectiveTenantId);
+		data.put("currentTenantName", safeTenantName(effectiveTenantId));
+		data.put("tenantViewAll", tenantViewAll);
 
 		Map<String, Object> charts = new LinkedHashMap<>();
 		charts.put("userStatus", analyticsPort.queryDataset("user_status", tenant, Map.of()));
@@ -100,7 +112,7 @@ public class WorkbenchController {
 		charts.put("deptUser", safeDeptUser(tenant));
 		charts.put("activity7d", activity7d);
 		data.put("charts", charts);
-		data.put("myLastLogin", safeMyLastLogin());
+		data.put("myLastLogin", safeMyLastLogin(currentProfile));
 		data.put("myRecentOps", safeMyRecentOps(tenant));
 		return R.data(data);
 	}
@@ -213,11 +225,34 @@ public class WorkbenchController {
 		}
 	}
 
-	/** 当前用户上次成功登录记录（经 OrgDirectoryPort 解析账号与归属租户，异常优雅降级为 null） */
-	private Map<String, Object> safeMyLastLogin() {
+	private UserProfile safeCurrentProfile() {
 		try {
-			long userId = StpUtil.getLoginIdAsLong();
-			UserProfile profile = orgDirectoryPort.findUserById(userId);
+			return orgDirectoryPort.findUserById(StpUtil.getLoginIdAsLong());
+		} catch (RuntimeException e) {
+			log.warn("工作台查询当前用户信息失败（已降级为 null）：{}", e.getMessage());
+			return null;
+		}
+	}
+
+	private String safeTenantName(String tenantId) {
+		if (tenantId == null || tenantId.isBlank()) {
+			return null;
+		}
+		try {
+			TenantSnapshot snapshot = tenantValidator.loadTenant(tenantId);
+			if (snapshot != null && snapshot.tenantName() != null && !snapshot.tenantName().isBlank()) {
+				return snapshot.tenantName().trim();
+			}
+			return null;
+		} catch (RuntimeException e) {
+			log.warn("工作台查询租户名称失败（已降级为 null）：{}", e.getMessage());
+			return null;
+		}
+	}
+
+	/** 当前用户上次成功登录记录（经 OrgDirectoryPort 解析账号与归属租户，异常优雅降级为 null） */
+	private Map<String, Object> safeMyLastLogin(UserProfile profile) {
+		try {
 			if (profile == null || profile.username() == null || profile.username().isBlank()) {
 				return null;
 			}

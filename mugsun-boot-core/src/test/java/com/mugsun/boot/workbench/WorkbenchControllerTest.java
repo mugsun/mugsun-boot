@@ -11,6 +11,8 @@ import com.mugsun.boot.system.spi.OverviewCounts;
 import com.mugsun.boot.system.spi.SystemAnalyticsPort;
 import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.boot.tenant.TenantContext;
+import com.mugsun.boot.tenant.TenantValidator;
+import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import com.mugsun.boot.workbench.mapper.SysWorkbenchShortcutMapper;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -49,10 +51,11 @@ class WorkbenchControllerTest {
 	private final NoticeReadService noticeReadService = mock(NoticeReadService.class);
 	private final WorkbenchLogPort workbenchLogPort = mock(WorkbenchLogPort.class);
 	private final OrgDirectoryPort orgDirectoryPort = mock(OrgDirectoryPort.class);
+	private final TenantValidator tenantValidator = mock(TenantValidator.class);
 
 	private final WorkbenchController controller = new WorkbenchController(
 		shortcutMapper, objectMapper, analyticsPort, appTodoReader,
-		noticeReadService, workbenchLogPort, orgDirectoryPort);
+		noticeReadService, workbenchLogPort, orgDirectoryPort, tenantValidator);
 
 	@Test
 	@SuppressWarnings("unchecked")
@@ -85,6 +88,8 @@ class WorkbenchControllerTest {
 		when(workbenchLogPort.activity7d(null)).thenReturn(activity);
 		when(orgDirectoryPort.findUserById(1L)).thenReturn(
 			new UserProfile(1L, "admin", "超管", null, null, null, 1, "000000", 0));
+		when(tenantValidator.loadTenant("000000")).thenReturn(
+			new TenantSnapshot("000000", "平台租户", 1, null, null, null, null, null));
 		when(workbenchLogPort.myLastLogin("admin", "000000")).thenReturn(lastLogin);
 		when(workbenchLogPort.myRecentOps("1", null, 6)).thenReturn(recentOps);
 
@@ -109,6 +114,9 @@ class WorkbenchControllerTest {
 				// 新增字段：直接复用 activity7d 最后一天，零额外查询
 				.containsEntry("todayLoginCount", 4L)
 				.containsEntry("todayOperCount", 19L)
+				.containsEntry("currentTenantId", "000000")
+				.containsEntry("currentTenantName", "平台租户")
+				.containsEntry("tenantViewAll", true)
 				.containsEntry("myLastLogin", lastLogin)
 				.containsEntry("myRecentOps", recentOps);
 
@@ -145,6 +153,8 @@ class WorkbenchControllerTest {
 		when(workbenchLogPort.activity7d("100001")).thenReturn(activity);
 		when(orgDirectoryPort.findUserById(99L)).thenReturn(
 			new UserProfile(99L, "bob", "Bob", 10L, null, null, 1, "100001", 0));
+		when(tenantValidator.loadTenant("100001")).thenReturn(
+			new TenantSnapshot("100001", "华东智造", 1, null, null, null, null, null));
 		when(workbenchLogPort.myLastLogin("bob", "100001")).thenReturn(null);
 		when(workbenchLogPort.myRecentOps("99", "100001", 6)).thenReturn(List.of());
 
@@ -164,6 +174,9 @@ class WorkbenchControllerTest {
 			assertThat(data)
 				.containsEntry("todayLoginCount", 2L)
 				.containsEntry("todayOperCount", 7L)
+				.containsEntry("currentTenantId", "100001")
+				.containsEntry("currentTenantName", "华东智造")
+				.containsEntry("tenantViewAll", false)
 				.containsEntry("myLastLogin", null)
 				.containsEntry("myRecentOps", List.of());
 

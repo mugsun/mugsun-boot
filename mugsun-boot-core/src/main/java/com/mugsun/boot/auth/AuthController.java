@@ -573,7 +573,25 @@ public class AuthController {
 		data.put("avatar", authAccountPort.findAvatarById(user.id()));
 		// 租户套餐：非超管租户按套餐限定可用菜单（null 表示不限）
 		data.put("menus", resolveTenantMenus(user.tenantId()));
+		// 当前会话租户信息（支持超管切换租户 / 查看全部视图）
+		String activeTenantId = TenantContext.current();
+		boolean tenantViewAll = activeTenantId == null && TenantContext.isPlatformSuperAdmin();
+		String effectiveTenantId = activeTenantId != null ? activeTenantId : user.tenantId();
+		data.put("tenantId", effectiveTenantId);
+		data.put("tenantName", resolveTenantName(effectiveTenantId));
+		data.put("tenantViewAll", tenantViewAll);
 		return R.data(data);
+	}
+
+	private String resolveTenantName(String tenantId) {
+		if (tenantId == null || tenantId.isBlank()) {
+			return null;
+		}
+		com.mugsun.boot.tenant.spi.TenantSnapshot tenant = tenantValidator.loadTenant(tenantId);
+		if (tenant != null && tenant.tenantName() != null && !tenant.tenantName().isBlank()) {
+			return tenant.tenantName().trim();
+		}
+		return null;
 	}
 
 	/** 解析当前租户套餐允许的菜单标识；超管租户或未绑套餐返回 null（不限功能） */

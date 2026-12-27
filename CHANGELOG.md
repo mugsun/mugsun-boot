@@ -5,6 +5,8 @@
 ## [Unreleased]
 
 ### 新增
+- 认证信息与工作台概览接口补充当前租户上下文（`tenantId`/`tenantName`/
+  `tenantViewAll` 及 `currentTenantId`/`currentTenantName`）。
 - 工作台概览接口 `GET /api/system/workbench/overview` 补充近 7 日活跃趋势
   （`charts.activity7d`）、今日登录/操作计数、部门人员分布 Top 8
   （`charts.deptUser`）、上次成功登录（`myLastLogin`）与个人最近操作
