@@ -2,6 +2,7 @@ package com.mugsun.boot.system.service;
 
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.config.BizTables;
+import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.system.spi.FormSchemaSnapshot;
 import com.mugsun.boot.system.spi.OverviewCounts;
 import com.mugsun.boot.system.spi.ReportDatasetMeta;
@@ -82,16 +83,19 @@ public class LocalSystemAnalyticsPort implements SystemAnalyticsPort {
 				boolean labelTenant = filters != null && "true".equalsIgnoreCase(filters.get("labelTenant"));
 				yield labelTenant ? TenantNames.label(raw) : raw;
 			}
-			case "dept_user" -> tenantId == null
-				? Db.selectListBySql(
-					"SELECT d.dept_name AS \"name\", CAST(d.id AS VARCHAR) AS \"key\", count(u.id) AS \"value\" "
-						+ "FROM " + deptTbl + " d LEFT JOIN " + userTbl + " u ON u.dept_id = d.id AND u.is_deleted = 0 "
-						+ "WHERE d.is_deleted = 0 GROUP BY d.id, d.dept_name ORDER BY count(u.id) DESC, d.id ASC")
-				: Db.selectListBySql(
-					"SELECT d.dept_name AS \"name\", CAST(d.id AS VARCHAR) AS \"key\", count(u.id) AS \"value\" "
-						+ "FROM " + deptTbl + " d LEFT JOIN " + userTbl + " u ON u.dept_id = d.id AND u.is_deleted = 0 "
-						+ "WHERE d.is_deleted = 0 AND d.tenant_id = ? GROUP BY d.id, d.dept_name ORDER BY count(u.id) DESC, d.id ASC",
-					tenantId);
+			case "dept_user" -> {
+				String idExpr = DbDialects.current().castVarchar("d.id");
+				yield tenantId == null
+					? Db.selectListBySql(
+						"SELECT d.dept_name AS \"name\", " + idExpr + " AS \"key\", count(u.id) AS \"value\" "
+							+ "FROM " + deptTbl + " d LEFT JOIN " + userTbl + " u ON u.dept_id = d.id AND u.is_deleted = 0 "
+							+ "WHERE d.is_deleted = 0 GROUP BY d.id, d.dept_name ORDER BY count(u.id) DESC, d.id ASC")
+					: Db.selectListBySql(
+						"SELECT d.dept_name AS \"name\", " + idExpr + " AS \"key\", count(u.id) AS \"value\" "
+							+ "FROM " + deptTbl + " d LEFT JOIN " + userTbl + " u ON u.dept_id = d.id AND u.is_deleted = 0 "
+							+ "WHERE d.is_deleted = 0 AND d.tenant_id = ? GROUP BY d.id, d.dept_name ORDER BY count(u.id) DESC, d.id ASC",
+						tenantId);
+			}
 			case "role_user" -> tenantId == null
 				? Db.selectListBySql(
 					"SELECT r.role_name AS \"name\", r.role_code AS \"key\", count(ur.user_id) AS \"value\" "
@@ -104,15 +108,16 @@ public class LocalSystemAnalyticsPort implements SystemAnalyticsPort {
 					tenantId);
 			case "user_growth_7d" -> {
 				LocalDateTime since = LocalDate.now().minusDays(6).atStartOfDay();
+				String dayExpr = DbDialects.current().formatDate("create_time");
 				yield tenantId == null
 					? Db.selectListBySql(
-						"SELECT CAST(create_time AS DATE) AS \"name\", CAST(create_time AS DATE) AS \"key\", count(*) AS \"value\" "
+						"SELECT " + dayExpr + " AS \"name\", " + dayExpr + " AS \"key\", count(*) AS \"value\" "
 							+ "FROM " + userTbl + " WHERE is_deleted = 0 AND create_time >= ? "
-							+ "GROUP BY CAST(create_time AS DATE) ORDER BY CAST(create_time AS DATE) ASC", since)
+							+ "GROUP BY " + dayExpr + " ORDER BY " + dayExpr + " ASC", since)
 					: Db.selectListBySql(
-						"SELECT CAST(create_time AS DATE) AS \"name\", CAST(create_time AS DATE) AS \"key\", count(*) AS \"value\" "
+						"SELECT " + dayExpr + " AS \"name\", " + dayExpr + " AS \"key\", count(*) AS \"value\" "
 							+ "FROM " + userTbl + " WHERE is_deleted = 0 AND tenant_id = ? AND create_time >= ? "
-							+ "GROUP BY CAST(create_time AS DATE) ORDER BY CAST(create_time AS DATE) ASC", tenantId, since);
+							+ "GROUP BY " + dayExpr + " ORDER BY " + dayExpr + " ASC", tenantId, since);
 			}
 			default -> List.of();
 		};

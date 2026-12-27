@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### 新增
+- 工作台概览接口 `GET /api/system/workbench/overview` 补充近 7 日活跃趋势
+  （`charts.activity7d`）、今日登录/操作计数、部门人员分布 Top 8
+  （`charts.deptUser`）、上次成功登录（`myLastLogin`）与个人最近操作
+  （`myRecentOps`），同步补齐 `SqlDialect.formatDate` 与六方言 SQL 兼容。
 - 新增 `.github/workflows/publish-image.yml` 多架构（`amd64`/`arm64`）
   GHCR 镜像发布与 Sigstore OIDC 溯源证明工作流。
 - 新增零外部依赖 CLI 工具 `scripts/customize.py` 及单测

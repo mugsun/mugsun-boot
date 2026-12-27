@@ -130,6 +130,30 @@ class SqlDialectTest {
 	}
 
 	@Test
+	void formatDateCoversAllSixDatabaseDialects() {
+		assertThat(SqlDialect.of(DbType.POSTGRE_SQL).formatDate("login_time"))
+			.isEqualTo("TO_CHAR(login_time, 'YYYY-MM-DD')");
+		assertThat(SqlDialect.of(DbType.OPENGAUSS).formatDate("login_time"))
+			.isEqualTo("TO_CHAR(login_time, 'YYYY-MM-DD')");
+		assertThat(SqlDialect.of(DbType.KINGBASE_ES).formatDate("login_time"))
+			.isEqualTo("TO_CHAR(login_time, 'YYYY-MM-DD')");
+		assertThat(SqlDialect.of(DbType.ORACLE).formatDate("create_time"))
+			.isEqualTo("TO_CHAR(create_time, 'YYYY-MM-DD')");
+		assertThat(SqlDialect.of(DbType.ORACLE_12C).formatDate("create_time"))
+			.isEqualTo("TO_CHAR(create_time, 'YYYY-MM-DD')");
+		assertThat(SqlDialect.of(DbType.DM).formatDate("create_time"))
+			.isEqualTo("TO_CHAR(create_time, 'YYYY-MM-DD')");
+		assertThat(SqlDialect.of(DbType.MYSQL).formatDate("login_time"))
+			.isEqualTo("DATE_FORMAT(login_time, '%Y-%m-%d')");
+		assertThat(SqlDialect.of(DbType.MARIADB).formatDate("create_time"))
+			.isEqualTo("DATE_FORMAT(create_time, '%Y-%m-%d')");
+		assertThat(SqlDialect.of(DbType.SQLSERVER).formatDate("login_time"))
+			.isEqualTo("CONVERT(VARCHAR(10), login_time, 23)");
+		assertThat(SqlDialect.of(DbType.SQLSERVER_2005).formatDate("create_time"))
+			.isEqualTo("CONVERT(VARCHAR(10), create_time, 23)");
+	}
+
+	@Test
 	void sqlServerFamilyDialectAndRuntimeSql() {
 		assertThat(SqlDialect.of(DbType.SQLSERVER)).isEqualTo(SqlDialect.SQLSERVER);
 		assertThat(SqlDialect.of(DbType.SQLSERVER_2005)).isEqualTo(SqlDialect.SQLSERVER);

@@ -9,10 +9,13 @@ import com.mugsun.boot.app.AppTodoReader;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
+import com.mugsun.boot.log.spi.WorkbenchLogPort;
 import com.mugsun.boot.system.service.NoticeReadService;
 import com.mugsun.boot.system.service.NoticeViewer;
+import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import com.mugsun.boot.system.spi.OverviewCounts;
 import com.mugsun.boot.system.spi.SystemAnalyticsPort;
+import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.boot.workbench.entity.SysWorkbenchShortcut;
 import com.mugsun.boot.workbench.mapper.SysWorkbenchShortcutMapper;
 import com.mugsun.core.i18n.message.I18n;
@@ -24,14 +27,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 首页工作台：概览统计 + 图表数据聚合（经 {@link SystemAnalyticsPort}）+ 待办（经 {@link AppTodoReader}）+
- * 未读通知（经 {@link NoticeReadService}）+ 每用户快捷入口持久化，零跨库 SQL，支持独立物理分库。
+ * 首页工作台：概览统计 + 图表数据聚合（经 {@link SystemAnalyticsPort}）+ 近 7 日趋势与个人动态（经 {@link WorkbenchLogPort}）+
+ * 待办（经 {@link AppTodoReader}）+ 未读通知（经 {@link NoticeReadService}）+ 每用户快捷入口持久化，零跨库 SQL，支持独立物理分库。
  */
 @RestController
 @RequestMapping("/system/workbench")
@@ -40,6 +44,9 @@ public class WorkbenchController {
 
 	/** 通知管理权限码：持有者（超管通配）不受可见范围限制，与 SysNoticeController 同口径 */
 	private static final String NOTICE_MANAGE = "sys:notice:manage";
+	private static final int DEPT_USER_TOP_LIMIT = 8;
+	private static final int RECENT_OPS_LIMIT = 6;
+	private static final int ACTIVITY_DAYS = 7;
 	private static final Logger log = LoggerFactory.getLogger(WorkbenchController.class);
 
 	private final SysWorkbenchShortcutMapper shortcutMapper;
@@ -47,18 +54,23 @@ public class WorkbenchController {
 	private final SystemAnalyticsPort analyticsPort;
 	private final AppTodoReader appTodoReader;
 	private final NoticeReadService noticeReadService;
+	private final WorkbenchLogPort workbenchLogPort;
+	private final OrgDirectoryPort orgDirectoryPort;
 
 	public WorkbenchController(SysWorkbenchShortcutMapper shortcutMapper, ObjectMapper objectMapper,
 							   SystemAnalyticsPort analyticsPort, AppTodoReader appTodoReader,
-							   NoticeReadService noticeReadService) {
+							   NoticeReadService noticeReadService, WorkbenchLogPort workbenchLogPort,
+							   OrgDirectoryPort orgDirectoryPort) {
 		this.shortcutMapper = shortcutMapper;
 		this.objectMapper = objectMapper;
 		this.analyticsPort = analyticsPort;
 		this.appTodoReader = appTodoReader;
 		this.noticeReadService = noticeReadService;
+		this.workbenchLogPort = workbenchLogPort;
+		this.orgDirectoryPort = orgDirectoryPort;
 	}
 
-	/** 概览：统计卡计数 + 图表聚合数据（按当前租户隔离；超管「查看全部」视图才给全平台口径） */
+	/** 概览：统计卡计数 + 图表聚合数据 + 近 7 日活跃趋势 + 个人登录/操作动态（按当前租户隔离；超管「查看全部」视图才给全平台口径） */
 	@GetMapping("/overview")
 	public R<Map<String, Object>> overview() {
 		boolean isSuperAdmin = com.mugsun.boot.tenant.TenantContext.isPlatformSuperAdmin();
@@ -67,12 +79,17 @@ public class WorkbenchController {
 			throw new ServiceException("当前会话缺少租户上下文，请重新登录");
 		}
 		OverviewCounts counts = analyticsPort.overviewCounts(tenant);
+		List<Map<String, Object>> activity7d = safeActivity7d(tenant);
+		Map<String, Object> todayBucket = activity7d.get(activity7d.size() - 1);
+
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("userCount", counts.userCount());
 		data.put("deptCount", counts.deptCount());
 		data.put("roleCount", counts.roleCount());
 		data.put("todoCount", todoCount());
 		data.put("noticeUnread", noticeUnread());
+		data.put("todayLoginCount", toLong(todayBucket.get("loginCount")));
+		data.put("todayOperCount", toLong(todayBucket.get("operCount")));
 
 		Map<String, Object> charts = new LinkedHashMap<>();
 		charts.put("userStatus", analyticsPort.queryDataset("user_status", tenant, Map.of()));
@@ -80,7 +97,11 @@ public class WorkbenchController {
 		if (isSuperAdmin) {
 			charts.put("tenantUser", analyticsPort.queryDataset("tenant_user", null, Map.of("labelTenant", "true")));
 		}
+		charts.put("deptUser", safeDeptUser(tenant));
+		charts.put("activity7d", activity7d);
 		data.put("charts", charts);
+		data.put("myLastLogin", safeMyLastLogin());
+		data.put("myRecentOps", safeMyRecentOps(tenant));
 		return R.data(data);
 	}
 
@@ -162,5 +183,80 @@ public class WorkbenchController {
 	private long noticeUnread() {
 		NoticeViewer viewer = new NoticeViewer(StpUtil.getLoginIdAsLong(), StpUtil.hasPermission(NOTICE_MANAGE));
 		return noticeReadService.unreadCount(viewer);
+	}
+
+	/** 近 7 天登录与操作活跃趋势（异常或空结果降级为 7 个零值自然日，确保前端曲线与今日统计不断裂） */
+	private List<Map<String, Object>> safeActivity7d(String tenant) {
+		try {
+			List<Map<String, Object>> rows = workbenchLogPort.activity7d(tenant);
+			if (rows != null && !rows.isEmpty()) {
+				return rows;
+			}
+		} catch (RuntimeException e) {
+			log.warn("工作台查询近 7 日活跃趋势失败（已降级为全零）：{}", e.getMessage());
+		}
+		return zeroActivity7d(LocalDate.now());
+	}
+
+	/** 部门人员分布 Top 8（复用 SystemAnalyticsPort.dept_user，异常优雅降级为空列表） */
+	private List<Map<String, Object>> safeDeptUser(String tenant) {
+		try {
+			List<Map<String, Object>> rows = analyticsPort.queryDataset(
+				"dept_user", tenant, Map.of("limit", String.valueOf(DEPT_USER_TOP_LIMIT)));
+			if (rows == null || rows.isEmpty()) {
+				return List.of();
+			}
+			return rows.size() > DEPT_USER_TOP_LIMIT ? new ArrayList<>(rows.subList(0, DEPT_USER_TOP_LIMIT)) : rows;
+		} catch (RuntimeException e) {
+			log.warn("工作台查询部门人员分布失败（已降级为空）：{}", e.getMessage());
+			return List.of();
+		}
+	}
+
+	/** 当前用户上次成功登录记录（经 OrgDirectoryPort 解析账号与归属租户，异常优雅降级为 null） */
+	private Map<String, Object> safeMyLastLogin() {
+		try {
+			long userId = StpUtil.getLoginIdAsLong();
+			UserProfile profile = orgDirectoryPort.findUserById(userId);
+			if (profile == null || profile.username() == null || profile.username().isBlank()) {
+				return null;
+			}
+			return workbenchLogPort.myLastLogin(profile.username(), profile.tenantId());
+		} catch (RuntimeException e) {
+			log.warn("工作台查询上次登录记录失败（已降级为 null）：{}", e.getMessage());
+			return null;
+		}
+	}
+
+	/** 当前用户最近 6 条操作记录（按 sys_oper_log.operator = 当前用户 ID 过滤，异常优雅降级为空列表） */
+	private List<Map<String, Object>> safeMyRecentOps(String tenant) {
+		try {
+			String operatorId = String.valueOf(StpUtil.getLoginIdAsLong());
+			List<Map<String, Object>> rows = workbenchLogPort.myRecentOps(operatorId, tenant, RECENT_OPS_LIMIT);
+			return rows == null ? List.of() : rows;
+		} catch (RuntimeException e) {
+			log.warn("工作台查询个人最近操作失败（已降级为空）：{}", e.getMessage());
+			return List.of();
+		}
+	}
+
+	private static List<Map<String, Object>> zeroActivity7d(LocalDate today) {
+		LocalDate start = today.minusDays(ACTIVITY_DAYS - 1L);
+		List<Map<String, Object>> list = new ArrayList<>(ACTIVITY_DAYS);
+		for (int i = 0; i < ACTIVITY_DAYS; i++) {
+			Map<String, Object> item = new LinkedHashMap<>();
+			item.put("date", start.plusDays(i).toString());
+			item.put("loginCount", 0L);
+			item.put("operCount", 0L);
+			list.add(item);
+		}
+		return list;
+	}
+
+	private static long toLong(Object val) {
+		if (val instanceof Number n) {
+			return n.longValue();
+		}
+		return 0L;
 	}
 }

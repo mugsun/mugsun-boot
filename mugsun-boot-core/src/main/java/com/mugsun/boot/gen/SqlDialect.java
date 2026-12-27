@@ -151,6 +151,22 @@ public enum SqlDialect {
 		return "CAST(" + expr + " AS VARCHAR(64))";
 	}
 
+	/**
+	 * 将时间/日期列表达式格式化为 {@code YYYY-MM-DD} 字符串（用于跨六方言按日聚合 {@code GROUP BY}）。
+	 * PG/金仓/openGauss/Oracle/达梦：{@code TO_CHAR(col, 'YYYY-MM-DD')}；
+	 * MySQL：{@code DATE_FORMAT(col, '%Y-%m-%d')}；
+	 * SQL Server：{@code CONVERT(VARCHAR(10), col, 23)}。
+	 */
+	public String formatDate(String col) {
+		if (mysqlFamily()) {
+			return "DATE_FORMAT(" + col + ", '%Y-%m-%d')";
+		}
+		if (sqlServerFamily()) {
+			return "CONVERT(VARCHAR(10), " + col + ", 23)";
+		}
+		return "TO_CHAR(" + col + ", 'YYYY-MM-DD')";
+	}
+
 	/** 雪花主键/Long 列类型 */
 	public String bigintType() {
 		return bigintType;
