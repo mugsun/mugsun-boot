@@ -326,3 +326,4 @@ python3 scripts/customize.py \
 - 提交前请阅读[贡献指南](./CONTRIBUTING.md)；涉及库表变更请遵循[迁移脚本说明](./mugsun-boot-core/src/main/resources/db/migration/README.md)（已发布基线与脚本不可修改，后续按同号六方言新增）。
 - 安全漏洞请按 [SECURITY.md](https://github.com/mugsun/.github/blob/main/SECURITY.md) 私下报告，切勿开启公开 Issue。
 - 本项目采用 [MIT](./LICENSE) 协议开源，第三方组件声明见 [NOTICE](./NOTICE)。
+- 社区致谢：感谢 [LINUX DO](https://linux.do/) 社区的技术交流与支持。
