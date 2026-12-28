@@ -1090,6 +1090,9 @@ public class FlowService {
 	}
 
 	private String opName(String op) {
+		if (op == null) {
+			return null;
+		}
 		return switch (op) {
 			case "transfer" -> "转办";
 			case "depute" -> "委派";

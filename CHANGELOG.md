@@ -27,6 +27,11 @@
 - `docker-compose.full.yml` 指向最新 `mugsun-pc` 提交并默认支持拉取 GHCR
   预构建镜像（`mugsun-boot:1.0.0` / `mugsun-pc:1.0.0`）。
 
+### 修复
+- `FlowService.opName(null)` 显式返回 `null`，避免 `taskOperation`
+  传入空操作类型时抛出 `NullPointerException`（改为 `ServiceException`），
+  补齐 `FlowServiceTaskOperationTest` 单测。
+
 ### 优化
 - 收敛后端异常与校验文案（屏蔽 JSON/LiteFlow/IO/上游原始泄漏，补齐密码缺失类别，
   规范短信/回调/会话标识提示与中英文国际化），`ParamService` 改为抛出业务异常。
