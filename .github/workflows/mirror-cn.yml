@@ -1,0 +1,89 @@
+name: mirror-cn
+
+# 单向自动同步 main 分支与 v* 标签到国内代码托管平台（Gitee / AtomGit）。
+# 未配置对应 Secret 时自动跳过（::notice::），不会导致 CI 报错。
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: mirror-cn
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: Mirror to CN hosts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Mirror to Gitee
+        env:
+          MIRROR_TOKEN: ${{ secrets.GITEE_MIRROR_TOKEN }}
+          MIRROR_USER: ${{ vars.GITEE_USER || 'mugsun' }}
+          MIRROR_ORG: ${{ vars.GITEE_ORG || 'mugsun' }}
+          MIRROR_HOST: ${{ vars.GITEE_HOST || 'gitee.com' }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MIRROR_TOKEN}" ]; then
+            echo "::notice::GITEE_MIRROR_TOKEN not configured; skipping Gitee mirror"
+            exit 0
+          fi
+          ASKPASS="$(mktemp "$RUNNER_TEMP/git-askpass-XXXXXX")"
+          trap 'rm -f "$ASKPASS"' EXIT
+          chmod 700 "$ASKPASS"
+          cat > "$ASKPASS" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$MIRROR_USER" ;;
+            *) printf '%s\n' "$MIRROR_TOKEN" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="$ASKPASS"
+          export GIT_TERMINAL_PROMPT=0
+          REMOTE_URL="https://${MIRROR_HOST}/${MIRROR_ORG}/${REPO_NAME}.git"
+          git push --force "$REMOTE_URL" \
+            "refs/remotes/origin/main:refs/heads/main" \
+            "refs/tags/*:refs/tags/*" 2>&1 | sed "s|${MIRROR_TOKEN}|***|g"
+
+      - name: Mirror to AtomGit
+        env:
+          MIRROR_TOKEN: ${{ secrets.ATOMGIT_MIRROR_TOKEN }}
+          MIRROR_USER: ${{ vars.ATOMGIT_USER || 'mugsun' }}
+          MIRROR_ORG: ${{ vars.ATOMGIT_ORG || 'mugsun' }}
+          MIRROR_HOST: ${{ vars.ATOMGIT_HOST || 'atomgit.com' }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MIRROR_TOKEN}" ]; then
+            echo "::notice::ATOMGIT_MIRROR_TOKEN not configured; skipping AtomGit mirror"
+            exit 0
+          fi
+          ASKPASS="$(mktemp "$RUNNER_TEMP/git-askpass-XXXXXX")"
+          trap 'rm -f "$ASKPASS"' EXIT
+          chmod 700 "$ASKPASS"
+          cat > "$ASKPASS" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$MIRROR_USER" ;;
+            *) printf '%s\n' "$MIRROR_TOKEN" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="$ASKPASS"
+          export GIT_TERMINAL_PROMPT=0
+          REMOTE_URL="https://${MIRROR_HOST}/${MIRROR_ORG}/${REPO_NAME}.git"
+          git push --force "$REMOTE_URL" \
+            "refs/remotes/origin/main:refs/heads/main" \
+            "refs/tags/*:refs/tags/*" 2>&1 | sed "s|${MIRROR_TOKEN}|***|g"

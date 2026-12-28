@@ -1,9 +1,9 @@
 <div align="center">
-  <a href="https://docs.mugsun.com/en/">
+  <a href="https://mugsun.com/en/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/logo-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/logo.svg" />
-      <img src="https://docs.mugsun.com/logo.svg" alt="Mugsun" width="220" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/logo.svg" />
+      <img src="https://mugsun.com/logo.svg" alt="Mugsun" width="220" />
     </picture>
   </a>
 
@@ -23,19 +23,21 @@
   <p>
     <a href="./README.md">简体中文</a> · <strong>English</strong>
     &nbsp;&nbsp;|&nbsp;&nbsp;
-    <a href="https://docs.mugsun.com/en/boot/">Docs</a> ·
+    <a href="https://mugsun.com/en/boot/">Docs</a> ·
+    <a href="https://demo.mugsun.com">Live Demo</a> ·
     <a href="#60-second-quick-start">Quick Start</a> ·
-    <a href="https://docs.mugsun.com/en/guide/architecture">Architecture</a> ·
-    <a href="https://docs.mugsun.com/en/guide/benchmark">Benchmarks</a> ·
+    <a href="https://mugsun.com/en/guide/architecture">Architecture</a> ·
+    <a href="https://mugsun.com/en/guide/benchmark">Benchmarks</a> ·
+    <a href="https://gitee.com/mugsun/mugsun-boot">Gitee Mirror</a> ·
     <a href="./CHANGELOG.md">Changelog</a>
   </p>
 </div>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/track/track-overview-dark-en.png" />
-    <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/readme/track-overview-en.png" />
-    <img src="https://docs.mugsun.com/readme/track-overview-en.png" alt="Mugsun Admin Console Analytics Overview" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/track/track-overview-dark-en.png" />
+    <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/readme/track-overview-en.png" />
+    <img src="https://mugsun.com/readme/track-overview-en.png" alt="Mugsun Admin Console Analytics Overview" width="100%" />
   </picture>
 </p>
 
@@ -46,17 +48,17 @@
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/pc/system-menu-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/readme/system-menu.png" />
-        <img src="https://docs.mugsun.com/readme/system-menu.png" alt="Dynamic Menu &amp; RBAC Permissions" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/pc/system-menu-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/readme/system-menu.png" />
+        <img src="https://mugsun.com/readme/system-menu.png" alt="Dynamic Menu &amp; RBAC Permissions" width="100%" />
       </picture>
       <p align="center"><sub>Dynamic Menu &amp; Button-Level RBAC Permissions</sub></p>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration.png" />
-        <img src="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration.png" alt="AI App Orchestration &amp; Knowledge Base" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/pc/ai-app-orchestration-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/screenshots/pc/ai-app-orchestration.png" />
+        <img src="https://mugsun.com/screenshots/pc/ai-app-orchestration.png" alt="AI App Orchestration &amp; Knowledge Base" width="100%" />
       </picture>
       <p align="center"><sub>AI Model Gateway, App Orchestration &amp; pgvector RAG</sub></p>
     </td>
@@ -64,17 +66,17 @@
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/codegen/gen-preview-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/codegen/gen-preview.png" />
-        <img src="https://docs.mugsun.com/screenshots/codegen/gen-preview.png" alt="Visual Codegen &amp; Live Source Preview" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/codegen/gen-preview-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/screenshots/codegen/gen-preview.png" />
+        <img src="https://mugsun.com/screenshots/codegen/gen-preview.png" alt="Visual Codegen &amp; Live Source Preview" width="100%" />
       </picture>
       <p align="center"><sub>Data Modeling, Full-Stack Codegen &amp; Live Preview</sub></p>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/gis/gis-workspace-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/gis/gis-workspace.png" />
-        <img src="https://docs.mugsun.com/screenshots/gis/gis-workspace.png" alt="GIS 2D/3D Spatial Workspace" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/gis/gis-workspace-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/screenshots/gis/gis-workspace.png" />
+        <img src="https://mugsun.com/screenshots/gis/gis-workspace.png" alt="GIS 2D/3D Spatial Workspace" width="100%" />
       </picture>
       <p align="center"><sub>GIS 2D/3D Layer Workspace, Spatial Queries &amp; MVT Tiles</sub></p>
     </td>
@@ -106,7 +108,7 @@ docker compose -f docker-compose.full.yml run --rm init show
 
 1. The last command prints the randomly generated admin password. Zero default passwords are baked in — database credentials, admin password, and SM2/SM4 keys are generated on first boot into isolated `0600` Docker volumes.
 2. Open <http://127.0.0.1:8088> and sign in as `admin`. The console binds to localhost by default; set `MUGSUN_HTTP_BIND=0.0.0.0` before starting to expose it on your LAN.
-3. Verified from scratch every week by [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) (cold boot, sign-in, and first tracked event). For production hardening, see [Configuration](https://docs.mugsun.com/en/boot/configuration) and the [Security Checklist](https://docs.mugsun.com/en/boot/security-checklist).
+3. Verified from scratch every week by [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) (cold boot, sign-in, and first tracked event). For production hardening, see [Configuration](https://mugsun.com/en/boot/configuration) and the [Security Checklist](https://mugsun.com/en/boot/security-checklist).
 4. **Prebuilt Multi-Arch Image (`linux/amd64` / `linux/arm64`)**: Pull directly via `docker pull ghcr.io/mugsun/mugsun-boot:1.0.0` (used by default in the production [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)).
 
 ### One-Command `demo.mugsun.com` Public Demo Deployment
@@ -152,7 +154,7 @@ curl http://localhost:8080/ping
 | `TRACK_JDBC_URL` | Separate `mugsun_track` analytics DB URL (defaults to main DB host) |
 | `MUGSUN_FRONT_URL` | Admin console origin for CORS & OAuth callbacks (default `http://localhost:3006`) |
 
-> The `prod` profile reads `JDBC_URL`, `REDIS_HOST`, and related production variables — see [Configuration](https://docs.mugsun.com/en/boot/configuration). Without Docker, see `scripts/init-db.sql` for manual DB creation.
+> The `prod` profile reads `JDBC_URL`, `REDIS_HOST`, and related production variables — see [Configuration](https://mugsun.com/en/boot/configuration). Without Docker, see `scripts/init-db.sql` for manual DB creation.
 
 </details>
 
@@ -214,7 +216,7 @@ flowchart LR
 | GIS Engine (Optional) | 2D/3D layers, spatial queries, and PostGIS `ST_AsMVT` vector tiles (gracefully falls back to Java-side JTS/GeographicLib when PostGIS is absent). |
 | AI Platform (Optional) | Multi-provider LLM gateway, app orchestration, pgvector knowledge bases, OpenAI-compatible chat API, and zero-config `ChatClient.Builder` injection ([Spring AI notes](./docs/Spring-AI接入.md), ZH). |
 
-See [Features](https://docs.mugsun.com/en/boot/features/) and [Behavioral Captcha](https://docs.mugsun.com/en/pc/captcha) for full guides.
+See [Features](https://mugsun.com/en/boot/features/) and [Behavioral Captcha](https://mugsun.com/en/pc/captcha) for full guides.
 
 ---
 
@@ -245,7 +247,7 @@ See [Features](https://docs.mugsun.com/en/boot/features/) and [Behavioral Captch
 | Quality Profiles | `fast` / `coverage` / `mutation` | Parallel unit tests / JaCoCo coverage / PITest 100% mutation testing |
 | Runtime Switches | `MUGSUN_GIS_ENABLED` / `MUGSUN_TRACK_ENABLED` / `MUGSUN_AI_ENABLED` | Toggle optional modules without rebuilding (accepts strictly `true` or `false`) |
 
-See [Architecture](https://docs.mugsun.com/en/guide/architecture) and [Module Assembly Design](./docs/可选模块装配.md) (ZH) for complete switch rules.
+See [Architecture](https://mugsun.com/en/guide/architecture) and [Module Assembly Design](./docs/可选模块装配.md) (ZH) for complete switch rules.
 
 ### One-Command Package Rename & Module Pruning CLI
 
@@ -289,17 +291,17 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 | Pillar | Implementation |
 | --- | --- |
 | **SM2 / SM3 / SM4 Cryptography** | **SM2** password transport encryption on sign-in/reset (unified failure response prevents format oracles); **SM4-GCM** authenticated encryption for sensitive columns, credentials, and API payloads; **SM3** digest and blind indexing. |
-| **Password & MFA Hardening** | Concurrency-bounded **Argon2id** (`KdfBoundedPasswordEncoder`) with transparent BCrypt migration; TOTP 2FA with 10 Argon2id-hashed one-time recovery codes; [behavioral captcha](https://docs.mugsun.com/en/pc/captcha) and `PlaintextPasswordTlsGate`. |
+| **Password & MFA Hardening** | Concurrency-bounded **Argon2id** (`KdfBoundedPasswordEncoder`) with transparent BCrypt migration; TOTP 2FA with 10 Argon2id-hashed one-time recovery codes; [behavioral captcha](https://mugsun.com/en/pc/captcha) and `PlaintextPasswordTlsGate`. |
 | **Tamper-Evident Audit Chain** | Every `sys_oper_log` row chains `SM3(canonical ‖ prev_hash)` and carries an **SM2** signature; one-click chain verification pinpoints the exact first tampered record. MLPS 2.0 Level 3 mapping in [docs/security](./docs/security/等保2.0三级条款映射.md) (ZH). |
 | **Architecture & Enforcer Guards** | 12 architectural guard tests (`com.mugsun.boot.arch`) enforce tenant isolation, production-parity Jackson 3 tests, module toggles, and repo cleanliness; Maven Enforcer bans Jackson 2 bridges, `io.modelcontextprotocol*`, and non-whitelisted Spring AI packages (only 4 core libraries allowed). |
 | **3-Stage OIDC Quality Gate** | [quality-gate.yml](./.github/workflows/quality-gate.yml): **Stage 1** runs full tests, JaCoCo, SpotBugs + FindSecBugs, **jqwik** property tests, and **PITest 100% mutation coverage** on 13 core security classes; **Stage 2** evaluates from trusted `main` rules with Trivy (vuln/secret/misconfig), CycloneDX SBOM, and Semgrep SAST; **Stage 3** issues **Sigstore OIDC** build provenance attestations on `main`; [ci.yml](./.github/workflows/ci.yml) and [repo-checks.yml](./.github/workflows/repo-checks.yml) run full-history Gitleaks secret scanning and workflow lint. |
-| **10M-Row Benchmarks** | Full latency, throughput, and soak-stability benchmarks are published at [Benchmarks](https://docs.mugsun.com/en/guide/benchmark). |
+| **10M-Row Benchmarks** | Full latency, throughput, and soak-stability benchmarks are published at [Benchmarks](https://mugsun.com/en/guide/benchmark). |
 
 ---
 
 ## Operational Notes
 
-- Current stable release is **`v1.0.0`**. Review [CHANGELOG.md](./CHANGELOG.md) and the [Upgrade Guide](https://docs.mugsun.com/en/boot/upgrade) before upgrading.
+- Current stable release is **`v1.0.0`**. Review [CHANGELOG.md](./CHANGELOG.md) and the [Upgrade Guide](https://mugsun.com/en/boot/upgrade) before upgrading.
 - For public read-only demo hosting, use the turnkey [`deploy/demo/`](./deploy/demo/README.md) kit (zero-build GHCR images, Caddy Auto-HTTPS, dual-layer read-only guards, and scheduled resets); for local evaluation, run the 3-command Docker Compose stack above.
 - Scheduled jobs require an external PowerJob Server with `POWERJOB_ENABLED=true` (not bundled in the default Compose files).
 
@@ -314,7 +316,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 | [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central foundation (BOM + zero-Spring core tool + 16 Spring Boot 4 starters) |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
-| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [docs.mugsun.com](https://docs.mugsun.com/en/) & `llms.txt` source |
+| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [mugsun.com](https://mugsun.com/en/) & `llms.txt` source |
 | [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.0.0` | 11 Agent Skills for AI coding workflows (planning, design, SQL migrations, TDD, patrol & review) |
 
 ---

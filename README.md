@@ -1,9 +1,9 @@
 <div align="center">
-  <a href="https://docs.mugsun.com/">
+  <a href="https://mugsun.com/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/logo-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/logo.svg" />
-      <img src="https://docs.mugsun.com/logo.svg" alt="Mugsun" width="220" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/logo.svg" />
+      <img src="https://mugsun.com/logo.svg" alt="Mugsun" width="220" />
     </picture>
   </a>
 
@@ -23,19 +23,21 @@
   <p>
     <strong>简体中文</strong> · <a href="./README_EN.md">English</a>
     &nbsp;&nbsp;|&nbsp;&nbsp;
-    <a href="https://docs.mugsun.com/boot/">文档中心</a> ·
+    <a href="https://mugsun.com/boot/">文档中心</a> ·
+    <a href="https://demo.mugsun.com">在线演示</a> ·
     <a href="#60-秒快速体验">快速开始</a> ·
-    <a href="https://docs.mugsun.com/guide/architecture">架构设计</a> ·
-    <a href="https://docs.mugsun.com/guide/benchmark">千万级压测</a> ·
+    <a href="https://mugsun.com/guide/architecture">架构设计</a> ·
+    <a href="https://mugsun.com/guide/benchmark">千万级压测</a> ·
+    <a href="https://gitee.com/mugsun/mugsun-boot">Gitee 镜像</a> ·
     <a href="./CHANGELOG.md">更新日志</a>
   </p>
 </div>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/track/track-overview-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/readme/track-overview.png" />
-    <img src="https://docs.mugsun.com/readme/track-overview.png" alt="Mugsun 管理后台数据概览" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/track/track-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/readme/track-overview.png" />
+    <img src="https://mugsun.com/readme/track-overview.png" alt="Mugsun 管理后台数据概览" width="100%" />
   </picture>
 </p>
 
@@ -46,17 +48,17 @@
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/pc/system-menu-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/readme/system-menu.png" />
-        <img src="https://docs.mugsun.com/readme/system-menu.png" alt="动态菜单与按钮权限管理" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/pc/system-menu-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/readme/system-menu.png" />
+        <img src="https://mugsun.com/readme/system-menu.png" alt="动态菜单与按钮权限管理" width="100%" />
       </picture>
       <p align="center"><sub>动态菜单与按钮级 RBAC 权限管理</sub></p>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration.png" />
-        <img src="https://docs.mugsun.com/screenshots/pc/ai-app-orchestration.png" alt="AI 应用编排与知识库" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/pc/ai-app-orchestration-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/screenshots/pc/ai-app-orchestration.png" />
+        <img src="https://mugsun.com/screenshots/pc/ai-app-orchestration.png" alt="AI 应用编排与知识库" width="100%" />
       </picture>
       <p align="center"><sub>AI 模型网关、应用编排与 pgvector 知识库</sub></p>
     </td>
@@ -64,17 +66,17 @@
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/codegen/gen-preview-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/codegen/gen-preview.png" />
-        <img src="https://docs.mugsun.com/screenshots/codegen/gen-preview.png" alt="可视化代码生成与源码预览" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/codegen/gen-preview-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/screenshots/codegen/gen-preview.png" />
+        <img src="https://mugsun.com/screenshots/codegen/gen-preview.png" alt="可视化代码生成与源码预览" width="100%" />
       </picture>
       <p align="center"><sub>数据建模、前后端代码生成与实时预览</sub></p>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/screenshots/gis/gis-workspace-dark.png" />
-        <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/screenshots/gis/gis-workspace.png" />
-        <img src="https://docs.mugsun.com/screenshots/gis/gis-workspace.png" alt="GIS 二三维空间工作台" width="100%" />
+        <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/screenshots/gis/gis-workspace-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/screenshots/gis/gis-workspace.png" />
+        <img src="https://mugsun.com/screenshots/gis/gis-workspace.png" alt="GIS 二三维空间工作台" width="100%" />
       </picture>
       <p align="center"><sub>GIS 二三维图层管理、空间查询与 MVT 矢量瓦片</sub></p>
     </td>
@@ -106,7 +108,7 @@ docker compose -f docker-compose.full.yml run --rm init show
 
 1. 最后一条命令打印首次启动自动生成的管理员口令（Compose 内无任何默认弱口令，口令与 SM2/SM4 密钥均隔离保存在 `0600` 权限的 Docker 卷中）。
 2. 浏览器访问 <http://127.0.0.1:8088>，使用账号 `admin` 登录。默认仅绑定本机回环地址，局域网访问请在启动前设置 `MUGSUN_HTTP_BIND=0.0.0.0`。
-3. 本套命令每周由 [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) 从零验证（含容器冷启动、登录与首条埋点上报）；生产部署请阅读[配置指南](https://docs.mugsun.com/boot/configuration)与[上线安全清单](https://docs.mugsun.com/boot/security-checklist)。
+3. 本套命令每周由 [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) 从零验证（含容器冷启动、登录与首条埋点上报）；生产部署请阅读[配置指南](https://mugsun.com/boot/configuration)与[上线安全清单](https://mugsun.com/boot/security-checklist)。
 4. **预构建多架构镜像（`linux/amd64` / `linux/arm64`）**：可直接拉取 `docker pull ghcr.io/mugsun/mugsun-boot:1.0.0`（Kubernetes 生产部署见 [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)，默认即使用 `ghcr.io/mugsun/mugsun-boot:1.0.0`）。
 
 ### `demo.mugsun.com` 演示站一键部署
@@ -152,7 +154,7 @@ curl http://localhost:8080/ping
 | `TRACK_JDBC_URL` | 独立埋点库 `mugsun_track` 地址（默认与主库同实例） |
 | `MUGSUN_FRONT_URL` | 管理后台地址，用于 CORS 与 OAuth 回调（默认 `http://localhost:3006`） |
 
-> `prod` 环境使用 `JDBC_URL`、`REDIS_HOST` 等生产变量，详见[配置指南](https://docs.mugsun.com/boot/configuration)；无 Docker 时可参考 `scripts/init-db.sql` 手工建库。
+> `prod` 环境使用 `JDBC_URL`、`REDIS_HOST` 等生产变量，详见[配置指南](https://mugsun.com/boot/configuration)；无 Docker 时可参考 `scripts/init-db.sql` 手工建库。
 
 </details>
 
@@ -214,7 +216,7 @@ flowchart LR
 | GIS 空间引擎（可选） | 二三维图层、空间查询与 PostGIS `ST_AsMVT` 矢量瓦片（无 PostGIS 自动降级 Java 侧计算）。 |
 | AI 平台（可选） | 多模型接入、应用编排、pgvector 知识库与 OpenAI 兼容对话接口；业务代码可直接注入 `ChatClient.Builder`（见 [Spring-AI 接入](./docs/Spring-AI接入.md)）。 |
 
-更多业务说明见[功能特性文档](https://docs.mugsun.com/boot/features/)与[行为验证码说明](https://docs.mugsun.com/pc/captcha)。
+更多业务说明见[功能特性文档](https://mugsun.com/boot/features/)与[行为验证码说明](https://mugsun.com/pc/captcha)。
 
 ---
 
@@ -245,7 +247,7 @@ flowchart LR
 | 质量 Profile | `fast` / `coverage` / `mutation` | 极速并行单测 / JaCoCo 覆盖率 / PITest 100% 变异测试 |
 | 运行期开关 | `MUGSUN_GIS_ENABLED` / `MUGSUN_TRACK_ENABLED` / `MUGSUN_AI_ENABLED` | 无需重新打包即可启停模块（严格接受 `true` 或 `false`） |
 
-开关规则见[架构设计](https://docs.mugsun.com/guide/architecture)，模块化装配边界见[可选模块设计说明](./docs/可选模块装配.md)。
+开关规则见[架构设计](https://mugsun.com/guide/architecture)，模块化装配边界见[可选模块设计说明](./docs/可选模块装配.md)。
 
 ### 一键自定义包名与模块裁剪 CLI
 
@@ -289,17 +291,17 @@ python3 scripts/customize.py \
 | 维度 | 落地机制 |
 | --- | --- |
 | **国密全栈（SM2 / SM3 / SM4）** | 登录/改密/找回密码走 **SM2** 非对称传输（解密失败归一防预言机）；敏感字段、数据源口令与 API 报文支持 **SM4-GCM** 认证加密；支持 **SM3** 摘要与盲索引检索。 |
-| **口令与多因子认证** | 并发有界 **Argon2id** 密码编码器（兼容历史 BCrypt 并登录透明升级）；支持 TOTP 双因子与 10 组 Argon2id 哈希一次性恢复码；内置[行为验证码](https://docs.mugsun.com/pc/captcha)与 TLS 明文口令守卫。 |
+| **口令与多因子认证** | 并发有界 **Argon2id** 密码编码器（兼容历史 BCrypt 并登录透明升级）；支持 TOTP 双因子与 10 组 Argon2id 哈希一次性恢复码；内置[行为验证码](https://mugsun.com/pc/captcha)与 TLS 明文口令守卫。 |
 | **防篡改审计哈希链** | 操作日志 `sys_oper_log` 按 `SM3(规范字段 ‖ prev_hash)` 串联并逐条 **SM2** 签名，支持一键全链验签并精确定位首个被篡改记录；等保 2.0 三级映射见 [docs/security](./docs/security/等保2.0三级条款映射.md)。 |
 | **架构与依赖守卫** | 12 项架构守卫测试（`com.mugsun.boot.arch`）守护租户边界、生产同构 Jackson 3、模块开关与仓库整洁度；Maven Enforcer 强制禁用 Jackson 2 桥接包、`io.modelcontextprotocol*` 及非白名单 Spring AI 包（仅放行 4 个受控核心包）。 |
 | **三阶段 OIDC 质量门禁** | [quality-gate.yml](./.github/workflows/quality-gate.yml)：**Stage 1** 执行全量单测、JaCoCo、SpotBugs + FindSecBugs、**jqwik** 属性测试及 13 个核心安全类 **PITest 100% 变异覆盖**；**Stage 2** 由受信任 `main` 策略执行 Trivy（漏洞/密钥/误配）、CycloneDX SBOM 与 Semgrep SAST；**Stage 3** 通过 **Sigstore OIDC** 为 `main` 产出的证据清单与 SBOM 签发构建溯源证明；另有 [ci.yml](./.github/workflows/ci.yml) 与 [repo-checks.yml](./.github/workflows/repo-checks.yml) 执行全历史 Gitleaks 密钥扫描与工作流校验。 |
-| **千万级数据压测** | 全链路数据库分规模延迟、并发吞吐与长稳压测报告见[压测基准](https://docs.mugsun.com/guide/benchmark)。 |
+| **千万级数据压测** | 全链路数据库分规模延迟、并发吞吐与长稳压测报告见[压测基准](https://mugsun.com/guide/benchmark)。 |
 
 ---
 
 ## 使用须知
 
-- 当前稳定版本为 **`v1.0.0`**，升级前请查阅[更新日志](./CHANGELOG.md)与[升级指南](https://docs.mugsun.com/boot/upgrade)。
+- 当前稳定版本为 **`v1.0.0`**，升级前请查阅[更新日志](./CHANGELOG.md)与[升级指南](https://mugsun.com/boot/upgrade)。
 - 公开只读演示站部署请使用 [`deploy/demo/`](./deploy/demo/README.md) 套件（2C4G 云主机零编译、Caddy 自动 HTTPS、应用+数据库双层只读与定时重置）；本地试用推荐使用上方 3 条 Docker Compose 命令。
 - 分布式定时任务需自行部署 PowerJob Server 并设置 `POWERJOB_ENABLED=true`（默认 Compose 未包含它）。
 
@@ -314,7 +316,7 @@ python3 scripts/customize.py \
 | [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central 公共基座（BOM + 零 Spring 工具包 + 16 个 Spring Boot 4 Starter） |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | 自托管浏览器埋点 SDK（`@mugsun/track-web`，行为、Web Vitals、错误与会话回放） |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | 原生 uni-app x 蒸汽模式五端 UI 组件库（151 个组件 + 9 套场景模板） |
-| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | 双语文档站 [docs.mugsun.com](https://docs.mugsun.com/) 与 `llms.txt` 源码 |
+| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | 双语文档站 [mugsun.com](https://mugsun.com/) 与 `llms.txt` 源码 |
 | [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.0.0` | 11 套 Agent Skills 工程化协作技能包（规划、设计、多库迁移、TDD、巡检与审查） |
 
 ---

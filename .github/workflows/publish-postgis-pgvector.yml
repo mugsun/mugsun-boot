@@ -59,3 +59,40 @@ jobs:
           # 首次推送后包多为 private；需 org 成员在 GHCR 包设置里改为 Public，
           # 或：gh api --method PUT /orgs/mugsun/packages/container/postgis-pgvector/visibility \
           #      -f visibility=public（GITHUB_TOKEN 常无改 visibility 权限）
+
+      - name: Check optional Aliyun ACR credentials
+        id: acr
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY || 'registry.cn-beijing.aliyuncs.com' }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE || 'mugsun' }}
+        run: |
+          if [ -n "${ACR_USERNAME}" ] && [ -n "${ACR_PASSWORD}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "registry=${ACR_REGISTRY}" >> "$GITHUB_OUTPUT"
+            echo "namespace=${ACR_NAMESPACE}" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::ACR_USERNAME/ACR_PASSWORD not configured; skipping Aliyun ACR mirror"
+          fi
+
+      - name: Log in to Aliyun ACR
+        if: steps.acr.outputs.enabled == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ steps.acr.outputs.registry }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build and push Aliyun ACR mirror
+        if: steps.acr.outputs.enabled == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: docker/postgres
+          file: docker/postgres/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.acr.outputs.registry }}/${{ steps.acr.outputs.namespace }}/postgis-pgvector:16-3.4
+            ${{ steps.acr.outputs.registry }}/${{ steps.acr.outputs.namespace }}/postgis-pgvector:16
