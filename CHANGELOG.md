@@ -28,6 +28,8 @@
   预构建镜像（`mugsun-boot:1.0.0` / `mugsun-pc:1.0.0`）。
 
 ### 修复
+- `SysUser.password` 增加 `@JsonProperty(access = WRITE_ONLY)` 防止序列化泄漏，
+  补齐 `SysUserPasswordJsonTest` 单测（使用生产同构 Jackson 3）。
 - `FlowService.opName(null)` 显式返回 `null`，避免 `taskOperation`
   传入空操作类型时抛出 `NullPointerException`（改为 `ServiceException`），
   补齐 `FlowServiceTaskOperationTest` 单测。

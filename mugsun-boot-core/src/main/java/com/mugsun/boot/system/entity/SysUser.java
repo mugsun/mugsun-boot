@@ -1,6 +1,7 @@
 package com.mugsun.boot.system.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.mugsun.boot.common.constant.FieldMaskConstants;
 import com.mugsun.boot.common.crypto.SearchableField;
 import com.mugsun.boot.common.crypto.Sm4GcmTypeHandler;
@@ -23,6 +24,8 @@ import java.time.LocalDate;
 public class SysUser extends BaseEntity {
 
 	private String username;
+	/** 登录口令哈希/入站明文（仅允许反序列化写入，禁止序列化外泄） */
+	@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
 	private String password;
 	@AuditField("昵称")
 	private String nickname;
