@@ -69,9 +69,11 @@ jobs:
           ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE || 'mugsun' }}
         run: |
           if [ -n "${ACR_USERNAME}" ] && [ -n "${ACR_PASSWORD}" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "registry=${ACR_REGISTRY}" >> "$GITHUB_OUTPUT"
-            echo "namespace=${ACR_NAMESPACE}" >> "$GITHUB_OUTPUT"
+            {
+              echo "enabled=true"
+              echo "registry=${ACR_REGISTRY}"
+              echo "namespace=${ACR_NAMESPACE}"
+            } >>"$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "::notice::ACR_USERNAME/ACR_PASSWORD not configured; skipping Aliyun ACR mirror"
