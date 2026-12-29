@@ -291,12 +291,6 @@ mugsun:
     provider: redis          # redis 自增（默认）/ db 行锁
   websocket:
     sender-type: redis       # 推送扇出：local=单机直发（仅本地调试）/ redis=集群经 Redis Pub/Sub 扇出
-  auth:
-    account-delete:
-      # PIPL 合规自助注销开关（默认开启；仅注销当前登录本人，严禁超管及演示只读环境注销）
-      enabled: ${MUGSUN_ACCOUNT_DELETE_ENABLED:true}
-      # 是否强制二次身份确认（口令或短信验证码）；默认 false，传了凭证时仍强制校验
-      require-verify: ${MUGSUN_ACCOUNT_DELETE_REQUIRE_VERIFY:false}
   social:
     enabled: ${MUGSUN_SOCIAL_ENABLED:true}
     # mock 社交来源仅 dev profile 配置（身份固定=后门，主配置绝不携带）
@@ -324,6 +318,11 @@ mugsun:
   auth:
     totp:
       issuer: ${MUGSUN_TOTP_ISSUER:Mugsun}
+    account-delete:
+      # PIPL 合规自助注销开关（默认开启；仅注销当前登录本人，严禁超管及演示只读环境注销）
+      enabled: ${MUGSUN_ACCOUNT_DELETE_ENABLED:true}
+      # 是否强制二次身份确认（口令或短信验证码）；默认 false，传了凭证时仍强制校验
+      require-verify: ${MUGSUN_ACCOUNT_DELETE_REQUIRE_VERIFY:false}
   log:
     # 控制台日志输出格式：plain（开发可读文本）| json（Boot 4 原生 ECS JSON，零 Jackson 2 依赖）
     format: ${MUGSUN_LOG_FORMAT:plain}
