@@ -61,4 +61,48 @@ class AiModelBizServiceOutboundTest {
 		AiModelBizService s = service(List.of("localhost"));
 		assertFalse(rejectedAsInternal(s, "http://localhost:11434/v1"));
 	}
+
+	@Test
+	void keylessLocalProvidersAutoProbeAndActivateWithoutApiKey() {
+		AiOutboundProperties props = new AiOutboundProperties();
+		props.setAllowHosts(List.of("localhost"));
+		AiModelMapper mapper = Mockito.mock(AiModelMapper.class);
+		AiLlmClient llm = Mockito.mock(AiLlmClient.class);
+		Mockito.when(llm.probe(Mockito.any())).thenReturn(true);
+		AiModelBizService s = new AiModelBizService(Mockito.mock(AiModuleService.class), mapper, llm, props);
+
+		AiModel ollama = new AiModel();
+		ollama.setModelName("本地 Ollama");
+		ollama.setModelType("chat");
+		ollama.setProvider("ollama");
+		ollama.setModelCode("qwen2.5:7b");
+		// 不填 baseUrl 且不填 apiKey：自动补默认地址并探活激活
+		AiModel savedOllama = s.submit(ollama);
+		assertEquals("http://localhost:11434/v1", savedOllama.getBaseUrl());
+		assertEquals(1, savedOllama.getActivateFlag());
+
+		AiModel vllm = new AiModel();
+		vllm.setModelName("本地 vLLM");
+		vllm.setModelType("chat");
+		vllm.setProvider("vllm");
+		vllm.setModelCode("Qwen2.5-7B-Instruct");
+		AiModel savedVllm = s.submit(vllm);
+		assertEquals("http://localhost:8000/v1", savedVllm.getBaseUrl());
+		assertEquals(1, savedVllm.getActivateFlag());
+	}
+
+	@Test
+	void domesticProviderDefaultBaseUrlsProvidedWithoutOpenAiFallback() {
+		assertEquals("https://api.deepseek.com/v1", AiModelBizService.defaultBaseUrl("deepseek"));
+		assertEquals("https://dashscope.aliyuncs.com/compatible-mode/v1", AiModelBizService.defaultBaseUrl("qwen"));
+		assertEquals("https://open.bigmodel.cn/api/paas/v4", AiModelBizService.defaultBaseUrl("zhipu"));
+		assertEquals("https://api.moonshot.cn/v1", AiModelBizService.defaultBaseUrl("moonshot"));
+		assertEquals("https://ark.cn-beijing.volces.com/api/v3", AiModelBizService.defaultBaseUrl("volcengine"));
+		assertEquals("https://api.siliconflow.cn/v1", AiModelBizService.defaultBaseUrl("siliconflow"));
+		assertEquals("https://qianfan.baidubce.com/v2", AiModelBizService.defaultBaseUrl("qianfan"));
+		assertEquals("http://localhost:11434/v1", AiModelBizService.defaultBaseUrl("ollama"));
+		assertEquals("http://localhost:8000/v1", AiModelBizService.defaultBaseUrl("vllm"));
+		assertNull(AiModelBizService.defaultBaseUrl("custom"));
+		assertNull(AiModelBizService.defaultBaseUrl(null));
+	}
 }

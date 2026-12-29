@@ -240,6 +240,13 @@ public class AuthController {
 		this.registerGate = registerGate;
 	}
 
+	private AccountCancellationService accountCancellationService;
+
+	@Autowired
+	void setAccountCancellationService(AccountCancellationService accountCancellationService) {
+		this.accountCancellationService = accountCancellationService;
+	}
+
 	/** 自助注册：用户名唯一 + BCrypt + 默认租户，建号后可登录。注册模式非 OPEN 时 404（与未映射路径一致）；按 IP、账号、手机号限流 */
 	@PostMapping("/register")
 	public R<Void> register(@RequestBody RegisterDTO dto, HttpServletRequest request)
@@ -669,6 +676,19 @@ public class AuthController {
 		// 改密即全端下线（旧密码签发的会话一律作废）
 		StpUtil.kickout(user.id());
 		return R.success("密码修改成功，请重新登录");
+	}
+
+	/** PIPL 合规自助注销：仅注销当前登录本人，事务性不可逆匿名化并踢出全端会话 */
+	@PostMapping("/account/delete")
+	@SaCheckLogin
+	public R<Void> deleteAccount(@RequestBody(required = false) Map<String, String> body,
+								 HttpServletRequest request) {
+		accountCancellationService.cancelCurrentUser(
+			body == null ? null : body.get("reason"),
+			body == null ? null : body.get("password"),
+			body == null ? null : body.get("smsCode"),
+			ClientConstants.DEFAULT_CLIENT_ID, request);
+		return R.success("账号已注销");
 	}
 
 	/** 改昵称参数 */

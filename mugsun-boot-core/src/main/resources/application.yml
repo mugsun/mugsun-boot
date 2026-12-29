@@ -8,6 +8,11 @@ server:
 spring:
   application:
     name: mugsun-boot
+  # 显式默认东八区，避免裸机/UTC 容器直接 java -jar 运行时 Date/Instant 序列化偏移 8 小时；支持 MUGSUN_TZ 覆盖
+  jackson:
+    time-zone: ${MUGSUN_TZ:Asia/Shanghai}
+  jackson2:
+    time-zone: ${MUGSUN_TZ:Asia/Shanghai}
   # 本地密钥/验证码回显：把 config/application-local.yml.example 复制为 application-local.yml（gitignore）
   config:
     import:
@@ -194,9 +199,20 @@ mugsun:
     trusted-proxies: ${MUGSUN_OPENAPI_TRUSTED_PROXIES:}
   ai:
     outbound:
-      # AI 出站（知识库抓取 / 渠道 Webhook / MCP 远程）SSRF 白名单；默认空 = 一律拒绝内网/回环/元数据地址。
+      # AI 出站（模型调用 / 知识库抓取 / 渠道 Webhook / MCP 远程）SSRF 白名单；默认空 = 一律拒绝内网/回环/元数据地址。
       # 支持精确主机与 *.example.com 通配；命中即放行内网地址，如本地 Ollama：[localhost, ollama.internal]
       allow-hosts: []
+      # 是否放行解析到 198.18.0.0/15 的地址（默认拦截）。仅在服务端出网经 Clash / Surge 等 fake-ip 代理时显式开启
+      allow-benchmark-net: ${MUGSUN_AI_OUTBOUND_ALLOW_BENCHMARK_NET:false}
+      # 可选出站代理（默认关闭；企业内网经统一出口代理访问大模型时开启，目标 URL 仍先过 SSRF 校验）
+      proxy:
+        enabled: ${MUGSUN_AI_OUTBOUND_PROXY_ENABLED:false}
+        type: ${MUGSUN_AI_OUTBOUND_PROXY_TYPE:http}
+        host: ${MUGSUN_AI_OUTBOUND_PROXY_HOST:}
+        port: ${MUGSUN_AI_OUTBOUND_PROXY_PORT:0}
+        username: ${MUGSUN_AI_OUTBOUND_PROXY_USERNAME:}
+        password: ${MUGSUN_AI_OUTBOUND_PROXY_PASSWORD:}
+        non-proxy-hosts: []
     sql:
       # 问数和 AI 应用数据库节点的查询里，函数只放行内置清单（聚合、窗口、数学、字符串、日期、类型转换）。
       # 数据库自己的函数不在清单里时在这里追加，如 [to_days, my_fn]；追加前要确认它不读表、不执行 SQL。
@@ -282,6 +298,19 @@ mugsun:
     enabled: ${MUGSUN_SOCIAL_ENABLED:true}
     # mock 社交来源仅 dev profile 配置（身份固定=后门，主配置绝不携带）
     mock-enabled: ${MUGSUN_SOCIAL_MOCK:false}
+    # 微信小程序一键登录（stable_token + jscode2session + getuserphonenumber；默认关闭，配置 appId/appSecret 后开启）
+    wechat-miniapp:
+      enabled: ${MUGSUN_WECHAT_MINIAPP_ENABLED:false}
+      app-id: ${MUGSUN_WECHAT_MINIAPP_APP_ID:}
+      app-secret: ${MUGSUN_WECHAT_MINIAPP_APP_SECRET:}
+      # 未绑定平台账号时是否自动建号（默认 true）
+      auto-register: ${MUGSUN_WECHAT_MINIAPP_AUTO_REGISTER:true}
+      # 是否强制要求手机号授权（默认 false，允许纯微信登录）
+      require-phone: ${MUGSUN_WECHAT_MINIAPP_REQUIRE_PHONE:false}
+      api-base-url: ${MUGSUN_WECHAT_MINIAPP_API_BASE_URL:https://api.weixin.qq.com}
+      connect-timeout-ms: 5000
+      read-timeout-ms: 5000
+      ip-rate-limit-per-minute: 30
   ip2region:
     # 离线 IP 归属地（登录日志 login_location 列）：缺省关闭。
     # xdb 数据文件（约 11MB）不入库——官方仅经 GitHub 仓库 data/ 分发且不定期更新，
@@ -292,6 +321,11 @@ mugsun:
   auth:
     totp:
       issuer: ${MUGSUN_TOTP_ISSUER:Mugsun}
+    account-delete:
+      # PIPL 合规自助注销开关（默认开启；仅注销当前登录本人，严禁超管及演示只读环境注销）
+      enabled: ${MUGSUN_ACCOUNT_DELETE_ENABLED:true}
+      # 是否强制二次身份确认（口令或短信验证码）；默认 false，传了凭证时仍强制校验
+      require-verify: ${MUGSUN_ACCOUNT_DELETE_REQUIRE_VERIFY:false}
   log:
     # 控制台日志输出格式：plain（开发可读文本）| json（Boot 4 原生 ECS JSON，零 Jackson 2 依赖）
     format: ${MUGSUN_LOG_FORMAT:plain}

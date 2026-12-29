@@ -125,4 +125,16 @@ class AiLlmClientOutboundTest {
 		assertEquals(1, hits.get());
 		assertEquals(0, secretHits.get());
 	}
+
+	@Test
+	void blankBaseUrlWithoutProviderDefaultThrowsInsteadOfOpenAiFallback() {
+		AiLlmClient c = client(List.of(), h -> ip("93.184.216.34"));
+		AiModel custom = new AiModel();
+		custom.setProvider("custom");
+		custom.setModelCode("m");
+		custom.setModelType("chat");
+		ServiceException ex = assertThrows(ServiceException.class,
+			() -> c.chat(custom, List.of(Map.of("content", "hi")), 8));
+		assertTrue(ex.getMessage().contains("模型接口地址"), ex.getMessage());
+	}
 }

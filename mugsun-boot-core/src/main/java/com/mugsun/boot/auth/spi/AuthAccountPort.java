@@ -51,4 +51,18 @@ public interface AuthAccountPort {
 
 	/** 开放接口：统计当前租户下用户总数（按当前租户过滤） */
 	long countOpenUsers();
+
+	/** 仅在用户当前手机号为空时安全回填手机号（绝不覆盖已有不同手机号，防劫持）；忽略租户过滤 */
+	default boolean bindPhoneIfEmpty(Long userId, String phone) {
+		return false;
+	}
+
+	/**
+	 * PIPL 合规自助注销：事务性不可逆匿名化账号（释放原 username / phone 唯一索引，清空 PII，
+	 * 替换高熵随机口令，停用并逻辑删除，保留主键 id 维持历史审计外键完整）。
+	 * 返回 true 表示已注销，false 表示用户不存在或已注销。
+	 */
+	default boolean cancelAccount(Long userId, String anonymizedUsername, String encodedRandomPassword) {
+		throw new UnsupportedOperationException("当前 AuthAccountPort 实现不支持自助注销账号");
+	}
 }

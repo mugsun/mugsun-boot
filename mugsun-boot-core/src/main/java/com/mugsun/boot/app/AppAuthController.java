@@ -3,13 +3,19 @@ package com.mugsun.boot.app;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.mugsun.boot.app.dto.AppLoginDTO;
 import com.mugsun.boot.app.dto.AppUserVO;
+import com.mugsun.boot.auth.AccountCancellationService;
 import com.mugsun.boot.auth.AuthLoginService;
+import com.mugsun.boot.captcha.CaptchaGate;
 import com.mugsun.boot.client.ClientService;
 import com.mugsun.boot.client.spi.ClientPolicy;
 import com.mugsun.boot.common.constant.ClientConstants;
 import com.mugsun.boot.common.crypto.GmCryptoConfig;
 import com.mugsun.boot.common.crypto.Sm2Util;
+import com.mugsun.boot.common.sms.SmsGateway;
+import com.mugsun.boot.common.web.ClientIpResolver;
+import com.mugsun.boot.social.WechatMiniAppAuthService;
 import com.mugsun.core.tool.api.R;
+import com.mugsun.core.tool.exception.ServiceException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,11 +27,13 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * App 认证：滑块 ticket + SM2 密码；不接受 PC 端 captchaToken。
+ * App 认证：滑块 ticket + SM2 密码 / 短信验证码 / 微信小程序一键登录 / PIPL 自助注销；不接受 PC 端 captchaToken。
  */
 @RestController
 @RequestMapping("/app/auth")
 public class AppAuthController {
+
+	private static final int SMS_COOLDOWN_SEC = 60;
 
 	private final AppSliderCaptchaService sliderCaptchaService;
 	private final AuthLoginService authLoginService;
@@ -33,17 +41,28 @@ public class AppAuthController {
 	private final GmCryptoConfig gmCryptoConfig;
 	private final AppUserReader userReader;
 	private final com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService;
+	private final CaptchaGate captchaGate;
+	private final SmsGateway smsService;
+	private final WechatMiniAppAuthService wechatMiniAppAuthService;
+	private final AccountCancellationService accountCancellationService;
 
 	public AppAuthController(AppSliderCaptchaService sliderCaptchaService, AuthLoginService authLoginService,
 							 ClientService clientService, GmCryptoConfig gmCryptoConfig,
 							 AppUserReader userReader,
-							 com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService) {
+							 com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService,
+							 CaptchaGate captchaGate, SmsGateway smsService,
+							 WechatMiniAppAuthService wechatMiniAppAuthService,
+							 AccountCancellationService accountCancellationService) {
 		this.sliderCaptchaService = sliderCaptchaService;
 		this.authLoginService = authLoginService;
 		this.clientService = clientService;
 		this.gmCryptoConfig = gmCryptoConfig;
 		this.userReader = userReader;
 		this.authTokenSessionService = authTokenSessionService;
+		this.captchaGate = captchaGate;
+		this.smsService = smsService;
+		this.wechatMiniAppAuthService = wechatMiniAppAuthService;
+		this.accountCancellationService = accountCancellationService;
 	}
 
 	@GetMapping("/sm2-public-key")
@@ -57,12 +76,76 @@ public class AppAuthController {
 	@PostMapping("/login")
 	public R<Map<String, Object>> login(@RequestBody AppLoginDTO dto, HttpServletRequest request) {
 		sliderCaptchaService.consumeTicket(dto == null ? null : dto.ticket(),
-			com.mugsun.boot.common.web.ClientIpResolver.clientIp(request), request.getHeader("User-Agent"));
+			ClientIpResolver.clientIp(request), request.getHeader("User-Agent"));
 		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
 		return R.data(authLoginService.loginByPassword(
 			dto == null ? null : dto.username(),
 			dto == null ? null : dto.password(),
 			dto == null ? null : dto.tenantId(),
+			client, request));
+	}
+
+	/** App 专属发短信验证码：严格复用五层防轰炸护城河 + app-sms 场景隔离滑块 ticket */
+	@PostMapping("/sms-code")
+	public R<Map<String, Object>> smsCode(@RequestBody(required = false) Map<String, String> body,
+										  HttpServletRequest request) {
+		String rawPhone = body == null ? null : body.get("phone");
+		String phone = SmsGateway.normalizePhone(rawPhone);
+		if (phone == null) {
+			throw new ServiceException("手机号不能为空。请填上手机号后再获取验证码或登录");
+		}
+		String ticket = body == null ? null : body.get("ticket");
+		if (ticket == null || ticket.isBlank()) {
+			ticket = body == null ? null : body.get("captchaToken");
+		}
+		// ⓪ 单 IP 每分钟短窗口（含无 ticket 请求）
+		captchaGate.hitSmsBurstIp(request);
+		// ① 只读查配额（超额不消耗用户 ticket）
+		captchaGate.checkSmsQuota(phone, request);
+		// ② 若行为验证码启用，原子核销 app-sms 专属 ticket（严格与 app-login 隔离）
+		if (captchaGate.isEnabled()) {
+			sliderCaptchaService.consumeTicket(ticket, AppSliderCaptchaService.SCENE_SMS,
+				ClientIpResolver.clientIp(request), request.getHeader("User-Agent"));
+		}
+		// ③ 手机号短窗口（仅 ticket 核销成功后计数，防锁受害号码）
+		captchaGate.hitSmsBurstPhone(phone);
+		// ④ 原子配额计数 + 真实发送 + 失败审计
+		captchaGate.takeSmsQuota(phone, request);
+		try {
+			smsService.sendCode(phone);
+		} catch (RuntimeException e) {
+			captchaGate.smsSendFailed(phone, request, e);
+			throw e;
+		}
+		Map<String, Object> resp = new HashMap<>();
+		resp.put("cooldownSec", SMS_COOLDOWN_SEC);
+		if (smsService.isShowCode()) {
+			resp.put("code", smsService.peekCode(phone));
+		}
+		return R.data(resp);
+	}
+
+	/** App 专属短信验证码登录：走 APP_CLIENT_ID ClientPolicy、锁号、防枚举话术与 2FA 统一收口 */
+	@PostMapping("/sms-login")
+	public R<Map<String, Object>> smsLogin(@RequestBody(required = false) Map<String, String> body,
+										   HttpServletRequest request) {
+		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
+		return R.data(authLoginService.loginBySms(
+			body == null ? null : body.get("phone"),
+			body == null ? null : body.get("code"),
+			body == null ? null : body.get("tenantId"),
+			client, request, smsService));
+	}
+
+	/** 微信小程序一键登录：支持纯微信登录与 getPhoneNumber 手机号快捷登录 */
+	@PostMapping("/wechat-miniapp")
+	public R<Map<String, Object>> wechatMiniAppLogin(@RequestBody(required = false) Map<String, String> body,
+													 HttpServletRequest request) {
+		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
+		return R.data(wechatMiniAppAuthService.login(
+			body == null ? null : body.get("code"),
+			body == null ? null : body.get("phoneCode"),
+			body == null ? null : body.get("tenantId"),
 			client, request));
 	}
 
@@ -92,6 +175,19 @@ public class AppAuthController {
 	public R<Void> logout() {
 		authLoginService.logout();
 		return R.success("已登出");
+	}
+
+	/** PIPL 合规自助注销：仅注销当前登录本人，事务性不可逆匿名化并踢出全端会话 */
+	@PostMapping("/account/delete")
+	@SaCheckLogin
+	public R<Void> deleteAccount(@RequestBody(required = false) Map<String, String> body,
+								 HttpServletRequest request) {
+		accountCancellationService.cancelCurrentUser(
+			body == null ? null : body.get("reason"),
+			body == null ? null : body.get("password"),
+			body == null ? null : body.get("smsCode"),
+			ClientConstants.APP_CLIENT_ID, request);
+		return R.success("账号已注销");
 	}
 
 	@GetMapping("/me")

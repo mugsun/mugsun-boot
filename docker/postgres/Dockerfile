@@ -16,10 +16,28 @@ FROM --platform=linux/amd64 postgis/postgis:16-3.4@sha256:44126d872ac91993766c34
 FROM --platform=linux/arm64 imresamu/postgis:16-3.4@sha256:63675555a4df2dc1f2874e860e50a5d3dcda1b21488696ab23577b7318c75a35 AS base-arm64
 FROM base-${TARGETARCH}
 
+ARG DEBIAN_MIRROR=
+ARG PGDG_MIRROR=
+
 USER root
 # bullseye 已从 apt.postgresql.org 移到 apt-archive，旧基础镜像需改源才能装 pgvector
+# 可选通过 DEBIAN_MIRROR（如 mirrors.aliyun.com）与 PGDG_MIRROR（如 https://mirrors.aliyun.com/postgresql/repos/apt）加速国内构建
 RUN if grep -q bullseye /etc/os-release; then \
 		sed -i 's#apt.postgresql.org/pub/repos/apt#apt-archive.postgresql.org/pub/repos/apt#' /etc/apt/sources.list.d/*.list; \
+	fi \
+	&& if [ -n "${DEBIAN_MIRROR}" ]; then \
+		mirror="${DEBIAN_MIRROR%/}"; \
+		mirror="${mirror#https://}"; \
+		mirror="${mirror#http://}"; \
+		for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+			[ -f "$f" ] && sed -i "s#deb.debian.org#${mirror}#g; s#security.debian.org#${mirror}#g" "$f"; \
+		done; \
+	fi \
+	&& if [ -n "${PGDG_MIRROR}" ]; then \
+		pgdg="${PGDG_MIRROR%/}"; \
+		for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+			[ -f "$f" ] && sed -i -E "s#https?://apt(-archive)?\.postgresql\.org/pub/repos/apt/?#${pgdg}#g" "$f"; \
+		done; \
 	fi \
 	&& apt-get update \
 	&& apt-get install -y --no-install-recommends postgresql-16-pgvector \

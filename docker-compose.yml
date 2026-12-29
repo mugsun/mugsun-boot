@@ -43,7 +43,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: ${MUGSUN_REDIS_IMAGE:-redis:7-alpine}
     container_name: mugsun-redis
     # 口令走环境变量并以 requirepass 生效（与 full 编排一致，不再无口令）；后端 application.yml 用同名 MUGSUN_REDIS_PASSWORD 连
     command: ["redis-server", "--requirepass", "${MUGSUN_REDIS_PASSWORD:?请设置 MUGSUN_REDIS_PASSWORD}"]

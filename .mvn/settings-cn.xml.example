@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  中国大陆 Maven 加速配置示例（阿里云公共仓库镜像）。
+  用法（任选一种）：
+    1. 单次构建指定：./mvnw -s .mvn/settings-cn.xml.example -B package -DskipTests
+    2. 合并或复制到本机 ~/.m2/settings.xml 长期生效
+  备用镜像（华为云）：https://repo.huaweicloud.com/repository/maven/
+  提示：使用 ./mvnw 首次下载 Maven 压缩包较慢时，可提前设置环境变量：
+    export MVNW_REPOURL=https://maven.aliyun.com/repository/public
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <mirrors>
+    <mirror>
+      <id>aliyunmaven</id>
+      <name>Aliyun Maven Central Mirror</name>
+      <url>https://maven.aliyun.com/repository/public</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>

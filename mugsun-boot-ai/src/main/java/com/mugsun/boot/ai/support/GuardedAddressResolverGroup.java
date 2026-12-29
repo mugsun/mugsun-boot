@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -21,10 +22,17 @@ import java.util.function.Supplier;
 final class GuardedAddressResolverGroup extends AddressResolverGroup<InetSocketAddress> {
 
 	private final Supplier<Collection<String>> allowHosts;
+	private final BooleanSupplier allowBenchmarkNet;
 	private final UrlSafetyGate.HostResolver resolver;
 
 	GuardedAddressResolverGroup(Supplier<Collection<String>> allowHosts, UrlSafetyGate.HostResolver resolver) {
+		this(allowHosts, () -> false, resolver);
+	}
+
+	GuardedAddressResolverGroup(Supplier<Collection<String>> allowHosts, BooleanSupplier allowBenchmarkNet,
+								UrlSafetyGate.HostResolver resolver) {
 		this.allowHosts = allowHosts;
+		this.allowBenchmarkNet = allowBenchmarkNet;
 		this.resolver = resolver;
 	}
 
@@ -34,7 +42,7 @@ final class GuardedAddressResolverGroup extends AddressResolverGroup<InetSocketA
 			@Override
 			protected void doResolve(String host, Promise<InetAddress> promise) {
 				try {
-					promise.setSuccess(UrlSafetyGate.resolveSafe(host, allowHosts.get(), resolver)[0]);
+					promise.setSuccess(UrlSafetyGate.resolveSafe(host, allowHosts.get(), allowBenchmarkNet.getAsBoolean(), resolver)[0]);
 				} catch (Throwable t) {
 					promise.setFailure(t);
 				}
@@ -43,7 +51,7 @@ final class GuardedAddressResolverGroup extends AddressResolverGroup<InetSocketA
 			@Override
 			protected void doResolveAll(String host, Promise<List<InetAddress>> promise) {
 				try {
-					promise.setSuccess(Arrays.asList(UrlSafetyGate.resolveSafe(host, allowHosts.get(), resolver)));
+					promise.setSuccess(Arrays.asList(UrlSafetyGate.resolveSafe(host, allowHosts.get(), allowBenchmarkNet.getAsBoolean(), resolver)));
 				} catch (Throwable t) {
 					promise.setFailure(t);
 				}

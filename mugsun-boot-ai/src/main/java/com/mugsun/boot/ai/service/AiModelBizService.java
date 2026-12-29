@@ -37,9 +37,36 @@ public class AiModelBizService {
 
 	private static final Set<String> TYPES = Set.of("chat", "embedding", "image", "audio");
 	private static final Set<String> PROVIDERS = Set.of(
-		"openai", "deepseek", "anthropic", "siliconflow", "volcengine", "ollama", "qianfan", "zhipu", "qwen", "custom");
+		"openai", "deepseek", "anthropic", "siliconflow", "volcengine", "ollama", "vllm",
+		"qianfan", "zhipu", "qwen", "moonshot", "hunyuan", "minimax", "spark", "custom");
+	/** 本地免密钥推理服务：新建时 apiKey 为空也自动探活激活 */
+	private static final Set<String> KEYLESS_PROVIDERS = Set.of("ollama", "vllm");
+	/** 各提供商官方 OpenAI 兼容默认接口地址；提交未填 baseUrl 时自动补齐，避免隐式回退 api.openai.com */
+	private static final Map<String, String> DEFAULT_BASE_URLS = Map.ofEntries(
+		Map.entry("deepseek", "https://api.deepseek.com/v1"),
+		Map.entry("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+		Map.entry("zhipu", "https://open.bigmodel.cn/api/paas/v4"),
+		Map.entry("moonshot", "https://api.moonshot.cn/v1"),
+		Map.entry("volcengine", "https://ark.cn-beijing.volces.com/api/v3"),
+		Map.entry("siliconflow", "https://api.siliconflow.cn/v1"),
+		Map.entry("qianfan", "https://qianfan.baidubce.com/v2"),
+		Map.entry("hunyuan", "https://api.hunyuan.cloud.tencent.com/v1"),
+		Map.entry("minimax", "https://api.minimaxi.com/v1"),
+		Map.entry("spark", "https://spark-api-open.xf-yun.com/v1"),
+		Map.entry("openai", "https://api.openai.com/v1"),
+		Map.entry("ollama", "http://localhost:11434/v1"),
+		Map.entry("vllm", "http://localhost:8000/v1")
+	);
 	private static final String TYPE_HINT = "类型请选择对话、向量、图像或音频";
 	private static final String PROVIDER_HINT = "提供商请从列表里选一个";
+
+	/** 按提供商编码取官方 OpenAI 兼容默认接口地址；无默认（如 custom）时返回 null */
+	public static String defaultBaseUrl(String provider) {
+		if (provider == null || provider.isBlank()) {
+			return null;
+		}
+		return DEFAULT_BASE_URLS.get(provider.trim().toLowerCase(java.util.Locale.ROOT));
+	}
 
 	public Page<AiModel> page(long pageNum, long pageSize, String modelType, String name) {
 		moduleService.requireEnabled();
@@ -108,6 +135,12 @@ public class AiModelBizService {
 		}
 		String baseUrl = body.getBaseUrl() == null ? "" : body.getBaseUrl().trim();
 		if (baseUrl.isEmpty()) {
+			String preset = defaultBaseUrl(provider);
+			if (preset != null) {
+				baseUrl = preset;
+			}
+		}
+		if (baseUrl.isEmpty()) {
 			throw new ServiceException("请填写接口地址。需要以 http:// 或 https:// 开头");
 		}
 		if (baseUrl.length() > 255 || !(baseUrl.startsWith("http://") || baseUrl.startsWith("https://"))
@@ -153,7 +186,7 @@ public class AiModelBizService {
 			if (body.getVisionFlag() == null) {
 				body.setVisionFlag(AiConstants.FLAG_NO);
 			}
-			if (body.getApiKey() != null && !body.getApiKey().isBlank()) {
+			if (hasText(body.getApiKey()) || KEYLESS_PROVIDERS.contains(provider)) {
 				boolean ok = llmClient.probe(body);
 				body.setActivateFlag(ok ? AiConstants.FLAG_YES : AiConstants.FLAG_NO);
 			} else {

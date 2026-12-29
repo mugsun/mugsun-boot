@@ -42,9 +42,12 @@ public final class LoginPublicPaths {
 		"/auth/logout",
 		// 刷新换发（靠 refreshToken 自身鉴权，无 access 会话时调用）
 		"/auth/refresh",
-		// App 登录前（logout/me 仍需登录，不在此列）
+		// App 登录前（logout/me/account/delete 仍需登录，不在此列）
 		"/app/auth/sm2-public-key",
 		"/app/auth/login",
+		"/app/auth/sms-code",
+		"/app/auth/sms-login",
+		"/app/auth/wechat-miniapp",
 		"/app/auth/two-factor",
 		"/app/auth/refresh",
 		// OAuth2 协议口（authorize/info·confirm 需登录）

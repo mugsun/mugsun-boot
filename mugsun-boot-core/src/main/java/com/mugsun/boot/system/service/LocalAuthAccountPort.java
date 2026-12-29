@@ -216,6 +216,40 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 		return userMapper.selectCountByQuery(QueryWrapper.create());
 	}
 
+	@Override
+	public boolean bindPhoneIfEmpty(Long userId, String phone) {
+		if (userId == null || phone == null || phone.isBlank()) {
+			return false;
+		}
+		return TenantContext.ignore(() -> Db.updateBySql(
+			"UPDATE " + BizTables.of("sys_user")
+				+ " SET phone = ?, update_time = ? "
+				+ "WHERE id = ? AND is_deleted = 0 AND (phone IS NULL OR phone = '')",
+			phone.trim(), java.time.LocalDateTime.now(), userId) > 0);
+	}
+
+	@Override
+	@Transactional(rollbackFor = Exception.class)
+	public boolean cancelAccount(Long userId, String anonymizedUsername, String encodedRandomPassword) {
+		if (userId == null || anonymizedUsername == null || anonymizedUsername.isBlank()
+			|| encodedRandomPassword == null || encodedRandomPassword.isBlank()) {
+			return false;
+		}
+		return TenantContext.ignore(() -> {
+			int updated = Db.updateBySql(
+				"UPDATE " + BizTables.of("sys_user")
+					+ " SET username = ?, nickname = ?, real_name = NULL, phone = NULL, email = NULL, avatar = NULL, "
+					+ "id_card = NULL, birthday = NULL, password = ?, status = 0, is_deleted = 1, update_time = ? "
+					+ "WHERE id = ? AND is_deleted = 0",
+				anonymizedUsername, "已注销用户", encodedRandomPassword, java.time.LocalDateTime.now(), userId);
+			if (updated <= 0) {
+				return false;
+			}
+			Db.deleteBySql("DELETE FROM " + BizTables.of("sys_user_role") + " WHERE user_id = ?", userId);
+			return true;
+		});
+	}
+
 	private static AuthAccount toAccount(SysUser u) {
 		if (u == null) {
 			return null;
