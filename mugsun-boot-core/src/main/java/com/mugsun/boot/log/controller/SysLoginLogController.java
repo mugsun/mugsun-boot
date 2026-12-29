@@ -4,6 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.mugsun.boot.auth.LoginLockService;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.log.OperationLog;
 import com.mugsun.boot.log.entity.SysLoginLog;
 import com.mugsun.boot.log.mapper.SysLoginLogMapper;
@@ -38,6 +39,7 @@ public class SysLoginLogController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:login-log:list")
 	public R<Page<SysLoginLog>> page(@RequestParam(defaultValue = "1") long pageNum,
 									 @RequestParam(defaultValue = "10") long pageSize,
@@ -105,6 +107,7 @@ public class SysLoginLogController {
 	}
 
 	@GetMapping("/detail")
+	@ReadOnly
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:login-log:list")
 	public R<SysLoginLog> detail(@RequestParam(required = false) Long id) {
 		if (id == null) {

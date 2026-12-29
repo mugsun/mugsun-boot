@@ -9,6 +9,7 @@ import com.mugsun.boot.common.constant.RoleConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.common.module.ModuleMenuFilter;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysMenu;
 import com.mugsun.boot.system.entity.SysRole;
 import com.mugsun.boot.system.entity.SysRoleDept;
@@ -84,6 +85,7 @@ public class SysRoleController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission("sys:role:list")
 	public R<Page<SysRole>> page(@RequestParam(defaultValue = "1") long pageNum,
 								 @RequestParam(defaultValue = "10") long pageSize,

@@ -3,6 +3,7 @@ package com.mugsun.boot.monitor.controller;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.mugsun.boot.common.constant.MonitorConstants;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.monitor.OperatorNameLookup;
 import com.mugsun.boot.monitor.entity.SysApiLog;
 import com.mugsun.boot.monitor.mapper.SysApiLogMapper;
@@ -23,6 +24,11 @@ import com.mugsun.boot.common.web.PageBounds;
 @SaCheckLogin
 public class ApiLogController {
 
+	private static final String[] LIST_COLUMNS = {
+		"id", "trace_id", "title", "method", "request_method", "request_uri",
+		"ip", "user_agent", "operator", "tenant_id", "status", "duration", "slow", "error_msg", "create_time"
+	};
+
 	private final SysApiLogMapper apiLogMapper;
 	private final OperatorNameLookup operatorNameLookup;
 
@@ -32,6 +38,7 @@ public class ApiLogController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission(MonitorConstants.PERM_API_LOG_LIST)
 	public R<Page<SysApiLog>> page(@RequestParam(defaultValue = "1") long pageNum,
 								   @RequestParam(defaultValue = "10") long pageSize,
@@ -56,12 +63,13 @@ public class ApiLogController {
 					query.like("request_uri", PageBounds.escapeLike(uri.trim()));
 				}
 				return query;
-			}, SysApiLog::getId);
+			}, SysApiLog::getId, LIST_COLUMNS);
 		fillOperatorName(page.getRecords());
 		return R.data(page);
 	}
 
 	@GetMapping("/detail")
+	@ReadOnly
 	@SaCheckPermission(MonitorConstants.PERM_API_LOG_LIST)
 	public R<SysApiLog> detail(@RequestParam Long id) {
 		SysApiLog row = apiLogMapper.selectOneById(id);

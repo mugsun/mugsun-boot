@@ -1,6 +1,8 @@
 package com.mugsun.boot.ai.service;
 
+import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.datasource.ReadOnly;
 
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.IdUtil;
@@ -80,6 +82,7 @@ public class AiChatBizService {
 		AiConstants.SOURCE_GENERATOR, AiConstants.SOURCE_OPENAPI);
 	private static final String SOURCE_HINT = "来源请选择助手、应用、问数、生成或开放接口";
 
+	@ReadOnly
 	public Page<AiSession> sessionPage(long pageNum, long pageSize, String source) {
 		moduleService.requireEnabled();
 		if (pageNum < 1) {
@@ -616,9 +619,12 @@ public class AiChatBizService {
 		return sessionMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), query);
 	}
 
+	@ReadOnly
 	public Page<AiBill> billPage(long pageNum, long pageSize) {
 		moduleService.requireEnabled();
-		return billMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), QueryWrapper.create().orderBy("call_time", false));
+		return HighVolumePageHelper.paginateByIdDesc(
+			billMapper, "ai_bill", TenantContext.current(), "all",
+			PageBounds.num(pageNum), PageBounds.size(pageSize), QueryWrapper::create, AiBill::getId);
 	}
 
 	public List<Map<String, Object>> billTrend(int days) {

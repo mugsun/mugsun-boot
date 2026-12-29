@@ -36,6 +36,11 @@ public class NoticeReadService implements NoticeTitleFinder {
 	/** 不存在和看不到是同一个提示，免得有人挨个试编号 */
 	private static final String NOT_FOUND = "通知不存在";
 
+	private static final String[] LIST_COLUMNS = {
+		"id", "tenant_id", "title", "category", "is_top", "release_time",
+		"all_visible", "view_uv", "view_pv", "create_time", "update_time"
+	};
+
 	private final SysNoticeMapper noticeMapper;
 	private final SysNoticeReadMapper readMapper;
 	private final SysNoticeScopeMapper scopeMapper;
@@ -49,18 +54,18 @@ public class NoticeReadService implements NoticeTitleFinder {
 		this.orgDirectory = orgDirectory;
 	}
 
-	/** 看得到的公告分页：置顶在前、新的在前，带上这个人读没读过 */
+	/** 看得到的公告分页：置顶在前、新的在前，带上这个人读没读过（列表剥离 content 大字段） */
 	public Page<SysNotice> page(NoticeViewer viewer, long pageNum, long pageSize) {
-		QueryWrapper query = visibleQuery(viewer);
+		QueryWrapper query = visibleQuery(viewer).select(LIST_COLUMNS);
 		query.orderBy("is_top", false).orderBy("id", false);
 		Page<SysNotice> page = noticeMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), query);
 		fillReadFlag(viewer, page.getRecords());
 		return page;
 	}
 
-	/** 看得到的公告里最近的几条，排序和 {@link #page} 一样 */
+	/** 看得到的公告里最近的几条，排序和 {@link #page} 一样（列表剥离 content 大字段） */
 	public List<SysNotice> recent(NoticeViewer viewer, int limit) {
-		QueryWrapper query = visibleQuery(viewer);
+		QueryWrapper query = visibleQuery(viewer).select(LIST_COLUMNS);
 		query.orderBy("is_top", false).orderBy("id", false).limit(limit);
 		List<SysNotice> list = noticeMapper.selectListByQuery(query);
 		fillReadFlag(viewer, list);

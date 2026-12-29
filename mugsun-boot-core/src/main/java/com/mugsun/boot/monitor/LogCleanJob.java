@@ -43,7 +43,7 @@ public class LogCleanJob {
 		this.demo = demo;
 	}
 
-	@Scheduled(fixedDelay = MonitorConstants.CLEAN_TICK_MS)
+	@Scheduled(initialDelay = 60_000L, fixedDelay = MonitorConstants.CLEAN_TICK_MS)
 	public void tick() {
 		long now = System.currentTimeMillis();
 		if (now - lastCleanAt < MonitorConstants.CLEAN_INTERVAL_MS) {
@@ -73,8 +73,13 @@ public class LogCleanJob {
 			int operDays = clampedDays(
 				paramService.getValue(MonitorConstants.PARAM_OPER_RETENTION_DAYS), MonitorConstants.DEFAULT_OPER_RETENTION_DAYS);
 			Map<String, Integer> cleaned = logCleanPort.cleanExpired(apiErrorDays, operDays);
-			log.info("日志保留期清理完成：api_log {} 条，error_log {} 条，oper_log {} 条（api/error 保留 {} 天，oper 保留 {} 天）",
+			int total = cleaned.values().stream().mapToInt(v -> v == null ? 0 : v).sum();
+			log.info("日志保留期清理完成（共 {} 条）：api_log {}，error_log {}，oper_log {}，login_log {}，usual_log {}，data_audit {}，api_key_log {}，oauth_log {}，rate_limit_log {}，notify_record {}（api/error 保留 {} 天，audit/oper 保留 {} 天）",
+				total,
 				cleaned.getOrDefault("apiLog", 0), cleaned.getOrDefault("errorLog", 0), cleaned.getOrDefault("operLog", 0),
+				cleaned.getOrDefault("loginLog", 0), cleaned.getOrDefault("usualLog", 0), cleaned.getOrDefault("dataAudit", 0),
+				cleaned.getOrDefault("apiKeyLog", 0), cleaned.getOrDefault("oauthLog", 0),
+				cleaned.getOrDefault("rateLimitLog", 0), cleaned.getOrDefault("notifyRecord", 0),
 				apiErrorDays, operDays);
 			return cleaned;
 		}

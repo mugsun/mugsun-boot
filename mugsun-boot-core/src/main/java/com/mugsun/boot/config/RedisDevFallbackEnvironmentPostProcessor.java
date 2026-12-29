@@ -46,6 +46,9 @@ public class RedisDevFallbackEnvironmentPostProcessor implements EnvironmentPost
 
 	@Override
 	public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication app) {
+		if (System.getProperty("io.lettuce.core.iouring") == null) {
+			System.setProperty("io.lettuce.core.iouring", "false");
+		}
 		// mode 在写入 PropertySource 之前读取，故 mugsun.redis.mode=redis 始终有效。
 		String mode = env.getProperty(MODE_KEY, "auto").trim().toLowerCase();
 		boolean nonProd = !DeployProfiles.isProduction(env);

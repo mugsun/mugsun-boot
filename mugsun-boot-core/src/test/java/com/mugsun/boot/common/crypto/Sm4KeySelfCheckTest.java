@@ -59,6 +59,24 @@ class Sm4KeySelfCheckTest {
 	}
 
 	@Test
+	@DisplayName("元数据列探测优先传连接当前 schema，避免 schemaPattern=null 扫全库系统 schema")
+	void columnExistsScopesMetadataLookupToConnectionSchema() throws Exception {
+		Connection conn = mock(Connection.class);
+		when(conn.getCatalog()).thenReturn("mugsun");
+		when(conn.getSchema()).thenReturn("public");
+		DataSource ds = ds(conn);
+		PreparedStatement ps = mock(PreparedStatement.class);
+		ResultSet rs = mock(ResultSet.class);
+		when(rs.next()).thenReturn(false);
+		when(ps.executeQuery()).thenReturn(rs);
+		when(conn.prepareStatement(anyString())).thenReturn(ps);
+
+		Sm4KeySelfCheck.check(ds, ONE);
+
+		verify(conn.getMetaData()).getColumns("mugsun", "public", "sys_user", "id_card");
+	}
+
+	@Test
 	@DisplayName("空表、没有密文、字段不存在：直接放行")
 	void emptyPasses() throws Exception {
 		Connection conn = mock(Connection.class);

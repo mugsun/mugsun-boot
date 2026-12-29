@@ -50,6 +50,9 @@ public class TrackSessionSettleJob {
 	/** 固定 tick（会话结算延迟即此周期；UPDATE 走部分索引，空转代价可忽略，不再叠加内存节流） */
 	@Scheduled(fixedDelay = TrackConstants.SESSION_SETTLE_TICK_MS)
 	public void tick() {
+		if (guard.isSchedulingDisabled()) {
+			return;
+		}
 		settleNow();
 	}
 

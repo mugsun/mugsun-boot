@@ -109,6 +109,26 @@ public final class HighVolumePageHelper {
 											   long pageSize,
 											   Supplier<QueryWrapper> filterQuerySupplier,
 											   Function<T, Long> idExtractor) {
+		return paginateByIdDesc(mapper, table, tenantKey, filterKey, pageNum, pageSize,
+			filterQuerySupplier, idExtractor, (String[]) null);
+	}
+
+	/**
+	 * 高频大表按 id 倒序分页统一入口（支持显式列投影，剥离 TEXT/JSONB 大字段）：
+	 * 浅分页直接 {@code SELECT <columns>}；深分页第 2 阶段改走 {@code SELECT <columns> WHERE id IN (...)}，
+	 * 彻底杜绝 {@code selectListByIds} 触发 {@code SELECT *} 回表读大字段。
+	 *
+	 * @param selectColumns 投影列名清单（可空；若非空且遗漏 {@code id} 会自动补齐以支撑保序重排）
+	 */
+	public static <T> Page<T> paginateByIdDesc(BaseMapper<T> mapper,
+											   String table,
+											   String tenantKey,
+											   String filterKey,
+											   long pageNum,
+											   long pageSize,
+											   Supplier<QueryWrapper> filterQuerySupplier,
+											   Function<T, Long> idExtractor,
+											   String... selectColumns) {
 		long safeNum = PageBounds.num(pageNum);
 		long safeSize = PageBounds.size(pageSize);
 		long total = resolveTotalCount(table, tenantKey, filterKey,
@@ -116,8 +136,13 @@ public final class HighVolumePageHelper {
 		if (total <= 0) {
 			return new Page<>(List.of(), safeNum, safeSize, 0);
 		}
+		String[] cols = normalizeSelectColumns(selectColumns);
 		if (!shouldUseDeferredJoin(safeNum, safeSize)) {
-			QueryWrapper fullQuery = filterQuerySupplier.get().orderBy("id", false);
+			QueryWrapper fullQuery = filterQuerySupplier.get();
+			if (cols != null) {
+				fullQuery.select(cols);
+			}
+			fullQuery.orderBy("id", false);
 			return mapper.paginate(PageBounds.num(safeNum), PageBounds.size(safeSize), total, fullQuery);
 		}
 		QueryWrapper idQuery = filterQuerySupplier.get().select("id").orderBy("id", false);
@@ -126,8 +151,35 @@ public final class HighVolumePageHelper {
 		if (ids.isEmpty()) {
 			return new Page<>(List.of(), safeNum, safeSize, total);
 		}
-		List<T> rows = mapper.selectListByIds(ids);
+		List<T> rows = cols != null
+			? mapper.selectListByQuery(QueryWrapper.create().select(cols).in("id", ids))
+			: mapper.selectListByIds(ids);
 		return assembleDeferredPage(safeNum, safeSize, total, ids, rows, idExtractor);
+	}
+
+	private static String[] normalizeSelectColumns(String... selectColumns) {
+		if (selectColumns == null || selectColumns.length == 0) {
+			return null;
+		}
+		List<String> normalized = new ArrayList<>(selectColumns.length + 1);
+		boolean hasId = false;
+		for (String col : selectColumns) {
+			if (col == null || col.isBlank()) {
+				continue;
+			}
+			String trimmed = col.trim();
+			if ("id".equalsIgnoreCase(trimmed)) {
+				hasId = true;
+			}
+			normalized.add(trimmed);
+		}
+		if (normalized.isEmpty()) {
+			return null;
+		}
+		if (!hasId) {
+			normalized.add(0, "id");
+		}
+		return normalized.toArray(String[]::new);
 	}
 
 	private static String cacheKey(String table, String tenantKey, String filterKey) {

@@ -3,6 +3,7 @@ package com.mugsun.boot.track;
 import com.alicp.jetcache.anno.CacheType;
 import com.alicp.jetcache.anno.Cached;
 import com.mugsun.boot.common.constant.TrackConstants;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.track.job.TrackVitalsJob;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.i18n.message.I18n;
@@ -64,6 +65,7 @@ public class TrackAnalysisService {
 	// ==================== 概览 ====================
 
 	/** 概览卡片 + 来源/设备/浏览器分布（缓存 {@value TrackConstants#ANALYSIS_CACHE_SECONDS}s） */
+	@ReadOnly
 	public Map<String, Object> overview(String appKey, Integer days) {
 		appKey = assertAppKey(appKey);
 		int d = assertDays(days);

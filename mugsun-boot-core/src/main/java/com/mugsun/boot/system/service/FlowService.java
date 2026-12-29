@@ -4,6 +4,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.common.constant.FlowConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.security.spi.PermissionLookupPort;
@@ -50,6 +51,9 @@ public class FlowService {
 	/** 抄送用户类型（warm-flow 引擎不识别，仅应用层读写；引擎办理人为 1/2/3） */
 	private static final String USER_TYPE_COPY = "C";
 
+	/** 审批流无分页列表查询硬上限，防止百万实例下无界拉取打爆 JVM 堆 */
+	static final int LIST_HARD_LIMIT = 500;
+
 	/**
 	 * 发起占位的锁名前缀。Redis 里的键是 mugsun.lock.key-prefix 加它，默认 mugsun:flow:start:。
 	 * 发起请求要同步跑完后面的自动节点，AI 预审一个节点最长等 5 分钟：锁在请求跑的期间自动续期，请求结束时释放。
@@ -77,12 +81,14 @@ public class FlowService {
 	// ==================== 列表读取 ====================
 
 	/** 流程定义列表 */
+	@ReadOnly
 	public List<Row> definitions() {
 		return Db.selectListBySql(
 			"select id as \"id\", flow_code as \"flowCode\", flow_name as \"flowName\", version as \"version\", "
 				+ "category as \"category\", is_publish as \"isPublish\", activity_status as \"activityStatus\", "
 				+ "create_time as \"createTime\" "
-				+ "from flow_definition where coalesce(del_flag, '0') <> '1' order by id desc");
+				+ "from flow_definition where (del_flag = '0' or del_flag is null) order by id desc"
+				+ DbDialects.current().limit(LIST_HARD_LIMIT));
 	}
 
 	/** 按编号取出仍在列表里的流程，供删除前核对。 */
@@ -93,7 +99,7 @@ public class FlowService {
 		String in = ids.stream().map(id -> "?").collect(Collectors.joining(","));
 		return Db.selectListBySql(
 			"select id as \"id\", flow_name as \"flowName\" from flow_definition "
-				+ "where coalesce(del_flag, '0') <> '1' and id in (" + in + ")",
+				+ "where (del_flag = '0' or del_flag is null) and id in (" + in + ")",
 			ids.toArray());
 	}
 
@@ -106,7 +112,7 @@ public class FlowService {
 		List<Row> rows = Db.selectListBySql(
 			"select distinct d.flow_name as \"flowName\" from flow_instance i "
 				+ "join flow_definition d on d.id = i.definition_id "
-				+ "where coalesce(i.del_flag, '0') <> '1' and i.definition_id in (" + in + ")",
+				+ "where (i.del_flag = '0' or i.del_flag is null) and i.definition_id in (" + in + ")",
 			ids.toArray());
 		List<String> names = new ArrayList<>();
 		for (Row row : rows) {
@@ -142,12 +148,13 @@ public class FlowService {
 				+ "t.node_name as \"nodeName\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
 				+ "d.flow_name as \"flowName\", t.create_time as \"createTime\" "
 				+ "from flow_task t "
-				+ "join flow_user u on u.associated = t.id and u.type in ('1','2','3') and coalesce(u.del_flag, '0') <> '1' "
+				+ "join flow_user u on u.associated = t.id and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null) "
 				+ "join flow_instance i on i.id = t.instance_id "
 				+ "join flow_definition d on d.id = t.definition_id "
-				+ "where coalesce(t.del_flag, '0') <> '1' and u.processed_by in (" + in + ") "
+				+ "where (t.del_flag = '0' or t.del_flag is null) and u.processed_by in (" + in + ") "
 				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
-				+ "order by t.id desc",
+				+ "order by t.id desc"
+				+ DbDialects.current().limit(LIST_HARD_LIMIT),
 			args.toArray());
 	}
 
@@ -166,25 +173,42 @@ public class FlowService {
 				+ "from flow_user u "
 				+ "join flow_instance i on i.id = u.associated "
 				+ "join flow_definition d on d.id = i.definition_id "
-				+ "where u.type = '" + USER_TYPE_COPY + "' and coalesce(u.del_flag,'0') <> '1' and u.processed_by = ? "
+				+ "where u.type = '" + USER_TYPE_COPY + "' and (u.del_flag = '0' or u.del_flag is null) and u.processed_by = ? "
 				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
-				+ "order by u.id desc", args.toArray());
+				+ "order by u.id desc"
+				+ DbDialects.current().limit(LIST_HARD_LIMIT), args.toArray());
 	}
 
 	/** 实例历史流转（进度时间线）；AI 节点可选附带 aiTrace（优先 his.ext） */
+	@ReadOnly
 	public List<Row> history(Long instanceId) {
 		assertInstanceAccess(instanceId);
 		List<Row> rows = Db.selectListBySql(
 			"select node_code as \"nodeCode\", node_name as \"nodeName\", approver as \"approver\", "
 				+ "skip_type as \"skipType\", flow_status as \"flowStatus\", message as \"message\", "
 				+ "create_time as \"createTime\", ext as \"ext\" "
-				+ "from flow_his_task where instance_id = ? and coalesce(del_flag, '0') <> '1' order by id asc", instanceId);
+				+ "from flow_his_task where instance_id = ? and (del_flag = '0' or del_flag is null) order by id asc", instanceId);
+		List<String> distinctApprovers = rows.stream()
+			.map(r -> r.getString("approver"))
+			.filter(StringUtils::hasText)
+			.distinct()
+			.toList();
+		Map<String, Object> approverNames = new LinkedHashMap<>();
+		if (!distinctApprovers.isEmpty()) {
+			for (Map<String, Object> entry : selectService.usernames(distinctApprovers)) {
+				Object idObj = entry.get("id");
+				Object nameObj = entry.get("name");
+				if (idObj != null && nameObj != null) {
+					approverNames.put(idObj.toString(), nameObj);
+				}
+			}
+		}
 		for (Row row : rows) {
 			String approver = row.getString("approver");
 			if (StringUtils.hasText(approver)) {
-				List<Map<String, Object>> names = selectService.usernames(List.of(approver));
-				if (!names.isEmpty()) {
-					row.set("approver", names.get(0).get("name"));
+				Object resolvedName = approverNames.get(approver);
+				if (resolvedName != null) {
+					row.set("approver", resolvedName);
 				}
 			}
 			Object trace = parseAiTrace(row.getString("ext"));
@@ -221,7 +245,7 @@ public class FlowService {
 		Instance ins = FlowEngine.insService().getById(instanceId);
 		List<String> current = Db.selectListBySql(
 			"select distinct node_code as \"nodeCode\" from flow_task "
-				+ "where instance_id = ? and coalesce(del_flag,'0') <> '1'", instanceId)
+				+ "where instance_id = ? and (del_flag = '0' or del_flag is null)", instanceId)
 			.stream().map(r -> r.getString("nodeCode")).toList();
 		return backNodeRows(instanceId, ins.getDefinitionId(), current);
 	}
@@ -235,7 +259,7 @@ public class FlowService {
 		}
 		return Db.selectListBySql(
 			"select node_code as \"nodeCode\", max(node_name) as \"nodeName\" "
-				+ "from flow_his_task where instance_id = ? and node_type = 1 and coalesce(del_flag,'0') <> '1' "
+				+ "from flow_his_task where instance_id = ? and node_type = 1 and (del_flag = '0' or del_flag is null) "
 				+ "group by node_code order by min(create_time), node_code", instanceId)
 			.stream().filter(r -> upstream.contains(r.getString("nodeCode"))).toList();
 	}
@@ -254,11 +278,13 @@ public class FlowService {
 			"select i.id as \"instanceId\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
 				+ "i.node_name as \"nodeName\", d.flow_name as \"flowName\", i.create_time as \"createTime\" "
 				+ "from flow_instance i join flow_definition d on d.id = i.definition_id "
-				+ "where i.create_by = ? and coalesce(i.del_flag, '0') <> '1' order by i.id desc",
+				+ "where i.create_by = ? and (i.del_flag = '0' or i.del_flag is null) order by i.id desc"
+				+ DbDialects.current().limit(LIST_HARD_LIMIT),
 			StpUtil.getLoginIdAsString());
 	}
 
 	/** 已办：当前用户办理过的流程（标准窗口函数按实例去重取最近一次办理，兼容 PG/达梦/金仓/openGauss/MySQL；实例按发起人租户隔离） */
+	@ReadOnly
 	public List<Row> myDone() {
 		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
 		if (tc.empty()) {
@@ -277,10 +303,11 @@ public class FlowService {
 				+ "row_number() over (partition by h.instance_id order by h.create_time desc, h.id desc) as rn "
 				+ "from flow_his_task h join flow_instance i on i.id = h.instance_id "
 				+ "join flow_definition d on d.id = i.definition_id "
-				+ "where h.approver = ? and h.node_type = 1 and coalesce(h.del_flag,'0') <> '1' "
-				+ "and coalesce(i.del_flag, '0') <> '1' "
+				+ "where h.approver = ? and h.node_type = 1 and (h.del_flag = '0' or h.del_flag is null) "
+				+ "and (i.del_flag = '0' or i.del_flag is null) "
 				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
-				+ ") t where t.rn = 1 order by t.\"createTime\" desc", args.toArray());
+				+ ") t where t.rn = 1 order by t.\"createTime\" desc"
+				+ DbDialects.current().limit(LIST_HARD_LIMIT), args.toArray());
 	}
 
 	/** 正在办理的流程。可按实例编号或流程编码精确筛选，只看本租户发起的。 */
@@ -296,7 +323,7 @@ public class FlowService {
 				+ "i.activity_status as \"activityStatus\", d.flow_name as \"flowName\", d.flow_code as \"flowCode\", "
 				+ "i.create_time as \"createTime\" "
 				+ "from flow_instance i join flow_definition d on d.id = i.definition_id "
-				+ "where coalesce(i.del_flag, '0') <> '1' and i.flow_status = '1' ");
+				+ "where (i.del_flag = '0' or i.del_flag is null) and i.flow_status = '1' ");
 		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
 		if (tc.empty()) {
 			return List.of();
@@ -314,7 +341,7 @@ public class FlowService {
 			sql.append("and d.flow_code = ? ");
 			args.add(flowCode.trim());
 		}
-		sql.append("order by i.id desc");
+		sql.append("order by i.id desc").append(DbDialects.current().limit(LIST_HARD_LIMIT));
 		return Db.selectListBySql(sql.toString(), args.toArray());
 	}
 
@@ -373,14 +400,15 @@ public class FlowService {
 			"select distinct t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_name as \"nodeName\", "
 				+ "i.business_id as \"businessId\", d.flow_name as \"flowName\", t.create_time as \"createTime\" "
 				+ "from flow_task t "
-				+ "join flow_user u on u.associated = t.id and u.type in ('1','2','3') and coalesce(u.del_flag, '0') <> '1' "
+				+ "join flow_user u on u.associated = t.id and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null) "
 				+ "join flow_instance i on i.id = t.instance_id "
 				+ "join flow_definition d on d.id = t.definition_id "
-				+ "where coalesce(t.del_flag, '0') <> '1' and i.flow_status = '1' and u.processed_by in (" + in + ") "
+				+ "where (t.del_flag = '0' or t.del_flag is null) and i.flow_status = '1' and u.processed_by in (" + in + ") "
 				+ "and (select count(distinct u2.processed_by) from flow_user u2 "
-				+ "where u2.associated = t.id and u2.type in ('1','2','3') and coalesce(u2.del_flag, '0') <> '1') > 1 "
+				+ "where u2.associated = t.id and u2.type in ('1','2','3') and (u2.del_flag = '0' or u2.del_flag is null)) > 1 "
 				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
-				+ "order by t.id desc",
+				+ "order by t.id desc"
+				+ DbDialects.current().limit(LIST_HARD_LIMIT),
 			args.toArray());
 	}
 
@@ -396,7 +424,7 @@ public class FlowService {
 		Db.selectListBySql("select id from flow_task where id = ? for update", task.getId());
 		List<String> handlers = Db.selectListBySql(
 			"select distinct u.processed_by as \"v\" from flow_user u "
-				+ "where u.associated = ? and u.type in ('1','2','3') and coalesce(u.del_flag, '0') <> '1'", task.getId())
+				+ "where u.associated = ? and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null)", task.getId())
 			.stream().map(r -> r.getString("v")).filter(v -> v != null && !v.isBlank()).toList();
 		if (handlers.stream().noneMatch(userFlags()::contains)) {
 			throw new ServiceException("这个任务不存在，或还没轮到你签收。请刷新待签列表");
@@ -405,7 +433,7 @@ public class FlowService {
 			throw new ServiceException("这个任务已经签收，请前往「待办」办理");
 		}
 		Db.updateBySql(
-			"update flow_user set del_flag = '1' where associated = ? and type in ('1','2','3') and coalesce(del_flag, '0') <> '1'",
+			"update flow_user set del_flag = '1' where associated = ? and type in ('1','2','3') and (del_flag = '0' or del_flag is null)",
 			task.getId());
 		Db.updateBySql(RuntimeSql.insertFlowUser(DbDialects.current()),
 			IdUtil.getSnowflakeNextId(), "1", uid(), task.getId());
@@ -440,15 +468,15 @@ public class FlowService {
 		Long defId = ins.getDefinitionId();
 		List<Row> nodes = Db.selectListBySql(
 			"select node_code as \"nodeCode\", node_name as \"nodeName\", node_type as \"nodeType\" "
-				+ "from flow_node where definition_id = ? and coalesce(del_flag,'0') <> '1' "
+				+ "from flow_node where definition_id = ? and (del_flag = '0' or del_flag is null) "
 				+ "order by node_type, length(node_code), node_code",
 			defId);
 		Set<String> current = codeSet("select node_code as \"v\" from flow_task "
-			+ "where instance_id = ? and coalesce(del_flag,'0') <> '1'", instanceId);
+			+ "where instance_id = ? and (del_flag = '0' or del_flag is null)", instanceId);
 		Set<String> passed = codeSet("select distinct node_code as \"v\" from flow_his_task "
-			+ "where instance_id = ? and skip_type = 'PASS' and coalesce(del_flag,'0') <> '1'", instanceId);
+			+ "where instance_id = ? and skip_type = 'PASS' and (del_flag = '0' or del_flag is null)", instanceId);
 		Set<String> rejected = codeSet("select distinct node_code as \"v\" from flow_his_task "
-			+ "where instance_id = ? and skip_type = 'REJECT' and coalesce(del_flag,'0') <> '1'", instanceId);
+			+ "where instance_id = ? and skip_type = 'REJECT' and (del_flag = '0' or del_flag is null)", instanceId);
 		List<Map<String, Object>> result = new ArrayList<>();
 		for (Row n : nodes) {
 			String code = n.getString("nodeCode");
@@ -483,13 +511,13 @@ public class FlowService {
 		List<Row> nexts = Db.selectListBySql(
 			"select next_node_code as \"code\" from flow_skip "
 				+ "where definition_id = ? and now_node_code = ? and (skip_type = 'PASS' or skip_type is null) "
-				+ "and coalesce(del_flag,'0') <> '1'", task.getDefinitionId(), task.getNodeCode());
+				+ "and (del_flag = '0' or del_flag is null)", task.getDefinitionId(), task.getNodeCode());
 		List<Map<String, Object>> result = new ArrayList<>();
 		for (Row nx : nexts) {
 			String nextCode = nx.getString("code");
 			Row node = firstRow(
 				"select node_type as \"nt\", node_name as \"nn\", permission_flag as \"pf\" "
-					+ "from flow_node where definition_id = ? and node_code = ? and coalesce(del_flag,'0') <> '1'",
+					+ "from flow_node where definition_id = ? and node_code = ? and (del_flag = '0' or del_flag is null)",
 				task.getDefinitionId(), nextCode);
 			if (node == null) {
 				continue;
@@ -530,7 +558,7 @@ public class FlowService {
 		List<String> flags = userFlags();
 		List<String> handlers = Db.selectListBySql(
 			"select u.processed_by as \"v\" from flow_user u "
-				+ "where u.associated = ? and u.type in ('1','2','3') and coalesce(u.del_flag,'0') <> '1'", taskId)
+				+ "where u.associated = ? and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null)", taskId)
 			.stream().map(r -> r.getString("v")).collect(Collectors.toList());
 		boolean assignee = handlers.stream().anyMatch(flags::contains);
 		if (!assignee) {
@@ -559,7 +587,7 @@ public class FlowService {
 		args.addAll(tc.params());
 		Row row = firstRow("select i.id from flow_instance i "
 			+ "join flow_definition d on d.id = i.definition_id "
-			+ "where i.business_id = ? and d.flow_code = 'leave' and coalesce(i.del_flag,'0') <> '1' "
+			+ "where i.business_id = ? and d.flow_code = 'leave' and (i.del_flag = '0' or i.del_flag is null) "
 			+ "and i.flow_status not in ('4','5','6','8','10')"
 			+ (tc.sql().isEmpty() ? "" : " and " + tc.sql())
 			+ DbDialects.current().limitOne(),
@@ -611,7 +639,7 @@ public class FlowService {
 		args.addAll(tc.params());
 		Row row = firstRow("select i.id from flow_instance i "
 			+ "join flow_definition d on d.id = i.definition_id "
-			+ "where i.business_id = ? and d.flow_code = ? and coalesce(i.del_flag,'0') <> '1' "
+			+ "where i.business_id = ? and d.flow_code = ? and (i.del_flag = '0' or i.del_flag is null) "
 			+ "and i.flow_status not in ('4','5','6','8','10')"
 			+ (tc.sql().isEmpty() ? "" : " and " + tc.sql())
 			+ DbDialects.current().limitOne(),
@@ -640,13 +668,13 @@ public class FlowService {
 	/** 发起表单：流程码最新已发布定义的发起节点绑定表单（全字段可写，无预填数据） */
 	public Map<String, Object> startForm(String flowCode) {
 		Row def = firstRow("select id as \"id\" from flow_definition "
-			+ "where flow_code = ? and is_publish = 1 and coalesce(del_flag,'0') <> '1' order by version desc, id desc",
+			+ "where flow_code = ? and is_publish = 1 and (del_flag = '0' or del_flag is null) order by version desc, id desc",
 			flowCode);
 		if (def == null) {
 			return Map.of("hasForm", false);
 		}
 		Row start = firstRow("select form_path as \"fp\" from flow_node "
-			+ "where definition_id = ? and node_type = 0 and coalesce(del_flag,'0') <> '1'", def.getLong("id"));
+			+ "where definition_id = ? and node_type = 0 and (del_flag = '0' or del_flag is null)", def.getLong("id"));
 		return formPayload(start == null ? null : start.getString("fp"), null, null);
 	}
 
@@ -655,7 +683,7 @@ public class FlowService {
 		Task task = requireTask(taskId);
 		assertInstanceAccess(task.getInstanceId());
 		Row node = firstRow("select form_path as \"fp\", ext as \"ext\" from flow_node "
-			+ "where definition_id = ? and node_code = ? and coalesce(del_flag,'0') <> '1'",
+			+ "where definition_id = ? and node_code = ? and (del_flag = '0' or del_flag is null)",
 			task.getDefinitionId(), task.getNodeCode());
 		if (node == null) {
 			return Map.of("hasForm", false);
@@ -673,7 +701,7 @@ public class FlowService {
 		}
 		assertInstanceAccess(instanceId);
 		Row start = firstRow("select form_path as \"fp\" from flow_node "
-			+ "where definition_id = ? and node_type = 0 and coalesce(del_flag,'0') <> '1'", ins.getDefinitionId());
+			+ "where definition_id = ? and node_type = 0 and (del_flag = '0' or del_flag is null)", ins.getDefinitionId());
 		Map<String, Object> payload = formPayload(start == null ? null : start.getString("fp"),
 			ins.getVariableMap(), null);
 		if (ins.getVariableMap() != null && !ins.getVariableMap().isEmpty()) {
@@ -758,7 +786,7 @@ public class FlowService {
 			return Map.of();
 		}
 		Row node = firstRow("select ext as \"ext\" from flow_node "
-			+ "where definition_id = ? and node_code = ? and coalesce(del_flag,'0') <> '1'",
+			+ "where definition_id = ? and node_code = ? and (del_flag = '0' or del_flag is null)",
 			task.getDefinitionId(), task.getNodeCode());
 		Map<String, String> perms = node == null ? Map.of() : parseFieldPerms(node.getString("ext"));
 		Map<String, Object> out = new LinkedHashMap<>(variable);
@@ -948,7 +976,7 @@ public class FlowService {
 		List<String> flags = userFlags();
 		boolean handler = Db.selectListBySql(
 			"select u.processed_by as \"v\" from flow_user u "
-				+ "where u.associated = ? and u.type in ('1','2','3') and coalesce(u.del_flag,'0') <> '1'", taskId)
+				+ "where u.associated = ? and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null)", taskId)
 			.stream().map(r -> r.getString("v")).anyMatch(flags::contains);
 		return handler || com.mugsun.boot.tenant.TenantContext.isPlatformSuperAdmin();
 	}
@@ -1009,7 +1037,7 @@ public class FlowService {
 		args.add(instanceId);
 		args.add(instanceId);
 		boolean participant = !Db.selectListBySql(
-			"select 1 from flow_user u where coalesce(u.del_flag,'0') <> '1' and u.processed_by in (" + in + ") "
+			"select 1 from flow_user u where (u.del_flag = '0' or u.del_flag is null) and u.processed_by in (" + in + ") "
 				+ "and (u.associated = ? or u.associated in (select id from flow_task where instance_id = ?))"
 				+ DbDialects.current().limitOne(),
 			args.toArray()).isEmpty();

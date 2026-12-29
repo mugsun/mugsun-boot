@@ -136,14 +136,14 @@ public class LocalWorkbenchLogPort implements WorkbenchLogPort {
 	}
 
 	static String loginActivitySql(SqlDialect dialect, String table, boolean hasTenant) {
-		String dayExpr = dialect.formatDate("login_time");
+		String dayExpr = dialect.truncateDate("login_time");
 		return "SELECT " + dayExpr + " AS \"d\", count(*) AS \"c\" FROM " + table
 			+ " WHERE is_deleted = 0" + (hasTenant ? " AND tenant_id = ?" : "")
 			+ " AND login_time >= ? GROUP BY " + dayExpr;
 	}
 
 	static String operActivitySql(SqlDialect dialect, String table, boolean hasTenant) {
-		String dayExpr = dialect.formatDate("create_time");
+		String dayExpr = dialect.truncateDate("create_time");
 		return "SELECT " + dayExpr + " AS \"d\", count(*) AS \"c\" FROM " + table
 			+ " WHERE is_deleted = 0" + (hasTenant ? " AND tenant_id = ?" : "")
 			+ " AND create_time >= ? GROUP BY " + dayExpr;
@@ -186,16 +186,36 @@ public class LocalWorkbenchLogPort implements WorkbenchLogPort {
 				continue;
 			}
 			Object dayObj = getIgnoreCase(row, "d");
-			if (dayObj == null) {
+			String day = formatDayKey(dayObj);
+			if (day == null) {
 				continue;
-			}
-			String day = String.valueOf(dayObj).trim();
-			if (day.length() > 10) {
-				day = day.substring(0, 10);
 			}
 			map.merge(day, longVal(row, "c"), Long::sum);
 		}
 		return map;
+	}
+
+	private static String formatDayKey(Object dayObj) {
+		if (dayObj == null) {
+			return null;
+		}
+		if (dayObj instanceof LocalDate ld) {
+			return ld.toString();
+		}
+		if (dayObj instanceof LocalDateTime ldt) {
+			return ldt.toLocalDate().toString();
+		}
+		if (dayObj instanceof java.sql.Date sqlDate) {
+			return sqlDate.toLocalDate().toString();
+		}
+		if (dayObj instanceof java.sql.Timestamp ts) {
+			return ts.toLocalDateTime().toLocalDate().toString();
+		}
+		String day = String.valueOf(dayObj).trim();
+		if (day.isEmpty()) {
+			return null;
+		}
+		return day.length() > 10 ? day.substring(0, 10) : day;
 	}
 
 	private static Object getIgnoreCase(Row row, String col) {

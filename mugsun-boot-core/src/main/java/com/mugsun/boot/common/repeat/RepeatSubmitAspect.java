@@ -69,7 +69,7 @@ public class RepeatSubmitAspect {
 		this(redisTemplate, null);
 	}
 
-	@Around("@annotation(repeatSubmit)")
+	@Around("within(com.mugsun..*) && @annotation(repeatSubmit)")
 	public Object around(ProceedingJoinPoint point, RepeatSubmit repeatSubmit) throws Throwable {
 		String key = KEY_PREFIX + buildTicket(point);
 		long interval = repeatSubmit.interval();

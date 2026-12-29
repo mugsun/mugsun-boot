@@ -3,6 +3,7 @@ package com.mugsun.boot.system.controller;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysDict;
 import com.mugsun.boot.system.mapper.SysDictMapper;
 import com.mugsun.boot.system.service.DictService;
@@ -40,6 +41,7 @@ public class SysDictController {
 	}
 
 	@GetMapping("/tree")
+	@ReadOnly
 	public R<List<SysDict>> tree(@RequestParam(required = false) String code,
 								 @RequestParam(required = false) String dictValue) {
 		QueryWrapper query = QueryWrapper.create().orderBy("sort", true);
@@ -101,6 +103,7 @@ public class SysDictController {
 
 	/** 按编码查字典项（走缓存） */
 	@GetMapping("/dictionary")
+	@ReadOnly
 	public R<List<SysDict>> dictionary(@RequestParam String code) {
 		return R.data(dictService.listItems(code));
 	}

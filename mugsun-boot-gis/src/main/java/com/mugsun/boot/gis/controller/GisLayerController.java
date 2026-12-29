@@ -6,6 +6,7 @@ import cn.dev33.satoken.annotation.SaMode;
 import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.common.i18n.Sentences;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.gis.GisAnalyzeService;
 import com.mugsun.boot.gis.Gis3dTilesSpec;
 import com.mugsun.boot.gis.GisConstants;
@@ -42,6 +43,11 @@ import com.mugsun.boot.common.web.PageBounds;
 @SaCheckLogin
 public class GisLayerController {
 
+	private static final String[] LIST_COLUMNS = {
+		"id", "tenant_id", "name", "kind", "crs", "feature_count", "bbox", "status", "remark",
+		"create_time", "update_time"
+	};
+
 	private final GisModuleService moduleService;
 	private final GisFormatService formatService;
 	private final GisLayerMapper layerMapper;
@@ -59,6 +65,7 @@ public class GisLayerController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission(GisConstants.PERM_LAYER_LIST)
 	public R<Page<GisLayer>> page(@RequestParam(defaultValue = "1") long pageNum,
 								  @RequestParam(defaultValue = "20") long pageSize,
@@ -70,7 +77,7 @@ public class GisLayerController {
 		if (pageSize < 1 || pageSize > 100) {
 			throw new ServiceException("每页条数请选择 1 到 100");
 		}
-		QueryWrapper q = QueryWrapper.create().orderBy("id", false);
+		QueryWrapper q = QueryWrapper.create().select(LIST_COLUMNS).orderBy("id", false);
 		if (name != null && !name.isBlank()) {
 			q.like("name", escapeLike(name.trim()));
 		}
@@ -84,7 +91,7 @@ public class GisLayerController {
 	public R<List<GisLayer>> list() {
 		moduleService.requireEnabled();
 		List<GisLayer> rows = layerMapper.selectListByQuery(
-			QueryWrapper.create().eq("status", GisConstants.STATUS_ENABLE).orderBy("id", false));
+			QueryWrapper.create().select(LIST_COLUMNS).eq("status", GisConstants.STATUS_ENABLE).orderBy("id", false));
 		// 审计 55：不再截断 200——目录树以本列表为全集做父子组装，静默截断会让超量图层
 		// 在工作台里凭空消失且无任何提示；行已剥离大载荷（stripPayload），返回全部启用图层是可接受的元数据量。
 		rows.forEach(this::stripPayload);

@@ -24,7 +24,7 @@ public class TenantRoutedAspect {
 		this.registry = registry;
 	}
 
-	@Around("@within(com.mugsun.boot.datasource.TenantRouted) || @annotation(com.mugsun.boot.datasource.TenantRouted)")
+	@Around("within(com.mugsun..*) && (@within(com.mugsun.boot.datasource.TenantRouted) || @annotation(com.mugsun.boot.datasource.TenantRouted))")
 	public Object route(ProceedingJoinPoint pjp) throws Throwable {
 		DataSourceKey.use(registry.resolveDsKey(TenantContext.current()));
 		try {

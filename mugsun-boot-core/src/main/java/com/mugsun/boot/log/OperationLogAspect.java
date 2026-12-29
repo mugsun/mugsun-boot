@@ -28,7 +28,7 @@ public class OperationLogAspect {
 		this.objectMapper = objectMapper;
 	}
 
-	@Around("@annotation(operationLog)")
+	@Around("within(com.mugsun..*) && @annotation(operationLog)")
 	public Object around(ProceedingJoinPoint point, OperationLog operationLog) throws Throwable {
 		long start = System.currentTimeMillis();
 		String title = operationLog.value();

@@ -11,6 +11,7 @@ import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.constant.UserConstants;
 import com.mugsun.boot.datascope.DataScope;
 import com.mugsun.boot.datascope.DataScopeContext;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.log.AuditService;
 import com.mugsun.boot.log.OperationLog;
 import com.mugsun.boot.notify.api.NotifySendApi;
@@ -116,6 +117,7 @@ public class SysUserController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission("sys:user:list")
 	@DataScope
 	@MugsunView(Views.Summary.class)

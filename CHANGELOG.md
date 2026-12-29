@@ -5,6 +5,8 @@
 ## [Unreleased]
 
 ### 新增
+- 新增六方言 V18 性能索引迁移与埋点 T5 索引迁移，回收冗余索引并消除全表扫描。
+- 新增读写分离健康探活摘除（`ReadReplicaHealthTracker`）与写后粘性主库窗口。
 - 认证信息与工作台概览接口补充当前租户上下文（`tenantId`/`tenantName`/
   `tenantViewAll` 及 `currentTenantId`/`currentTenantName`）。
 - 工作台概览接口 `GET /api/system/workbench/overview` 补充近 7 日活跃趋势
@@ -22,12 +24,16 @@
   （含 12 张 16:9 满幅旋转场景）、`icons/` 增至 60 个（同步补齐 `name_en`）。
 
 ### 变更
+- 升级 Spring Boot 4.1.4 安全基线（Tomcat/BouncyCastle/Tika/Spring AI）。
 - `Dockerfile` 构建阶段启用 `--platform=$BUILDPLATFORM`、补齐 MIT OCI 标签并
   对齐非 root `uid/gid 10001`；同步 README 预构建镜像用法与生态版本。
 - `docker-compose.full.yml` 指向最新 `mugsun-pc` 提交并默认支持拉取 GHCR
   预构建镜像（`mugsun-boot:1.0.0` / `mugsun-pc:1.0.0`）。
 
 ### 修复
+- 修复 `@ReadOnly` 嵌套 `forcePrimary` 键恢复、写事务误落从库及故障重试主库。
+- 修复 Warm-Flow 待办 `del_flag` 空值漏查与超管切入子租户数据权限为空问题。
+- 修复 WebSocket 握手未校验停用或已删租户生命周期的问题，拒连返回 403。
 - `SysUser.password` 增加 `@JsonProperty(access = WRITE_ONLY)` 防止序列化泄漏，
   补齐 `SysUserPasswordJsonTest` 单测（使用生产同构 Jackson 3）。
 - `FlowService.opName(null)` 显式返回 `null`，避免 `taskOperation`
@@ -35,6 +41,8 @@
   补齐 `FlowServiceTaskOperationTest` 单测。
 
 ### 优化
+- 收缩 6 处全局切面扫描范围并优化连接池与启动项，显著缩短冷启动耗时。
+- 日志清理改造为 2,000 行短事务分批删，列表接口剥离大字段并收敛 N+1 查询。
 - 收敛后端异常与校验文案（屏蔽 JSON/LiteFlow/IO/上游原始泄漏，补齐密码缺失类别，
   规范短信/回调/会话标识提示与中英文国际化），`ParamService` 改为抛出业务异常。
 - 原分辨率高清重编码 `captcha/` 验证码素材（`bg` 12 张 + `rotate` 16 张

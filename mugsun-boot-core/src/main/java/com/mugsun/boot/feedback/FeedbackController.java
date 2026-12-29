@@ -8,13 +8,16 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.feedback.entity.SysFeedback;
 import com.mugsun.boot.feedback.mapper.SysFeedbackMapper;
+import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.system.spi.AttachPort;
 import com.mugsun.boot.system.spi.AttachSummary;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
+import com.mybatisflex.core.query.QueryColumn;
 import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.query.RawQueryColumn;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -80,14 +83,26 @@ public class FeedbackController {
 		return R.success("已提交。管理员可以在意见反馈里看到，处理完会标成已处理");
 	}
 
-	/** 后台分页列表 */
+	/** 后台分页列表（content 仅取 200 字摘要，避免列表拉取超长 TEXT） */
 	@GetMapping("/page")
 	@SaCheckPermission("sys:feedback:manage")
 	public R<Page<SysFeedback>> page(@RequestParam(defaultValue = "1") long pageNum,
 									 @RequestParam(defaultValue = "10") long pageSize,
 									 @RequestParam(required = false) Integer status,
 									 @RequestParam(required = false) String name) {
-		QueryWrapper query = QueryWrapper.create().orderBy("id", false);
+		QueryWrapper query = QueryWrapper.create()
+			.select(
+				new QueryColumn("id"),
+				new RawQueryColumn(DbDialects.current().left("content", 200) + " AS content"),
+				new QueryColumn("contact"),
+				new QueryColumn("attach_id"),
+				new QueryColumn("attach_name"),
+				new QueryColumn("attach_url"),
+				new QueryColumn("user_id"),
+				new QueryColumn("status"),
+				new QueryColumn("create_time"),
+				new QueryColumn("update_time"))
+			.orderBy("id", false);
 		if (status != null) {
 			if (status != 0 && status != 1) {
 				throw new ServiceException("状态请选择未处理或已处理");

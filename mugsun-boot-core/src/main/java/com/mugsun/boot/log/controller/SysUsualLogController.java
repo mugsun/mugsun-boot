@@ -2,6 +2,8 @@ package com.mugsun.boot.log.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.mugsun.boot.common.web.HighVolumePageHelper;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.log.entity.SysUsualLog;
 import com.mugsun.boot.log.mapper.SysUsualLogMapper;
 import com.mugsun.boot.tenant.TenantContext;
@@ -34,6 +36,7 @@ public class SysUsualLogController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission("sys:usual-log:list")
 	public R<Page<SysUsualLog>> page(@RequestParam(defaultValue = "1") long pageNum,
 									 @RequestParam(defaultValue = "10") long pageSize,
@@ -46,23 +49,37 @@ public class SysUsualLogController {
 		if (logId != null && logId.trim().length() > 64) {
 			throw new ServiceException("业务编号请控制在 64 字以内");
 		}
-		QueryWrapper query = QueryWrapper.create().orderBy("id", false);
-		if (level != null && !level.isBlank()) {
-			query.eq("log_level", level.trim());
-		}
-		if (logId != null && !logId.isBlank()) {
-			query.eq("log_id", logId.trim());
-		}
-		if (uri != null && !uri.isBlank()) {
-			query.like("request_uri", PageBounds.escapeLike(uri.trim()));
-		}
-		Page<SysUsualLog> page = TenantContext.isPlatformSuperAdmin()
-			? TenantContext.ignore(() -> logMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize, 100), query))
-			: logMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize, 100), query);
+		String filterKey = String.join("|",
+			level == null ? "" : level.trim(),
+			logId == null ? "" : logId.trim(),
+			uri == null ? "" : uri.trim());
+		java.util.function.Supplier<QueryWrapper> qSup = () -> {
+			QueryWrapper query = QueryWrapper.create();
+			if (level != null && !level.isBlank()) {
+				query.eq("log_level", level.trim());
+			}
+			if (logId != null && !logId.isBlank()) {
+				query.eq("log_id", logId.trim());
+			}
+			if (uri != null && !uri.isBlank()) {
+				query.like("request_uri", PageBounds.escapeLike(uri.trim()));
+			}
+			return query;
+		};
+		long safeNum = PageBounds.num(pageNum);
+		long safeSize = PageBounds.size(pageSize, 100);
+		boolean superAdmin = TenantContext.isPlatformSuperAdmin();
+		String tenantKey = superAdmin ? "ALL_PLATFORM" : TenantContext.current();
+		Page<SysUsualLog> page = superAdmin
+			? TenantContext.ignore(() -> HighVolumePageHelper.paginateByIdDesc(
+				logMapper, "sys_usual_log", tenantKey, filterKey, safeNum, safeSize, qSup, SysUsualLog::getId))
+			: HighVolumePageHelper.paginateByIdDesc(
+				logMapper, "sys_usual_log", tenantKey, filterKey, safeNum, safeSize, qSup, SysUsualLog::getId);
 		return R.data(page);
 	}
 
 	@GetMapping("/detail")
+	@ReadOnly
 	@SaCheckPermission("sys:usual-log:list")
 	public R<SysUsualLog> detail(@RequestParam(required = false) Long id) {
 		if (id == null) {

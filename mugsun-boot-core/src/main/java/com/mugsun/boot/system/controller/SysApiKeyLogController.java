@@ -2,6 +2,8 @@ package com.mugsun.boot.system.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.mugsun.boot.common.web.HighVolumePageHelper;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysApiKey;
 import com.mugsun.boot.system.entity.SysApiKeyLog;
 import com.mugsun.boot.system.mapper.SysApiKeyLogMapper;
@@ -34,6 +36,7 @@ public class SysApiKeyLogController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission("sys:api-key:log")
 	public R<Page<SysApiKeyLog>> page(@RequestParam(required = false) Long apiKeyId,
 									  @RequestParam(defaultValue = "1") long pageNum,
@@ -51,19 +54,33 @@ public class SysApiKeyLogController {
 		if (ip != null && ip.trim().length() > 64) {
 			throw new ServiceException("IP 请控制在 64 字以内");
 		}
-		QueryWrapper query = QueryWrapper.create().eq("api_key_id", apiKeyId).orderBy("id", false);
-		if (status != null) {
-			query.eq("status", status);
-		}
-		if (ip != null && !ip.isBlank()) {
-			query.like("remote_ip", PageBounds.escapeLike(ip.trim()));
-		}
-		if (uri != null && !uri.isBlank()) {
-			query.like("request_uri", PageBounds.escapeLike(uri.trim()));
-		}
-		Page<SysApiKeyLog> page = TenantContext.isPlatformSuperAdmin()
-			? TenantContext.ignore(() -> logMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize, 100), query))
-			: logMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize, 100), query);
+		String filterKey = String.join("|",
+			String.valueOf(apiKeyId),
+			status == null ? "" : String.valueOf(status),
+			ip == null ? "" : ip.trim(),
+			uri == null ? "" : uri.trim());
+		java.util.function.Supplier<QueryWrapper> qSup = () -> {
+			QueryWrapper query = QueryWrapper.create().eq("api_key_id", apiKeyId);
+			if (status != null) {
+				query.eq("status", status);
+			}
+			if (ip != null && !ip.isBlank()) {
+				query.like("remote_ip", PageBounds.escapeLike(ip.trim()));
+			}
+			if (uri != null && !uri.isBlank()) {
+				query.like("request_uri", PageBounds.escapeLike(uri.trim()));
+			}
+			return query;
+		};
+		long safeNum = PageBounds.num(pageNum);
+		long safeSize = PageBounds.size(pageSize, 100);
+		boolean superAdmin = TenantContext.isPlatformSuperAdmin();
+		String tenantKey = superAdmin ? "ALL_PLATFORM" : TenantContext.current();
+		Page<SysApiKeyLog> page = superAdmin
+			? TenantContext.ignore(() -> HighVolumePageHelper.paginateByIdDesc(
+				logMapper, "sys_api_key_log", tenantKey, filterKey, safeNum, safeSize, qSup, SysApiKeyLog::getId))
+			: HighVolumePageHelper.paginateByIdDesc(
+				logMapper, "sys_api_key_log", tenantKey, filterKey, safeNum, safeSize, qSup, SysApiKeyLog::getId);
 		return R.data(page);
 	}
 

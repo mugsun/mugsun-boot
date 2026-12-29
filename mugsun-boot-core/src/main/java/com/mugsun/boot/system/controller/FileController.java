@@ -16,6 +16,8 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 import com.mugsun.boot.common.constant.OssConstants;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.common.web.HighVolumePageHelper;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysAttach;
 import com.mugsun.boot.system.mapper.SysAttachMapper;
 import com.mugsun.boot.system.service.FileAccessService;
@@ -291,20 +293,27 @@ public class FileController {
 
 	/** 附件分页：持码可见（防任意登录用户枚举附件定位信息）；filename 按原始文件名 LIKE、ext 精确匹配 */
 	@GetMapping("/page")
+	@ReadOnly
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:file:list")
 	public R<com.mybatisflex.core.paginate.Page<SysAttach>> page(@RequestParam(defaultValue = "1") long pageNum,
 									 @RequestParam(defaultValue = "10") long pageSize,
 									 @RequestParam(required = false) String filename,
 									 @RequestParam(required = false) String ext) {
-		QueryWrapper query = QueryWrapper.create().orderBy("id", false);
-		// 查询条件（值走参数化绑定，LIKE 前后模糊）
-		if (filename != null && !filename.isBlank()) {
-			query.like("name", PageBounds.escapeLike(filename.trim()));
-		}
-		if (ext != null && !ext.isBlank()) {
-			query.eq("ext", ext.trim());
-		}
-		com.mybatisflex.core.paginate.Page<SysAttach> page = attachMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize, 500), query);
+		String filterKey = String.join("|",
+			filename == null ? "" : filename.trim(),
+			ext == null ? "" : ext.trim());
+		com.mybatisflex.core.paginate.Page<SysAttach> page = HighVolumePageHelper.paginateByIdDesc(
+			attachMapper, "sys_attach", TenantContext.current(), filterKey,
+			PageBounds.num(pageNum), PageBounds.size(pageSize, 500), () -> {
+				QueryWrapper query = QueryWrapper.create();
+				if (filename != null && !filename.isBlank()) {
+					query.like("name", PageBounds.escapeLike(filename.trim()));
+				}
+				if (ext != null && !ext.isBlank()) {
+					query.eq("ext", ext.trim());
+				}
+				return query;
+			}, SysAttach::getId);
 		// 平台在册标记富化（历史附件平台已下线 → 前端预览静默跳过，不制造 404 噪音）
 		for (SysAttach attach : page.getRecords()) {
 			attach.setDownloadable(ossService.platformRegistered(attach.getPlatform()));

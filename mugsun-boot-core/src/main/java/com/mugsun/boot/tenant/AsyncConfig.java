@@ -3,7 +3,9 @@ package com.mugsun.boot.tenant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
+import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Role;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.annotation.AsyncConfigurer;
 
@@ -14,6 +16,7 @@ import java.util.concurrent.Executor;
  * 防止虚拟线程突发尖峰打爆数据库连接池，并避免异步通知/审计日志异常被静默吞掉。
  */
 @Configuration
+@Role(BeanDefinition.ROLE_INFRASTRUCTURE)
 public class AsyncConfig implements AsyncConfigurer {
 
 	private static final Logger log = LoggerFactory.getLogger(AsyncConfig.class);

@@ -63,7 +63,9 @@ public class GisSceneController {
 		if (pageSize < 1 || pageSize > 100) {
 			throw new ServiceException("每页条数请选择 1 到 100");
 		}
-		QueryWrapper q = QueryWrapper.create().orderBy("id", false);
+		QueryWrapper q = QueryWrapper.create()
+			.select("id", "tenant_id", "name", "status", "remark", "create_time", "update_time")
+			.orderBy("id", false);
 		if (name != null && !name.isBlank()) {
 			q.like("name", escapeLike(name.trim()));
 		}

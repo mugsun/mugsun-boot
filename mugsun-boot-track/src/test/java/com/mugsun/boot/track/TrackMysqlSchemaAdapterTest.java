@@ -268,9 +268,11 @@ class TrackMysqlSchemaAdapterTest {
 		TrackTimelineIndexBackfillJob backfill = mock(TrackTimelineIndexBackfillJob.class);
 		TrackPartitionJob job = new TrackPartitionJob(mysqlDs, guard, metrics, backfill);
 
-		// tick / ensureMonthPartitions / maintainNow 全部跳过 PG 分区 DDL，不建连接、不打指标、不触发后台索引补建
+		// tick / ensureMonthPartitions / maintainNow 全部跳过 PG 分区 DDL，不建连接、不抢锁、不打指标、不触发后台索引补建
 		job.tick();
-		verifyNoInteractions(guard, metrics, backfill);
+		verify(guard, never()).withLockFailClosed(anyString(), any(), anyString());
+		verify(guard, never()).withLock(anyString(), any(), any());
+		verifyNoInteractions(metrics, backfill);
 
 		job.ensureMonthPartitions(YearMonth.of(2026, 12));
 		String summary = job.maintainNow();

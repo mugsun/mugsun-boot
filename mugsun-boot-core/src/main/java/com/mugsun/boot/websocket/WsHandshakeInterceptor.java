@@ -2,6 +2,7 @@ package com.mugsun.boot.websocket;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.WsConstants;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.stereotype.Component;
@@ -35,11 +36,13 @@ public class WsHandshakeInterceptor implements HandshakeInterceptor {
 			.getQueryParams().getFirst(WsConstants.TICKET_PARAM);
 		WsTicketService.TicketMeta meta = wsTicketService.consume(ticket);
 		if (meta == null || meta.userId() == null || meta.accessToken() == null || meta.accessToken().isBlank()) {
+			response.setStatusCode(HttpStatus.UNAUTHORIZED);
 			return false;
 		}
 		// 票据里绑定的 access 必须仍是该用户的有效登录会话（被踢/登出/过期后拒绝，防票据脱离会话生命周期）
 		Object loginId = StpUtil.getLoginIdByToken(meta.accessToken());
 		if (loginId == null || !String.valueOf(meta.userId()).equals(loginId.toString())) {
+			response.setStatusCode(HttpStatus.UNAUTHORIZED);
 			return false;
 		}
 		attributes.put(WsConstants.ATTR_USER_ID, meta.userId());
@@ -48,6 +51,7 @@ public class WsHandshakeInterceptor implements HandshakeInterceptor {
 			// 握手即校验租户生命周期：停用/过期/已删租户的用户连接一律拒绝（防停用租户持续收推送）
 			String tenantInvalid = tenantValidator.validate(tenantId);
 			if (tenantInvalid != null) {
+				response.setStatusCode(HttpStatus.FORBIDDEN);
 				return false;
 			}
 			attributes.put(WsConstants.ATTR_TENANT_ID, tenantId);

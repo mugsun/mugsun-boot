@@ -84,6 +84,15 @@ public class AiKnowledgeBizService {
 	/** 关键词检索每次从库里读多少个分段 */
 	static final int KEYWORD_PAGE_SIZE = 500;
 
+	/** 知识库资料列表投影列（排除 content_text 大字段，详情/重新分段按主键单查） */
+	private static final String[] ASSET_LIST_COLUMNS = {
+		"id", "knowledge_id", "tenant_id", "file_name", "file_url", "file_size", "file_type",
+		"segment_type", "segment_length", "segment_overlap", "segment_symbol",
+		"keep_format_flag", "extract_meta_flag", "clean_rule", "segment_count",
+		"vector_status", "progress", "fail_reason", "vector_strategy", "vector_priority",
+		"batch_size", "concurrency", "create_time", "update_time"
+	};
+
 	private static final String EMBED_CALL_FAILED = "向量模型调用失败，这些分段没有向量化。"
 		+ "请检查向量模型的地址、密钥和额度，改好后点「开始向量化」重试";
 	private static final String EMBED_MODEL_MISSING = "知识库选的向量模型已经不存在，这些分段没有向量化。"
@@ -113,13 +122,41 @@ public class AiKnowledgeBizService {
 			q.like("name", AiIds.escapeLike(name.trim()));
 		}
 		Page<AiKnowledge> page = knowledgeMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), q);
-		for (AiKnowledge kb : page.getRecords()) {
-			long docs = assetMapper.selectCountByQuery(QueryWrapper.create().eq("knowledge_id", kb.getId()));
-			long segs = segmentMapper.selectCountByQuery(QueryWrapper.create().eq("knowledge_id", kb.getId()));
-			kb.setDocCount((int) docs);
-			kb.setSegmentCount((int) segs);
+		List<AiKnowledge> records = page.getRecords();
+		if (records != null && !records.isEmpty()) {
+			List<Long> kbIds = records.stream()
+				.map(AiKnowledge::getId)
+				.filter(java.util.Objects::nonNull)
+				.toList();
+			Map<Long, Integer> docCounts = countByKnowledgeId(assetMapper, kbIds);
+			Map<Long, Integer> segCounts = countByKnowledgeId(segmentMapper, kbIds);
+			for (AiKnowledge kb : records) {
+				kb.setDocCount(docCounts.getOrDefault(kb.getId(), 0));
+				kb.setSegmentCount(segCounts.getOrDefault(kb.getId(), 0));
+			}
 		}
 		return page;
+	}
+
+	private static Map<Long, Integer> countByKnowledgeId(com.mybatisflex.core.BaseMapper<?> mapper, List<Long> kbIds) {
+		if (kbIds == null || kbIds.isEmpty()) {
+			return Map.of();
+		}
+		List<com.mybatisflex.core.row.Row> rows = mapper.selectRowsByQuery(
+			QueryWrapper.create()
+				.select(new com.mybatisflex.core.query.QueryColumn("knowledge_id"),
+					com.mybatisflex.core.query.QueryMethods.count().as("cnt"))
+				.in("knowledge_id", kbIds)
+				.groupBy("knowledge_id"));
+		Map<Long, Integer> counts = new HashMap<>(rows.size() * 2);
+		for (com.mybatisflex.core.row.Row row : rows) {
+			Object idObj = row.getIgnoreCase("knowledge_id");
+			Object cntObj = row.getIgnoreCase("cnt");
+			if (idObj instanceof Number idNum && cntObj instanceof Number cntNum) {
+				counts.put(idNum.longValue(), cntNum.intValue());
+			}
+		}
+		return counts;
 	}
 
 	public AiKnowledge detail(Long id) {
@@ -566,7 +603,7 @@ public class AiKnowledgeBizService {
 		moduleService.requireEnabled();
 		require(knowledgeId);
 		return assetMapper.selectListByQuery(
-			QueryWrapper.create().eq("knowledge_id", knowledgeId).orderBy("id", false));
+			QueryWrapper.create().select(ASSET_LIST_COLUMNS).eq("knowledge_id", knowledgeId).orderBy("id", false));
 	}
 
 	public List<AiKnowledgeAsset> removeAssets(List<Long> ids) {

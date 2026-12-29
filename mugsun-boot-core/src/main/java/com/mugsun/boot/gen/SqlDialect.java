@@ -128,13 +128,28 @@ public enum SqlDialect {
 
 	/** 单行限制子句：PG/MySQL {@code LIMIT 1}，Oracle/达梦 {@code FETCH FIRST 1 ROWS ONLY}，SQL Server {@code OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY} */
 	public String limitOne() {
+		return limit(1);
+	}
+
+	/** 行数上限子句（须位于 ORDER BY 之后以兼容 SQL Server）：PG/MySQL {@code LIMIT n}，Oracle/达梦 {@code FETCH FIRST n ROWS ONLY}，SQL Server {@code OFFSET 0 ROWS FETCH NEXT n ROWS ONLY} */
+	public String limit(int maxRows) {
+		int n = Math.max(1, maxRows);
 		if (oracleFamily()) {
-			return " FETCH FIRST 1 ROWS ONLY";
+			return " FETCH FIRST " + n + " ROWS ONLY";
 		}
 		if (sqlServerFamily()) {
-			return " OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY";
+			return " OFFSET 0 ROWS FETCH NEXT " + n + " ROWS ONLY";
 		}
-		return " LIMIT 1";
+		return " LIMIT " + n;
+	}
+
+	/** 截断文本摘要表达式（跨六方言）：Oracle/达梦用 {@code SUBSTR(col, 1, n)}，PG/MySQL/SQL Server 用 {@code LEFT(col, n)} */
+	public String left(String col, int maxChars) {
+		int n = Math.max(1, maxChars);
+		if (oracleFamily()) {
+			return "SUBSTR(" + col + ", 1, " + n + ")";
+		}
+		return "LEFT(" + col + ", " + n + ")";
 	}
 
 	/**
@@ -165,6 +180,22 @@ public enum SqlDialect {
 			return "CONVERT(VARCHAR(10), " + col + ", 23)";
 		}
 		return "TO_CHAR(" + col + ", 'YYYY-MM-DD')";
+	}
+
+	/**
+	 * 将时间/日期列表达式截断为纯日期值（避免在数据库内对万级明细逐行做 locale 字符串格式化，仅在 Java 格式化最终分组结果）：
+	 * PG/金仓/openGauss/SQL Server：{@code CAST(col AS DATE)}；
+	 * Oracle/达梦：{@code TRUNC(col)}；
+	 * MySQL：{@code DATE(col)}。
+	 */
+	public String truncateDate(String col) {
+		if (oracleFamily()) {
+			return "TRUNC(" + col + ")";
+		}
+		if (mysqlFamily()) {
+			return "DATE(" + col + ")";
+		}
+		return "CAST(" + col + " AS DATE)";
 	}
 
 	/** 雪花主键/Long 列类型 */

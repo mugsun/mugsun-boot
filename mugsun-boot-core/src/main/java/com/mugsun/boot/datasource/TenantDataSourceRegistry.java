@@ -32,7 +32,7 @@ public class TenantDataSourceRegistry {
 
 	private static final Logger log = LoggerFactory.getLogger(TenantDataSourceRegistry.class);
 	public static final String DEFAULT_KEY = "primary";
-	private static final String KEY_PREFIX = "tenant_";
+	public static final String KEY_PREFIX = "tenant_";
 	/** 隔离策略：独立库 */
 	public static final int ISOLATION_DATABASE = 1;
 	/** 隔离策略：独立 schema（同库） */

@@ -87,6 +87,9 @@ public class TrackStatsDayJob extends AbstractTrackRollupJob {
 	/** 每小时 tick：当日已追平则跳过（游标补扫保证正确性，频率仅是新鲜度问题） */
 	@Scheduled(fixedDelay = TrackConstants.STATS_DAY_TICK_MS)
 	public void tick() {
+		if (guard.isSchedulingDisabled()) {
+			return;
+		}
 		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		if (lastCaughtUpDay != null && !today.isAfter(lastCaughtUpDay)) {
 			return;

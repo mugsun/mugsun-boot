@@ -1,6 +1,8 @@
 package com.mugsun.boot.system.controller;
 
+import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.datasource.ReadOnly;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -57,6 +59,11 @@ public class SysNoticeController {
 
 	private static final Set<String> CATEGORIES = Set.of("notice", "announcement", "warning");
 
+	private static final String[] LIST_COLUMNS = {
+		"id", "tenant_id", "title", "category", "is_top", "release_time",
+		"all_visible", "view_uv", "view_pv", "create_time", "update_time"
+	};
+
 	private static final DateTimeFormatter RELEASE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
 	private static final Logger log = LoggerFactory.getLogger(SysNoticeController.class);
@@ -79,8 +86,9 @@ public class SysNoticeController {
 
 	// ============ 管理端 ============
 
-	/** 分页：置顶优先，再按时间倒序；可按标题、分类和发布时间筛选 */
+	/** 分页：置顶优先，再按时间倒序；可按标题、分类和发布时间筛选（列表剥离 content 大字段，深分页走两阶段延迟关联） */
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission(PERM_MANAGE)
 	public R<Page<SysNotice>> page(@RequestParam(defaultValue = "1") long pageNum,
 								   @RequestParam(defaultValue = "10") long pageSize,
@@ -88,49 +96,68 @@ public class SysNoticeController {
 								   @RequestParam(required = false) String category,
 								   @RequestParam(required = false) String beginTime,
 								   @RequestParam(required = false) String endTime) {
-		QueryWrapper query = QueryWrapper.create();
-		if (title != null && !title.isBlank()) {
-			query.like("title", PageBounds.escapeLike(title.trim()));
-		}
-		if (category != null && !category.isBlank()) {
-			if (!CATEGORIES.contains(category)) {
-				throw new ServiceException("分类请选择通知、公告或预警");
-			}
-			query.eq("category", category);
+		if (category != null && !category.isBlank() && !CATEGORIES.contains(category)) {
+			throw new ServiceException("分类请选择通知、公告或预警");
 		}
 		LocalDateTime begin = parseReleaseTime(beginTime, "开始时间请使用 2026-10-05 09:00:00 这样的格式");
 		LocalDateTime end = parseReleaseTime(endTime, "结束时间请使用 2026-10-05 09:00:00 这样的格式");
 		if (begin != null && end != null && !end.isAfter(begin)) {
 			throw new ServiceException("结束时间要晚于开始时间。请重新选择后再查");
 		}
-		if (begin != null) {
-			query.ge("release_time", begin);
-		}
-		if (end != null) {
-			query.le("release_time", end);
-		}
+		java.util.function.Supplier<QueryWrapper> filterSupplier = () -> {
+			QueryWrapper q = QueryWrapper.create();
+			if (title != null && !title.isBlank()) {
+				q.like("title", PageBounds.escapeLike(title.trim()));
+			}
+			if (category != null && !category.isBlank()) {
+				q.eq("category", category);
+			}
+			if (begin != null) {
+				q.ge("release_time", begin);
+			}
+			if (end != null) {
+				q.le("release_time", end);
+			}
+			return q;
+		};
 		String filterKey = String.join("|",
 			title == null ? "" : title.trim(),
 			category == null ? "" : category,
 			beginTime == null ? "" : beginTime.trim(),
 			endTime == null ? "" : endTime.trim());
+		long safeNum = PageBounds.num(pageNum);
+		long safeSize = PageBounds.size(pageSize, 500);
 		// COUNT(*) 严禁带 ORDER BY（PostgreSQL/openGauss/金仓会报 GROUP BY 错误），计数完成后再附加排序
-		long total = com.mugsun.boot.common.web.HighVolumePageHelper.resolveTotalCount(
-			"sys_notice", TenantContext.current(), filterKey, () -> noticeMapper.selectCountByQuery(query));
-		query.orderBy("is_top", false).orderBy("id", false);
-		return R.data(noticeMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize, 500), total, query));
+		long total = HighVolumePageHelper.resolveTotalCount(
+			"sys_notice", TenantContext.current(), filterKey, () -> noticeMapper.selectCountByQuery(filterSupplier.get()));
+		if (total <= 0) {
+			return R.data(new Page<>(List.of(), safeNum, safeSize, 0));
+		}
+		if (!HighVolumePageHelper.shouldUseDeferredJoin(safeNum, safeSize)) {
+			QueryWrapper query = filterSupplier.get().select(LIST_COLUMNS).orderBy("is_top", false).orderBy("id", false);
+			return R.data(noticeMapper.paginate(PageBounds.num(safeNum), PageBounds.size(safeSize, 500), total, query));
+		}
+		QueryWrapper idQuery = filterSupplier.get().select("id").orderBy("is_top", false).orderBy("id", false);
+		Page<Long> idPage = noticeMapper.paginateAs(PageBounds.num(safeNum), PageBounds.size(safeSize, 500), total, idQuery, Long.class);
+		List<Long> ids = idPage == null || idPage.getRecords() == null ? List.of() : idPage.getRecords();
+		if (ids.isEmpty()) {
+			return R.data(new Page<>(List.of(), safeNum, safeSize, total));
+		}
+		List<SysNotice> rows = noticeMapper.selectListByQuery(QueryWrapper.create().select(LIST_COLUMNS).in("id", ids));
+		return R.data(HighVolumePageHelper.assembleDeferredPage(safeNum, safeSize, total, ids, rows, SysNotice::getId));
 	}
 
 	/** 置顶公告列表（非管理端用户同样按可见范围过滤，防定向公告标题经 top 旁路泄露） */
 	@GetMapping("/top")
 	public R<List<SysNotice>> top() {
-		QueryWrapper query = QueryWrapper.create().eq("is_top", 1).orderBy("id", false);
+		QueryWrapper query = QueryWrapper.create().select(LIST_COLUMNS).eq("is_top", 1).orderBy("id", false);
 		applyVisibleScope(query);
 		return R.data(noticeMapper.selectListByQuery(query));
 	}
 
 	/** 详情：附可见范围明细（回显穿梭框）；非管理端越范围访问按不存在处理（防遍历 id 读定向公告） */
 	@GetMapping("/detail")
+	@ReadOnly
 	public R<SysNotice> detail(@RequestParam Long id) {
 		SysNotice notice = noticeMapper.selectOneById(id);
 		if (notice == null || !visibleToMe(id)) {
@@ -268,12 +295,13 @@ public class SysNoticeController {
 
 	// ============ 用户端「我的通知」 ============
 
-	/** 我可见的通知分页：all_visible=1 或命中可见范围；管理员见全部；置顶优先 */
+	/** 我可见的通知分页：all_visible=1 或命中可见范围；管理员见全部；置顶优先（列表剥离 content 大字段） */
 	@GetMapping("/my/page")
+	@ReadOnly
 	public R<Page<SysNotice>> myPage(@RequestParam(defaultValue = "1") long pageNum,
 									 @RequestParam(defaultValue = "10") long pageSize,
 									 @RequestParam(required = false) String category) {
-		QueryWrapper query = QueryWrapper.create();
+		QueryWrapper query = QueryWrapper.create().select(LIST_COLUMNS);
 		if (category != null && !category.isBlank()) {
 			query.eq("category", category);
 		}

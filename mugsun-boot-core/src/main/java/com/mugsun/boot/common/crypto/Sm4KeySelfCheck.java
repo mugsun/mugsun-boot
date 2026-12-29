@@ -153,9 +153,11 @@ public class Sm4KeySelfCheck implements SmartInitializingSingleton {
 
 	private static boolean columnExists(Connection c, String table, String col) throws SQLException {
 		var md = c.getMetaData();
+		String catalog = safeCatalog(c);
+		String schema = safeSchema(c);
 		for (String t : new String[]{table, table.toUpperCase(Locale.ROOT)}) {
 			for (String k : new String[]{col, col.toUpperCase(Locale.ROOT)}) {
-				try (ResultSet rs = md.getColumns(c.getCatalog(), null, t, k)) {
+				try (ResultSet rs = md.getColumns(catalog, schema, t, k)) {
 					if (rs.next()) {
 						return true;
 					}
@@ -163,5 +165,22 @@ public class Sm4KeySelfCheck implements SmartInitializingSingleton {
 			}
 		}
 		return false;
+	}
+
+	private static String safeCatalog(Connection c) {
+		try {
+			return c.getCatalog();
+		} catch (SQLException | AbstractMethodError ignored) {
+			return null;
+		}
+	}
+
+	private static String safeSchema(Connection c) {
+		try {
+			String schema = c.getSchema();
+			return (schema == null || schema.isBlank()) ? null : schema;
+		} catch (SQLException | AbstractMethodError ignored) {
+			return null;
+		}
 	}
 }

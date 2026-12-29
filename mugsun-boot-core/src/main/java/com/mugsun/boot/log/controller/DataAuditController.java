@@ -1,6 +1,8 @@
 package com.mugsun.boot.log.controller;
 
+import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.datasource.ReadOnly;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -31,6 +33,9 @@ import java.util.Set;
 public class DataAuditController {
 
 	private static final Set<String> ACTIONS = Set.of("create", "update", "delete");
+	private static final String[] LIST_COLUMNS = {
+		"id", "biz_table", "biz_id", "operator", "action", "http_method", "request_path", "client_ip", "create_time"
+	};
 
 	private final SysDataAuditMapper auditMapper;
 	private final OrgDirectoryPort orgDirectory;
@@ -41,6 +46,7 @@ public class DataAuditController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission("sys:data-audit:list")
 	public R<Page<SysDataAudit>> page(@RequestParam(defaultValue = "1") long pageNum,
 									  @RequestParam(defaultValue = "10") long pageSize,
@@ -57,25 +63,31 @@ public class DataAuditController {
 		if (requestPath != null && requestPath.trim().length() > 255) {
 			throw new ServiceException("请求路径请控制在 255 字以内");
 		}
-		QueryWrapper query = QueryWrapper.create()
-			.select("id", "biz_table", "biz_id", "operator", "change_content", "action",
-				"http_method", "request_path", "client_ip", "create_time")
-			.orderBy("id", false);
-		if (bizTable != null && !bizTable.isBlank()) {
-			query.eq("biz_table", bizTable.trim());
-		}
-		if (action != null && !action.isBlank()) {
-			query.eq("action", action.trim());
-		}
-		if (requestPath != null && !requestPath.isBlank()) {
-			query.like("request_path", PageBounds.escapeLike(requestPath.trim()));
-		}
-		Page<SysDataAudit> page = auditMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), query);
+		String filterKey = String.join("|",
+			bizTable == null ? "" : bizTable.trim(),
+			action == null ? "" : action.trim(),
+			requestPath == null ? "" : requestPath.trim());
+		Page<SysDataAudit> page = HighVolumePageHelper.paginateByIdDesc(
+			auditMapper, "sys_data_audit", "ALL_PLATFORM", filterKey,
+			PageBounds.num(pageNum), PageBounds.size(pageSize), () -> {
+				QueryWrapper query = QueryWrapper.create();
+				if (bizTable != null && !bizTable.isBlank()) {
+					query.eq("biz_table", bizTable.trim());
+				}
+				if (action != null && !action.isBlank()) {
+					query.eq("action", action.trim());
+				}
+				if (requestPath != null && !requestPath.isBlank()) {
+					query.like("request_path", PageBounds.escapeLike(requestPath.trim()));
+				}
+				return query;
+			}, SysDataAudit::getId, LIST_COLUMNS);
 		enrichOperatorName(page.getRecords());
 		return R.data(page);
 	}
 
 	@GetMapping("/detail")
+	@ReadOnly
 	@SaCheckPermission("sys:data-audit:list")
 	public R<SysDataAudit> detail(@RequestParam(required = false) Long id) {
 		TenantContext.requirePlatformSuperAdmin();

@@ -34,6 +34,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class MugsunApplication {
 
 	public static void main(String[] args) {
+		// 默认关闭 Lettuce io_uring 原生探测，避免低内核/容器环境下刷屏 Unknown channel option IoUringChannelOption
+		if (System.getProperty("io.lettuce.core.iouring") == null) {
+			System.setProperty("io.lettuce.core.iouring", "false");
+		}
 		SpringApplication.run(MugsunApplication.class, args);
 	}
 }

@@ -7,6 +7,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.app.AppTodoReader;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.log.spi.WorkbenchLogPort;
@@ -76,6 +77,7 @@ public class WorkbenchController {
 
 	/** 概览：统计卡计数 + 图表聚合数据 + 近 7 日活跃趋势 + 个人登录/操作动态（按当前租户隔离；超管「查看全部」视图才给全平台口径） */
 	@GetMapping("/overview")
+	@ReadOnly
 	public R<Map<String, Object>> overview() {
 		boolean isSuperAdmin = com.mugsun.boot.tenant.TenantContext.isPlatformSuperAdmin();
 		String tenant = com.mugsun.boot.tenant.TenantContext.current();

@@ -26,7 +26,7 @@ public class DataScopeAspect {
 		this.lookupPort = lookupPort;
 	}
 
-	@Around("@annotation(com.mugsun.boot.datascope.DataScope)")
+	@Around("within(com.mugsun..*) && @annotation(com.mugsun.boot.datascope.DataScope)")
 	public Object around(ProceedingJoinPoint joinPoint) throws Throwable {
 		DataScopeContext.Ctx prev = DataScopeContext.current();
 		// 解析走旁路：不被外层激活或本身受控表误伤

@@ -1,5 +1,7 @@
 package com.mugsun.boot.datasource;
 
+import com.mybatisflex.core.datasource.DataSourceKey;
+
 import java.util.function.Supplier;
 
 /**
@@ -13,12 +15,29 @@ public final class ReadOnlyContext {
 	private ReadOnlyContext() {
 	}
 
-	/** 在当前作用域内强制走主库（忽略内部嵌套的 {@link ReadOnly} 路由） */
+	/**
+	 * 在当前作用域内强制走主库（忽略内部嵌套的 {@link ReadOnly} 路由）。
+	 * 若调用点已处于 {@link ReadOnly} 副本上下文中，会显式将 {@link DataSourceKey} 栈顶切回主库并在
+	 * {@code finally} 精确弹栈恢复副本键，同时保护 {@code tenant_*} 租户独立库路由键不被误切或误清。
+	 */
 	public static <T> T forcePrimary(Supplier<T> action) {
 		FORCE_PRIMARY_DEPTH.set(FORCE_PRIMARY_DEPTH.get() + 1);
+		boolean switchedToPrimary = false;
+		if (isReadOnlyActive()) {
+			String currentKey = DataSourceKey.get();
+			if (currentKey != null && !currentKey.isBlank()
+				&& !TenantDataSourceRegistry.DEFAULT_KEY.equals(currentKey)
+				&& !currentKey.startsWith(TenantDataSourceRegistry.KEY_PREFIX)) {
+				DataSourceKey.use(TenantDataSourceRegistry.DEFAULT_KEY);
+				switchedToPrimary = true;
+			}
+		}
 		try {
 			return action.get();
 		} finally {
+			if (switchedToPrimary) {
+				DataSourceKey.clear();
+			}
 			int next = FORCE_PRIMARY_DEPTH.get() - 1;
 			if (next <= 0) {
 				FORCE_PRIMARY_DEPTH.remove();

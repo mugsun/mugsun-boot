@@ -1,6 +1,7 @@
 package com.mugsun.boot.oauth;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
 import com.mugsun.boot.oauth.entity.SysOauthClient;
 import com.mugsun.boot.oauth.entity.SysOauthLog;
@@ -37,29 +38,39 @@ public class OAuthLogController {
 									 @RequestParam(required = false) String clientId) {
 		long num = PageBounds.num(pageNum);
 		long size = PageBounds.size(pageSize);
-		QueryWrapper query = QueryWrapper.create().orderBy("id", false);
-		if (status != null) {
-			query.and("status = ?", status);
-		}
-		if (!TenantContext.isPlatformSuperAdmin()) {
+		boolean superAdmin = TenantContext.isPlatformSuperAdmin();
+		final List<String> scopedClients;
+		final String trimmedClient = (clientId == null || clientId.isBlank()) ? null : clientId.trim();
+		if (!superAdmin) {
 			List<String> tenantClients = clientMapper.selectListByQuery(QueryWrapper.create().select("client_id"))
 				.stream().map(SysOauthClient::getClientId).filter(id -> id != null && !id.isBlank()).toList();
 			if (tenantClients.isEmpty()) {
 				return R.data(new Page<>(List.of(), num, size, 0));
 			}
-			if (clientId != null && !clientId.isBlank()) {
-				if (!tenantClients.contains(clientId.trim())) {
-					return R.data(new Page<>(List.of(), num, size, 0));
-				}
-				query.and("client_id = ?", clientId.trim());
-			} else {
-				query.in("client_id", tenantClients);
+			if (trimmedClient != null && !tenantClients.contains(trimmedClient)) {
+				return R.data(new Page<>(List.of(), num, size, 0));
 			}
-		} else if (clientId != null && !clientId.isBlank()) {
-			query.and("client_id = ?", clientId.trim());
+			scopedClients = tenantClients;
+		} else {
+			scopedClients = null;
 		}
-		Page<SysOauthLog> page = TenantContext.ignore(() ->
-			logMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), query));
+		String tenantKey = superAdmin ? "ALL_PLATFORM" : TenantContext.current();
+		String filterKey = String.join("|",
+			status == null ? "" : String.valueOf(status),
+			trimmedClient == null ? "" : trimmedClient);
+		Page<SysOauthLog> page = TenantContext.ignore(() -> HighVolumePageHelper.paginateByIdDesc(
+			logMapper, "sys_oauth_log", tenantKey, filterKey, num, size, () -> {
+				QueryWrapper query = QueryWrapper.create();
+				if (status != null) {
+					query.and("status = ?", status);
+				}
+				if (trimmedClient != null) {
+					query.and("client_id = ?", trimmedClient);
+				} else if (scopedClients != null) {
+					query.in("client_id", scopedClients);
+				}
+				return query;
+			}, SysOauthLog::getId));
 		return R.data(page);
 	}
 }

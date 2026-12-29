@@ -6,6 +6,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import tools.jackson.databind.JsonNode;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.log.OperationLog;
 import com.mugsun.boot.monitor.OperatorNameLookup;
 import com.mugsun.boot.monitor.entity.SysErrorLog;
@@ -34,6 +35,12 @@ import com.mugsun.boot.common.web.PageBounds;
 @SaCheckLogin
 public class ErrorLogController {
 
+	private static final String[] LIST_COLUMNS = {
+		"id", "trace_id", "request_uri", "request_method", "operator", "tenant_id",
+		"exception_class", "message", "location_class", "location_file", "location_method", "location_line",
+		"status", "handle_user", "handle_note", "handle_time", "create_time"
+	};
+
 	private final SysErrorLogMapper errorLogMapper;
 	private final OperatorNameLookup operatorNameLookup;
 
@@ -43,6 +50,7 @@ public class ErrorLogController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@SaCheckPermission(MonitorConstants.PERM_ERROR_LOG_LIST)
 	public R<Page<SysErrorLog>> page(@RequestParam(defaultValue = "1") long pageNum,
 									 @RequestParam(defaultValue = "10") long pageSize,
@@ -62,12 +70,13 @@ public class ErrorLogController {
 					query.and("trace_id = ?", traceId.trim());
 				}
 				return query;
-			}, SysErrorLog::getId);
+			}, SysErrorLog::getId, LIST_COLUMNS);
 		fillOperatorName(page.getRecords());
 		return R.data(page);
 	}
 
 	@GetMapping("/detail")
+	@ReadOnly
 	@SaCheckPermission(MonitorConstants.PERM_ERROR_LOG_LIST)
 	public R<SysErrorLog> detail(@RequestParam Long id) {
 		SysErrorLog row = errorLogMapper.selectOneById(id);

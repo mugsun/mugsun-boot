@@ -5,6 +5,7 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysReport;
 import com.mugsun.boot.system.mapper.SysReportMapper;
 import com.mugsun.boot.system.spi.ReportDatasetMeta;
@@ -66,9 +67,12 @@ public class SysReportController {
 	}
 
 	@GetMapping("/list")
+	@ReadOnly
 	@SaCheckPermission(value = {"sys:report:list", "sys:report:save"}, mode = SaMode.OR)
 	public R<List<SysReport>> list(@RequestParam(required = false) String name) {
-		QueryWrapper query = QueryWrapper.create().orderBy("id", false).limit(500);
+		QueryWrapper query = QueryWrapper.create()
+			.select("id", "report_name", "report_key", "chart_type", "remark", "create_time", "update_time")
+			.orderBy("id", false).limit(500);
 		if (name != null && !name.isBlank()) {
 			query.like("report_name", PageBounds.escapeLike(name.trim()));
 		}
@@ -144,6 +148,7 @@ public class SysReportController {
 
 	/** 报表预览：按报表定义的主数据集执行无状态聚合（支持关键字与条数过滤） */
 	@GetMapping("/preview")
+	@ReadOnly
 	@SaCheckPermission(value = {"sys:report:list", "sys:report:save"}, mode = SaMode.OR)
 	public R<List<Map<String, Object>>> preview(@RequestParam Long id,
 												@RequestParam(required = false) String keyword,
@@ -154,6 +159,7 @@ public class SysReportController {
 
 	/** 数据集预览：按内置数据集 key 执行聚合（多图表仪表盘按图逐个取数） */
 	@GetMapping("/preview-dataset")
+	@ReadOnly
 	@SaCheckPermission(value = {"sys:report:list", "sys:report:save"}, mode = SaMode.OR)
 	public R<List<Map<String, Object>>> previewDataset(@RequestParam String key,
 													   @RequestParam(required = false) String keyword,

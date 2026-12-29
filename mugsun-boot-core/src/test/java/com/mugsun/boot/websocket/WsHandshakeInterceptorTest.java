@@ -12,6 +12,7 @@ import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.web.socket.WebSocketHandler;
@@ -21,8 +22,11 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -80,6 +84,7 @@ class WsHandshakeInterceptorTest {
 		assertThat(attrs.get(WsConstants.ATTR_TENANT_ID)).isEqualTo("000000");
 		// 属性放真实 access（按端踢线/登出断连仍按 token 匹配），不再是 URL 里的长效令牌
 		assertThat(attrs.get(WsConstants.ATTR_TOKEN_VALUE)).isEqualTo("access-xyz");
+		verify(response, never()).setStatusCode(any());
 	}
 
 	@Test
@@ -93,6 +98,7 @@ class WsHandshakeInterceptorTest {
 
 		assertThat(ok).isFalse();
 		assertThat(attrs).isEmpty();
+		verify(response).setStatusCode(HttpStatus.UNAUTHORIZED);
 	}
 
 	@Test
@@ -101,6 +107,7 @@ class WsHandshakeInterceptorTest {
 		boolean ok = interceptor.beforeHandshake(requestWithQuery("ticket=used-ticket"), response, handler,
 			new HashMap<>());
 		assertThat(ok).isFalse();
+		verify(response).setStatusCode(HttpStatus.UNAUTHORIZED);
 	}
 
 	@Test
@@ -111,6 +118,7 @@ class WsHandshakeInterceptorTest {
 		boolean ok = interceptor.beforeHandshake(requestWithQuery("ticket=good-ticket"), response, handler,
 			new HashMap<>());
 		assertThat(ok).isFalse();
+		verify(response).setStatusCode(HttpStatus.UNAUTHORIZED);
 	}
 
 	@Test
@@ -122,5 +130,6 @@ class WsHandshakeInterceptorTest {
 		boolean ok = interceptor.beforeHandshake(requestWithQuery("ticket=good-ticket"), response, handler,
 			new HashMap<>());
 		assertThat(ok).isFalse();
+		verify(response).setStatusCode(HttpStatus.FORBIDDEN);
 	}
 }

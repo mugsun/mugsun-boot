@@ -67,6 +67,9 @@ public class TrackPartitionJob {
 	/** 每小时 tick：每日一轮维护（预建幂等，清理按到期线）；MySQL 非分区模式直接跳过 */
 	@Scheduled(fixedDelay = TrackConstants.PARTITION_TICK_MS)
 	public void tick() {
+		if (guard.isSchedulingDisabled()) {
+			return;
+		}
 		if (!TrackSchemaAdapter.supportsPartitionDdl(dataSource)) {
 			return;
 		}

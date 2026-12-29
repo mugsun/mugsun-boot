@@ -4,6 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysDept;
 import com.mugsun.boot.system.entity.SysUser;
 import com.mugsun.boot.system.mapper.SysDeptMapper;
@@ -45,6 +46,7 @@ public class SysDeptController {
 
 	@SaCheckPermission(value = {"sys:dept:save", "sys:dept:remove"}, mode = SaMode.OR)
 	@GetMapping("/tree")
+	@ReadOnly
 	public R<List<SysDept>> tree(@RequestParam(required = false) String deptName,
 								 @RequestParam(required = false) String fullName) {
 		List<SysDept> all = deptMapper.selectListByQuery(QueryWrapper.create().orderBy("sort", true));

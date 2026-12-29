@@ -1,5 +1,6 @@
 package com.mugsun.boot.system.service;
 
+import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.DataScopeConstants;
 import com.mugsun.boot.datascope.spi.DataScopeLookupPort;
 import com.mugsun.boot.datascope.spi.DataScopeRule;
@@ -57,6 +58,12 @@ public class LocalDataScopeLookupPort implements DataScopeLookupPort {
 	public UserDataScope resolveUserScope(Long userId) {
 		if (userId == null) {
 			return new UserDataScope(null, null, Set.of(), List.of(), List.of(), List.of());
+		}
+		// 平台超管切入客户租户运维时，其 000000 租户角色不可见于目标租户库；仅当查询本人且通过超管会话鉴权时授予本租户全量数据范围
+		if (TenantContext.isPlatformSuperAdmin()
+			&& StpUtil.isLogin()
+			&& String.valueOf(userId).equals(StpUtil.getLoginIdAsString())) {
+			return new UserDataScope(userId, null, Set.of(DataScopeConstants.ALL), List.of(), List.of(), List.of());
 		}
 		SysUser user = userMapper.selectOneById(userId);
 		Long deptId = user == null ? null : user.getDeptId();

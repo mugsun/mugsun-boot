@@ -1,6 +1,7 @@
 package com.mugsun.boot.log.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
+import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.log.entity.SysOperLog;
 import com.mugsun.boot.log.mapper.SysOperLogMapper;
 import com.mugsun.core.tool.api.R;
@@ -17,6 +18,11 @@ import com.mugsun.boot.common.web.PageBounds;
 @SaCheckLogin
 public class SysOperLogController {
 
+	private static final String[] LIST_COLUMNS = {
+		"id", "title", "method", "request_method", "request_uri",
+		"operator", "ip", "duration", "status", "create_time", "tenant_id", "record_hash"
+	};
+
 	private final SysOperLogMapper operLogMapper;
 	private final com.mugsun.boot.log.OperationLogService operationLogService;
 	private final com.mugsun.boot.system.spi.OrgDirectoryPort orgDirectory;
@@ -30,6 +36,7 @@ public class SysOperLogController {
 	}
 
 	@GetMapping("/page")
+	@ReadOnly
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:oper-log:list")
 	public R<Page<SysOperLog>> page(@RequestParam(defaultValue = "1") long pageNum,
 									@RequestParam(defaultValue = "10") long pageSize,
@@ -78,7 +85,7 @@ public class SysOperLogController {
 					q.le("create_time", end);
 				}
 				return q;
-			}, SysOperLog::getId);
+			}, SysOperLog::getId, LIST_COLUMNS);
 		enrichOperatorName(page.getRecords());
 		return R.data(page);
 	}
@@ -116,6 +123,7 @@ public class SysOperLogController {
 	}
 
 	@GetMapping("/detail")
+	@ReadOnly
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:oper-log:list")
 	public R<SysOperLog> detail(@RequestParam Long id) {
 		SysOperLog row = operLogMapper.selectOneById(id);

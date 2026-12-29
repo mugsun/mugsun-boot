@@ -1,6 +1,8 @@
 package com.mugsun.boot.ai.service;
 
+import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.datasource.ReadOnly;
 
 import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.ai.AiConstants;
@@ -45,6 +47,15 @@ public class AiAppBizService {
 
 	private static final Set<String> APP_TYPES = Set.of("workflow", "text", "chat", "chatflow");
 	private static final String TYPE_HINT = "类型请选择工作流、文本生成、对话助手或对话流程";
+	private static final String[] APP_LIST_COLUMNS = {
+		"id", "tenant_id", "icon", "name", "description", "app_type", "model_id",
+		"opening_remark", "preset_questions", "share_token", "share_status", "status", "version",
+		"create_time", "update_time"
+	};
+	private static final String[] RUN_LIST_COLUMNS = {
+		"id", "app_id", "tenant_id", "user_id", "trace_id", "status",
+		"error_code", "error_msg", "duration_ms", "total_tokens", "create_time", "update_time"
+	};
 
 	public Page<AiApp> page(long pageNum, long pageSize, String name, String appType) {
 		moduleService.requireEnabled();
@@ -54,7 +65,7 @@ public class AiAppBizService {
 		if (pageSize < 1 || pageSize > 100) {
 			throw new ServiceException("每页条数请在 1 到 100 之间");
 		}
-		QueryWrapper q = QueryWrapper.create().orderBy("id", false);
+		QueryWrapper q = QueryWrapper.create().select(APP_LIST_COLUMNS).orderBy("id", false);
 		if (name != null && !name.isBlank()) {
 			q.like("name", AiIds.escapeLike(name.trim()));
 		}
@@ -255,13 +266,19 @@ public class AiAppBizService {
 		return app;
 	}
 
+	@ReadOnly
 	public Page<AiAppRun> runPage(long pageNum, long pageSize, Long appId) {
 		moduleService.requireEnabled();
-		QueryWrapper q = QueryWrapper.create().orderBy("id", false);
-		if (appId != null) {
-			q.eq("app_id", appId);
-		}
-		return runMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), q);
+		String filterKey = appId == null ? "" : String.valueOf(appId);
+		return HighVolumePageHelper.paginateByIdDesc(
+			runMapper, "ai_app_run", TenantContext.current(), filterKey,
+			PageBounds.num(pageNum), PageBounds.size(pageSize), () -> {
+				QueryWrapper q = QueryWrapper.create();
+				if (appId != null) {
+					q.eq("app_id", appId);
+				}
+				return q;
+			}, AiAppRun::getId, RUN_LIST_COLUMNS);
 	}
 
 	public Map<String, Object> runDetail(Long runId) {

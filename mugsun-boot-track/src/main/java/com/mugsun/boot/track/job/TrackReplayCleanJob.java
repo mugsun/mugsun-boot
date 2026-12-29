@@ -70,6 +70,9 @@ public class TrackReplayCleanJob {
 	/** 每小时 tick：每日一轮清理（到期判定按行级保留期，幂等） */
 	@Scheduled(fixedDelay = TrackConstants.REPLAY_CLEAN_TICK_MS)
 	public void tick() {
+		if (guard.isSchedulingDisabled()) {
+			return;
+		}
 		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		if (lastCleanDay != null && !today.isAfter(lastCleanDay)) {
 			return;

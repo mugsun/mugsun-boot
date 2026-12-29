@@ -49,6 +49,9 @@ spring:
       password: ${MUGSUN_REDIS_PASSWORD:}
       database: 3
       timeout: 3000ms
+      # 本仓不使用 Spring Data Redis Repository，关闭自动扫描省去 600+ 类冷启扫描
+      repositories:
+        enabled: false
   mail:
     host: smtp.example.com
     port: 465

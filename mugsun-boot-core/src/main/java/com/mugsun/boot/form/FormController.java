@@ -58,7 +58,9 @@ public class FormController {
 		if (status != null && status != 0 && status != 1) {
 			throw new ServiceException("状态请选择启用或停用");
 		}
-		QueryWrapper query = QueryWrapper.create().orderBy("id", false);
+		QueryWrapper query = QueryWrapper.create()
+			.select("id", "tenant_id", "name", "form_key", "status", "remark", "create_time", "update_time")
+			.orderBy("id", false);
 		if (name != null && !name.isBlank()) {
 			query.like("name", PageBounds.escapeLike(name.trim()));
 		}

@@ -1,5 +1,6 @@
 package com.mugsun.boot.ratelimit.service;
 
+import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
 
 import com.mugsun.boot.ratelimit.entity.SysRateLimit;
@@ -61,17 +62,25 @@ public class RateLimitLogService {
 
 	/** 分页查询限流触发日志 */
 	public Page<SysRateLimitLog> page(long pageNum, long pageSize, String ruleCode, String requestPath, String clientIp) {
-		QueryWrapper q = QueryWrapper.create().orderBy("id", false);
-		if (ruleCode != null && !ruleCode.isBlank()) {
-			q.like("rule_code", PageBounds.escapeLike(ruleCode.trim()));
-		}
-		if (requestPath != null && !requestPath.isBlank()) {
-			q.like("request_path", PageBounds.escapeLike(requestPath.trim()));
-		}
-		if (clientIp != null && !clientIp.isBlank()) {
-			q.like("client_ip", PageBounds.escapeLike(clientIp.trim()));
-		}
-		return TenantContext.ignore(() -> logMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), q));
+		String filterKey = String.join("|",
+			ruleCode == null ? "" : ruleCode.trim(),
+			requestPath == null ? "" : requestPath.trim(),
+			clientIp == null ? "" : clientIp.trim());
+		return TenantContext.ignore(() -> HighVolumePageHelper.paginateByIdDesc(
+			logMapper, "sys_rate_limit_log", "ALL_PLATFORM", filterKey,
+			PageBounds.num(pageNum), PageBounds.size(pageSize), () -> {
+				QueryWrapper q = QueryWrapper.create();
+				if (ruleCode != null && !ruleCode.isBlank()) {
+					q.like("rule_code", PageBounds.escapeLike(ruleCode.trim()));
+				}
+				if (requestPath != null && !requestPath.isBlank()) {
+					q.like("request_path", PageBounds.escapeLike(requestPath.trim()));
+				}
+				if (clientIp != null && !clientIp.isBlank()) {
+					q.like("client_ip", PageBounds.escapeLike(clientIp.trim()));
+				}
+				return q;
+			}, SysRateLimitLog::getId));
 	}
 
 	/** 清空全部限流触发日志 */

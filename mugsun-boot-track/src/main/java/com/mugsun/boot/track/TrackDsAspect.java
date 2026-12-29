@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 @Order(0)
 public class TrackDsAspect {
 
-	@Around("@within(com.mugsun.boot.track.TrackDS) || @annotation(com.mugsun.boot.track.TrackDS)")
+	@Around("within(com.mugsun..*) && (@within(com.mugsun.boot.track.TrackDS) || @annotation(com.mugsun.boot.track.TrackDS))")
 	public Object route(ProceedingJoinPoint pjp) throws Throwable {
 		DataSourceKey.use(TrackConstants.DS_KEY);
 		try {

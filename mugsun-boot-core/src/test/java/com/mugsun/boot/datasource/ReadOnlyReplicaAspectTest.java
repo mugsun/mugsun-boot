@@ -8,6 +8,7 @@ import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.sql.DataSource;
@@ -52,6 +53,77 @@ class ReadOnlyReplicaAspectTest {
 	static class ClassAnnotatedService {
 		public String queryClassLevel() {
 			return "ok";
+		}
+
+		@Transactional
+		public String writeInsideReadOnlyClass() {
+			return "write";
+		}
+	}
+
+	static class TransactionalConflictService {
+		@ReadOnly
+		@Transactional
+		public String readOnlyWithWriteTx() {
+			return "write";
+		}
+
+		@ReadOnly
+		@Transactional(readOnly = true)
+		public String readOnlyWithReadOnlyTx() {
+			return "read";
+		}
+	}
+
+	@Transactional
+	static class ClassWritableTxService {
+		@ReadOnly
+		public String readInsideClassWriteTx() {
+			return "write";
+		}
+
+		@ReadOnly
+		@Transactional(readOnly = true)
+		public String readOverrideWithReadOnlyTx() {
+			return "read";
+		}
+	}
+
+	@Transactional(readOnly = true)
+	static class ClassReadOnlyTxService {
+		@ReadOnly
+		public String readInsideClassReadOnlyTx() {
+			return "read";
+		}
+	}
+
+	@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+	@interface ExtraTxMarker {
+	}
+
+	static class ExtraTxMethodService {
+		@ExtraTxMarker
+		public String writeMethod() {
+			return "write";
+		}
+	}
+
+	@ExtraTxMarker
+	static class ExtraTxClassService {
+		public String writeClass() {
+			return "write";
+		}
+	}
+
+	interface PlainQueryApi {
+		String query();
+	}
+
+	static class AnalyticsQueryImpl implements PlainQueryApi {
+		@Override
+		@ReadOnly(replica = "analytics")
+		public String query() {
+			return "analytics";
 		}
 	}
 
@@ -296,5 +368,251 @@ class ReadOnlyReplicaAspectTest {
 		});
 		assertThat(forcedKey.get()).isNull();
 		assertThat(ReadOnlyContext.isPrimaryForced()).isFalse();
+	}
+
+	@Test
+	@DisplayName("RW-V1: @ReadOnly 内嵌套 forcePrimary() 真实切回 primary，退出后精确恢复副本键，且不误清 tenant_* 租户库键")
+	void nestedForcePrimaryInsideReadOnlySwitchesToPrimaryAndRestoresReplicaWithoutClobberingTenantKey() throws Throwable {
+		FlexDataSource flex = flexWithReplicas("replica1", "tenant_acme");
+		ReadReplicaProperties props = new ReadReplicaProperties();
+		props.setEnabled(true);
+		props.setKeys(List.of("replica1"));
+		ReadOnlyReplicaAspect aspect = new ReadOnlyReplicaAspect(flex, props, null);
+
+		AtomicReference<String> beforeForce = new AtomicReference<>();
+		AtomicReference<String> insideForce = new AtomicReference<>();
+		AtomicReference<String> insideNestedForce = new AtomicReference<>();
+		AtomicReference<String> insideNestedReadOnly = new AtomicReference<>();
+		AtomicReference<String> afterForce = new AtomicReference<>();
+		AtomicReference<String> insideTenantForce = new AtomicReference<>();
+		AtomicReference<String> afterTenantForce = new AtomicReference<>();
+
+		aspect.route(joinPoint("queryDefault", () -> {
+			beforeForce.set(DataSourceKey.get());
+			ReadOnlyContext.forcePrimary(() -> {
+				insideForce.set(DataSourceKey.get());
+				// 二次嵌套 forcePrimary 不应多弹栈
+				ReadOnlyContext.forcePrimary(() -> insideNestedForce.set(DataSourceKey.get()));
+				// forcePrimary 内再进入 @ReadOnly 仍保持 primary
+				try {
+					aspect.route(joinPoint("queryDefault", () -> insideNestedReadOnly.set(DataSourceKey.get())));
+				} catch (Throwable e) {
+					throw new RuntimeException(e);
+				}
+			});
+			afterForce.set(DataSourceKey.get());
+
+			// 若内层已切租户独立库 tenant_acme，forcePrimary 绝不可误切或误清 tenant_acme
+			DataSourceKey.use("tenant_acme");
+			try {
+				ReadOnlyContext.forcePrimary(() -> insideTenantForce.set(DataSourceKey.get()));
+				afterTenantForce.set(DataSourceKey.get());
+			} finally {
+				DataSourceKey.clear();
+			}
+		}));
+
+		assertThat(beforeForce.get()).isEqualTo("replica1");
+		assertThat(insideForce.get()).isEqualTo(TenantDataSourceRegistry.DEFAULT_KEY);
+		assertThat(insideNestedForce.get()).isEqualTo(TenantDataSourceRegistry.DEFAULT_KEY);
+		assertThat(insideNestedReadOnly.get()).isEqualTo(TenantDataSourceRegistry.DEFAULT_KEY);
+		assertThat(afterForce.get()).isEqualTo("replica1");
+		assertThat(insideTenantForce.get()).isEqualTo("tenant_acme");
+		assertThat(afterTenantForce.get()).isEqualTo("tenant_acme");
+		assertThat(DataSourceKey.get()).isNull();
+		assertThat(ReadOnlyContext.isReadOnlyActive()).isFalse();
+		assertThat(ReadOnlyContext.isPrimaryForced()).isFalse();
+	}
+
+	@Test
+	@DisplayName("RW-V2: 切面先于 @Transactional 运行时，方法或类上非只读 @Transactional 绝不落从库；@Transactional(readOnly=true) 允许落从库")
+	void writableTransactionalAnnotationNeverRoutesToReplicaEvenBeforeTxStarts() throws Throwable {
+		FlexDataSource flex = flexWithReplicas("replica1", "analytics");
+		ReadReplicaProperties props = new ReadReplicaProperties();
+		props.setEnabled(true);
+		props.setKeys(List.of("replica1"));
+		ReadOnlyReplicaAspect aspect = new ReadOnlyReplicaAspect(flex, props, null);
+
+		// 此时 TransactionSynchronizationManager.isActualTransactionActive() == false（模拟 @Order(1) 切面早于 TransactionInterceptor）
+		assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+
+		// 1) 同一方法 @ReadOnly + @Transactional(readOnly=false 默认) -> 绝不落从库
+		AtomicReference<String> seen1 = new AtomicReference<>();
+		aspect.route(joinPointFor(new TransactionalConflictService(), "readOnlyWithWriteTx",
+			() -> seen1.set(DataSourceKey.get())));
+		assertThat(seen1.get()).as("同方法非只读 @Transactional 必须保持主库").isNull();
+
+		// 2) 类级 @ReadOnly + 方法级 @Transactional -> 绝不落从库
+		AtomicReference<String> seen2 = new AtomicReference<>();
+		aspect.route(joinPointFor(new ClassAnnotatedService(), "writeInsideReadOnlyClass",
+			() -> seen2.set(DataSourceKey.get())));
+		assertThat(seen2.get()).as("类级 @ReadOnly 下的写事务方法必须保持主库").isNull();
+
+		// 3) 类级 @Transactional + 方法级 @ReadOnly（未声明 readOnly=true）-> 绝不落从库
+		AtomicReference<String> seen3 = new AtomicReference<>();
+		aspect.route(joinPointFor(new ClassWritableTxService(), "readInsideClassWriteTx",
+			() -> seen3.set(DataSourceKey.get())));
+		assertThat(seen3.get()).as("类级可写 @Transactional 下的方法必须保持主库").isNull();
+
+		// 4) 同方法 @ReadOnly + @Transactional(readOnly=true) -> 正常落从库
+		AtomicReference<String> seen4 = new AtomicReference<>();
+		aspect.route(joinPointFor(new TransactionalConflictService(), "readOnlyWithReadOnlyTx",
+			() -> seen4.set(DataSourceKey.get())));
+		assertThat(seen4.get()).as("显式 @Transactional(readOnly=true) 允许落从库").isEqualTo("replica1");
+
+		// 5) 类级可写 @Transactional 但方法显式覆盖 @Transactional(readOnly=true) -> 正常落从库
+		AtomicReference<String> seen5 = new AtomicReference<>();
+		aspect.route(joinPointFor(new ClassWritableTxService(), "readOverrideWithReadOnlyTx",
+			() -> seen5.set(DataSourceKey.get())));
+		assertThat(seen5.get()).as("方法显式覆盖 @Transactional(readOnly=true) 允许落从库").isEqualTo("replica1");
+	}
+
+	@Test
+	@DisplayName("P1-RW-1: 从库连接瞬断/停机时立即摘除副本并单次无感降级重试主库（0 报错），业务异常绝不误重试")
+	void replicaConnectionFailureMarksUnhealthyAndRetriesOnceOnPrimary() throws Throwable {
+		FlexDataSource flex = flexWithReplicas("replica1");
+		ReadReplicaProperties props = new ReadReplicaProperties();
+		props.setEnabled(true);
+		props.setKeys(List.of("replica1"));
+		props.setHealthCheckEnabled(true);
+		props.setHealthFailureThreshold(2);
+
+		ReadReplicaHealthTracker tracker = new ReadReplicaHealthTracker(flex, props, null);
+		ReadOnlyReplicaAspect aspect = new ReadOnlyReplicaAspect(flex, props, null, tracker);
+
+		// 模拟从库突然停机（PostgreSQL 57P01 / Hikari SQLTransientConnectionException）
+		java.util.List<String> attemptedKeys = new java.util.ArrayList<>();
+		ProceedingJoinPoint pjp = mock(ProceedingJoinPoint.class);
+		MethodSignature sig = mock(MethodSignature.class);
+		when(sig.getMethod()).thenReturn(SampleService.class.getMethod("queryDefault"));
+		when(pjp.getSignature()).thenReturn(sig);
+		when(pjp.getTarget()).thenReturn(new SampleService());
+		when(pjp.proceed()).thenAnswer(inv -> {
+			String key = DataSourceKey.get();
+			attemptedKeys.add(key);
+			if ("replica1".equals(key)) {
+				throw new RuntimeException("wrapped", new java.sql.SQLTransientConnectionException("HikariPool timed out", "08006"));
+			}
+			return "primary-ok";
+		});
+
+		Object ret = aspect.route(pjp);
+		assertThat(ret).isEqualTo("primary-ok");
+		assertThat(attemptedKeys).containsExactly("replica1", TenantDataSourceRegistry.DEFAULT_KEY);
+		assertThat(tracker.isHealthy("replica1")).isFalse();
+		assertThat(DataSourceKey.get()).isNull();
+		assertThat(ReadOnlyContext.isReadOnlyActive()).isFalse();
+		assertThat(ReadOnlyContext.isPrimaryForced()).isFalse();
+
+		// 业务异常（非连接故障）不得触发降级重试，也不得误摘除健康副本
+		ReadReplicaHealthTracker tracker2 = new ReadReplicaHealthTracker(flex, props, null);
+		ReadOnlyReplicaAspect aspect2 = new ReadOnlyReplicaAspect(flex, props, null, tracker2);
+		java.util.concurrent.atomic.AtomicInteger bizCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+		assertThatThrownBy(() -> aspect2.route(joinPoint("queryDefault", () -> {
+			bizCalls.incrementAndGet();
+			throw new IllegalStateException("business-error");
+		}))).isInstanceOf(IllegalStateException.class);
+		assertThat(bizCalls.get()).isEqualTo(1);
+		assertThat(tracker2.isHealthy("replica1")).isTrue();
+	}
+
+	@Test
+	@DisplayName("主库重试失败透传异常、SQLException SQLState 分级、类级只读事务、扩展事务注解与 null target 方法注解解析")
+	void edgeCasesForRetryFailureSqlStatesTxAnnotationsAndNullTarget() throws Throwable {
+		FlexDataSource flex = flexWithReplicas("replica1", "analytics");
+		ReadReplicaProperties props = new ReadReplicaProperties();
+		props.setEnabled(true);
+		props.setKeys(List.of("replica1"));
+		ReadOnlyReplicaAspect aspect = new ReadOnlyReplicaAspect(flex, props, null);
+
+		// 1) 主库降级重试自身抛异常时必须原样透传且彻底清理上下文
+		ProceedingJoinPoint retryFailPjp = mock(ProceedingJoinPoint.class);
+		MethodSignature sig = mock(MethodSignature.class);
+		when(sig.getMethod()).thenReturn(SampleService.class.getMethod("queryDefault"));
+		when(retryFailPjp.getSignature()).thenReturn(sig);
+		when(retryFailPjp.getTarget()).thenReturn(new SampleService());
+		when(retryFailPjp.proceed()).thenAnswer(inv -> {
+			if ("replica1".equals(DataSourceKey.get())) {
+				throw new java.sql.SQLTransientConnectionException("replica down", "08006");
+			}
+			throw new IllegalStateException("primary-also-failed");
+		});
+		assertThatThrownBy(() -> aspect.route(retryFailPjp))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessage("primary-also-failed");
+		assertThat(DataSourceKey.get()).isNull();
+		assertThat(ReadOnlyContext.isReadOnlyActive()).isFalse();
+		assertThat(ReadOnlyContext.isPrimaryForced()).isFalse();
+
+		// 2) SQLException SQLState 分类：08* / 57P01 / 57P02 / 57P03 视为连接故障；其他与 null 状态视为非连接故障
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(new java.sql.SQLException("broken", "08001"))).isTrue();
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(new java.sql.SQLException("admin", "57P01"))).isTrue();
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(new java.sql.SQLException("crash", "57P02"))).isTrue();
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(new java.sql.SQLException("starting", "57P03"))).isTrue();
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(new java.sql.SQLException("syntax", "42601"))).isFalse();
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(new java.sql.SQLException("no-state", (String) null))).isFalse();
+
+		// 3) 类级 @Transactional(readOnly = true) 允许落从库
+		AtomicReference<String> seenReadOnlyClassTx = new AtomicReference<>();
+		aspect.route(joinPointFor(new ClassReadOnlyTxService(), "readInsideClassReadOnlyTx",
+			() -> seenReadOnlyClassTx.set(DataSourceKey.get())));
+		assertThat(seenReadOnlyClassTx.get()).isEqualTo("replica1");
+
+		// 4) 扩展事务注解（如 jakarta.transaction.Transactional）无论标在方法或类上均识别为可写事务
+		String markerName = ExtraTxMarker.class.getName();
+		assertThat(ReadOnlyReplicaAspect.isWritableTransactionalDeclared(
+			ExtraTxMethodService.class.getMethod("writeMethod"), ExtraTxMethodService.class, markerName)).isTrue();
+		assertThat(ReadOnlyReplicaAspect.isWritableTransactionalDeclared(
+			ExtraTxClassService.class.getMethod("writeClass"), ExtraTxClassService.class, markerName)).isTrue();
+		assertThat(ReadOnlyReplicaAspect.isWritableTransactionalDeclared(
+			SampleService.class.getMethod("queryDefault"), SampleService.class, markerName)).isFalse();
+
+		// 5) target 为 null 但 MethodSignature 携带 @ReadOnly(replica="analytics") 时，仍能命中 analytics 副本
+		ProceedingJoinPoint nullTargetNamedPjp = mock(ProceedingJoinPoint.class);
+		MethodSignature namedSig = mock(MethodSignature.class);
+		when(namedSig.getMethod()).thenReturn(SampleService.class.getMethod("queryNamed"));
+		when(nullTargetNamedPjp.getSignature()).thenReturn(namedSig);
+		when(nullTargetNamedPjp.getTarget()).thenReturn(null);
+		AtomicReference<String> seenNullTargetNamed = new AtomicReference<>();
+		when(nullTargetNamedPjp.proceed()).thenAnswer(inv -> {
+			seenNullTargetNamed.set(DataSourceKey.get());
+			return "ok";
+		});
+		assertThat(aspect.route(nullTargetNamedPjp)).isEqualTo("ok");
+		assertThat(seenNullTargetNamed.get()).isEqualTo("analytics");
+
+		// 6) 异常 cause 链深度边界：第 16 层（depth=15）命中连接异常返回 true，第 17 层（depth=16）超出 MAX_CAUSE_DEPTH 返回 false
+		Throwable at15 = new java.net.ConnectException("conn-refused");
+		for (int i = 0; i < 15; i++) {
+			at15 = new RuntimeException("wrap-" + i, at15);
+		}
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(at15)).isTrue();
+		Throwable at16 = new RuntimeException("wrap-16", at15);
+		assertThat(ReadOnlyReplicaAspect.isReplicaConnectionFailure(at16)).isFalse();
+
+		// 7) 副本被健康检查摘除后，selectReplicaKey 必须跳过不健康副本（无参轮询与定向指定均回落 null）
+		ReadReplicaProperties healthProps = new ReadReplicaProperties();
+		healthProps.setEnabled(true);
+		healthProps.setKeys(List.of("replica1"));
+		healthProps.setHealthCheckEnabled(true);
+		ReadReplicaHealthTracker unhealthyTracker = new ReadReplicaHealthTracker(flex, healthProps, null);
+		unhealthyTracker.markUnhealthy("replica1", "down");
+		ReadOnlyReplicaAspect healthAspect = new ReadOnlyReplicaAspect(flex, healthProps, null, unhealthyTracker);
+		assertThat(healthAspect.selectReplicaKey("")).isNull();
+		assertThat(healthAspect.selectReplicaKey("replica1")).isNull();
+
+		// 8) 接口方法无 @ReadOnly、实现类方法有 @ReadOnly(replica="analytics") 时，AopUtils.getMostSpecificMethod 必须解析到实现类注解
+		ProceedingJoinPoint ifacePjp = mock(ProceedingJoinPoint.class);
+		MethodSignature ifaceSig = mock(MethodSignature.class);
+		when(ifaceSig.getMethod()).thenReturn(PlainQueryApi.class.getMethod("query"));
+		when(ifacePjp.getSignature()).thenReturn(ifaceSig);
+		when(ifacePjp.getTarget()).thenReturn(new AnalyticsQueryImpl());
+		AtomicReference<String> seenImplReplica = new AtomicReference<>();
+		when(ifacePjp.proceed()).thenAnswer(inv -> {
+			seenImplReplica.set(DataSourceKey.get());
+			return "ok";
+		});
+		assertThat(aspect.route(ifacePjp)).isEqualTo("ok");
+		assertThat(seenImplReplica.get()).isEqualTo("analytics");
 	}
 }

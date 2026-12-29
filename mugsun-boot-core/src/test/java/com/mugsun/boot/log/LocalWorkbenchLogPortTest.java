@@ -45,37 +45,37 @@ class LocalWorkbenchLogPortTest {
 	}
 
 	@Test
-	void activitySqlUsesDialectFormatDateAcrossAllFourFamilies() {
+	void activitySqlUsesDialectTruncateDateAcrossAllFourFamilies() {
 		assertThat(LocalWorkbenchLogPort.loginActivitySql(SqlDialect.POSTGRES, "sys_login_log", true))
-			.isEqualTo("SELECT TO_CHAR(login_time, 'YYYY-MM-DD') AS \"d\", count(*) AS \"c\" "
+			.isEqualTo("SELECT CAST(login_time AS DATE) AS \"d\", count(*) AS \"c\" "
 				+ "FROM sys_login_log WHERE is_deleted = 0 AND tenant_id = ? AND login_time >= ? "
-				+ "GROUP BY TO_CHAR(login_time, 'YYYY-MM-DD')");
+				+ "GROUP BY CAST(login_time AS DATE)");
 		assertThat(LocalWorkbenchLogPort.loginActivitySql(SqlDialect.ORACLE, "mugsun.sys_login_log", false))
-			.isEqualTo("SELECT TO_CHAR(login_time, 'YYYY-MM-DD') AS \"d\", count(*) AS \"c\" "
+			.isEqualTo("SELECT TRUNC(login_time) AS \"d\", count(*) AS \"c\" "
 				+ "FROM mugsun.sys_login_log WHERE is_deleted = 0 AND login_time >= ? "
-				+ "GROUP BY TO_CHAR(login_time, 'YYYY-MM-DD')");
+				+ "GROUP BY TRUNC(login_time)");
 		assertThat(LocalWorkbenchLogPort.operActivitySql(SqlDialect.MYSQL, "sys_oper_log", true))
-			.isEqualTo("SELECT DATE_FORMAT(create_time, '%Y-%m-%d') AS \"d\", count(*) AS \"c\" "
+			.isEqualTo("SELECT DATE(create_time) AS \"d\", count(*) AS \"c\" "
 				+ "FROM sys_oper_log WHERE is_deleted = 0 AND tenant_id = ? AND create_time >= ? "
-				+ "GROUP BY DATE_FORMAT(create_time, '%Y-%m-%d')");
+				+ "GROUP BY DATE(create_time)");
 		assertThat(LocalWorkbenchLogPort.operActivitySql(SqlDialect.SQLSERVER, "sys_oper_log", false))
-			.isEqualTo("SELECT CONVERT(VARCHAR(10), create_time, 23) AS \"d\", count(*) AS \"c\" "
+			.isEqualTo("SELECT CAST(create_time AS DATE) AS \"d\", count(*) AS \"c\" "
 				+ "FROM sys_oper_log WHERE is_deleted = 0 AND create_time >= ? "
-				+ "GROUP BY CONVERT(VARCHAR(10), create_time, 23)");
+				+ "GROUP BY CAST(create_time AS DATE)");
 	}
 
 	@Test
 	void mergeActivity7dZeroFillsSevenConsecutiveDaysAndHandlesOracleUppercaseBigDecimal() {
 		LocalDate today = LocalDate.of(2026, 12, 27);
 		Row loginRow1 = new Row();
-		loginRow1.set("d", "2026-12-21");
+		loginRow1.set("d", java.sql.Date.valueOf(LocalDate.of(2026, 12, 21)));
 		loginRow1.set("c", 3L);
 		Row loginRow2 = new Row();
-		loginRow2.set("D", "2026-12-27");
+		loginRow2.set("D", LocalDate.of(2026, 12, 27));
 		loginRow2.set("C", BigDecimal.valueOf(5));
 
 		Row operRow = new Row();
-		operRow.set("D", "2026-12-27 00:00:00");
+		operRow.set("D", java.sql.Timestamp.valueOf(LocalDateTime.of(2026, 12, 27, 0, 0, 0)));
 		operRow.set("C", 12);
 
 		List<Map<String, Object>> merged = LocalWorkbenchLogPort.mergeActivity7d(

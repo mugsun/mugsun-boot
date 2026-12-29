@@ -83,6 +83,9 @@ public class TrackStats5mJob extends AbstractTrackRollupJob {
 	/** 每分钟 tick：到 5 分钟节流间隔才执行（游标补扫 + 开放窗口重算） */
 	@Scheduled(fixedDelay = TrackConstants.ROLLUP_SCHED_TICK_MS)
 	public void tick() {
+		if (guard.isSchedulingDisabled()) {
+			return;
+		}
 		long now = System.currentTimeMillis();
 		if (now - lastRunAt < TrackConstants.ROLLUP_TICK_MS) {
 			return;
