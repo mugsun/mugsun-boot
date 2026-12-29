@@ -12,10 +12,14 @@ GET/HEAD/OPTIONS 全部放行（`/open/**`、`/oauth2/**`、`/v1/**`、`/system/
 | 方法 | 路径 | 处理器 | demo |
 |---|---|---|---|
 | POST | `/api/mcp` | McpServerController#handle | 拒绝 |
+| POST | `/app/auth/account/delete` | AppAuthController#deleteAccount | 拒绝 |
 | POST | `/app/auth/login` | AppAuthController#login | 放行 |
 | POST | `/app/auth/logout` | AppAuthController#logout | 放行 |
 | POST | `/app/auth/refresh` | AppAuthController#refresh | 放行 |
+| POST | `/app/auth/sms-code` | AppAuthController#smsCode | 拒绝 |
+| POST | `/app/auth/sms-login` | AppAuthController#smsLogin | 拒绝 |
 | POST | `/app/auth/two-factor` | AppAuthController#twoFactor | 放行 |
+| POST | `/app/auth/wechat-miniapp` | AppAuthController#wechatMiniAppLogin | 拒绝 |
 | POST | `/app/captcha/check` | AppCaptchaController#check | 放行 |
 | POST | `/app/inbox/messages/{messageId}/read` | AppInboxController#readMessage | 拒绝 |
 | POST | `/app/inbox/notices/{id}/read` | AppNoticeController#readNotice | 拒绝 |
@@ -23,6 +27,7 @@ GET/HEAD/OPTIONS 全部放行（`/open/**`、`/oauth2/**`、`/v1/**`、`/system/
 | POST | `/auth/2fa/totp/confirm` | TotpController#confirm | 拒绝 |
 | POST | `/auth/2fa/totp/disable` | TotpController#disable | 拒绝 |
 | POST | `/auth/2fa/totp/setup` | TotpController#setup | 拒绝 |
+| POST | `/auth/account/delete` | AuthController#deleteAccount | 拒绝 |
 | POST | `/auth/avatar/upload` | AvatarUploadController#upload | 拒绝 |
 | POST | `/auth/captcha/challenge` | CaptchaController#challenge | 放行 |
 | POST | `/auth/captcha/verify` | CaptchaController#verify | 放行 |
