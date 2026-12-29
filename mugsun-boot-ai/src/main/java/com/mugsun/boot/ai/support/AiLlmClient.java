@@ -325,15 +325,20 @@ public class AiLlmClient {
 
 	private WebClient client(AiModel model) {
 		// 统一外呼客户端：逐请求校验 + 钉 IP + 不跟随 3xx；内网自部署模型（如 Ollama）经 allow-hosts 放行
-		return outboundWebClients.create().mutate()
-			.defaultHeader("Authorization", "Bearer " + (model.getApiKey() == null ? "" : model.getApiKey()))
-			.build();
+		WebClient.Builder b = outboundWebClients.create().mutate();
+		if (model.getApiKey() != null && !model.getApiKey().isBlank()) {
+			b.defaultHeader("Authorization", "Bearer " + model.getApiKey());
+		}
+		return b.build();
 	}
 
 	private String baseUrl(AiModel model) {
 		String u = model.getBaseUrl();
 		if (u == null || u.isBlank()) {
-			u = "https://api.openai.com/v1";
+			u = com.mugsun.boot.ai.service.AiModelBizService.defaultBaseUrl(model.getProvider());
+		}
+		if (u == null || u.isBlank()) {
+			throw new ServiceException("请先配置模型接口地址");
 		}
 		u = u.trim();
 		if (u.endsWith("/")) {

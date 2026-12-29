@@ -58,6 +58,11 @@ public class CaptchaGate {
 		return clientService.loadClient(clientId == null ? null : clientId.trim());
 	}
 
+	/** 行为验证码全局开关（供 App 端发短信等场景同步判定） */
+	public boolean isEnabled() {
+		return props.isEnabled();
+	}
+
 	/**
 	 * 该场景对该租户/客户端是否需要验证码；查询异常时按需要处理（fail-closed）。
 	 * <ul>

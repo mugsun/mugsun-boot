@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -25,8 +26,10 @@ public class AppCaptchaController {
 	}
 
 	@GetMapping("/generate")
-	public R<AppSliderGenerateVO> generate(HttpServletRequest request) {
-		return R.data(sliderCaptchaService.generate(com.mugsun.boot.common.web.ClientIpResolver.clientIp(request)));
+	public R<AppSliderGenerateVO> generate(@RequestParam(value = "scene", required = false) String scene,
+										   HttpServletRequest request) {
+		return R.data(sliderCaptchaService.generate(scene,
+			com.mugsun.boot.common.web.ClientIpResolver.clientIp(request)));
 	}
 
 	@PostMapping("/check")

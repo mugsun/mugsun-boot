@@ -38,6 +38,11 @@ public final class UrlSafetyGate {
 	}
 
 	public static String guard(String rawUrl, Collection<String> allowHosts, HostResolver resolver) {
+		return guard(rawUrl, allowHosts, false, resolver);
+	}
+
+	public static String guard(String rawUrl, Collection<String> allowHosts, boolean allowBenchmarkNet,
+							   HostResolver resolver) {
 		if (rawUrl == null || rawUrl.isBlank()) {
 			throw new ServiceException("出站 URL 不能为空");
 		}
@@ -64,7 +69,7 @@ public final class UrlSafetyGate {
 		if (BLOCKED_HOSTS.contains(hostLower) || hostLower.endsWith(".local") || hostLower.endsWith(".internal")) {
 			throw new ServiceException("出站地址禁止访问内网/元数据地址");
 		}
-		resolveSafe(hostLower, allowHosts, resolver);
+		resolveSafe(hostLower, allowHosts, allowBenchmarkNet, resolver);
 		return uri.toString();
 	}
 
@@ -74,7 +79,12 @@ public final class UrlSafetyGate {
 	 */
 	public static String guard(String rawUrl, Collection<String> allowHosts, Collection<Integer> allowedPorts,
 							   HostResolver resolver) {
-		String normalized = guard(rawUrl, allowHosts, resolver);
+		return guard(rawUrl, allowHosts, allowedPorts, false, resolver);
+	}
+
+	public static String guard(String rawUrl, Collection<String> allowHosts, Collection<Integer> allowedPorts,
+							   boolean allowBenchmarkNet, HostResolver resolver) {
+		String normalized = guard(rawUrl, allowHosts, allowBenchmarkNet, resolver);
 		URI uri = URI.create(normalized);
 		if (allowedPorts == null || allowedPorts.isEmpty() || isAllowed(uri.getHost(), allowHosts)) {
 			return normalized;
@@ -98,6 +108,11 @@ public final class UrlSafetyGate {
 	}
 
 	public static InetAddress[] resolveSafe(String host, Collection<String> allowHosts, HostResolver resolver) {
+		return resolveSafe(host, allowHosts, false, resolver);
+	}
+
+	public static InetAddress[] resolveSafe(String host, Collection<String> allowHosts, boolean allowBenchmarkNet,
+											HostResolver resolver) {
 		if (host == null || host.isBlank()) {
 			throw new ServiceException("出站 URL 缺少主机");
 		}
@@ -124,7 +139,7 @@ public final class UrlSafetyGate {
 		}
 		if (!allowed) {
 			for (InetAddress addr : addrs) {
-				if (addr == null || isPrivate(addr)) {
+				if (addr == null || isPrivate(addr, allowBenchmarkNet)) {
 					throw new ServiceException("出站地址禁止访问内网地址");
 				}
 			}
@@ -222,13 +237,17 @@ public final class UrlSafetyGate {
 	}
 
 	static boolean isPrivate(InetAddress addr) {
+		return isPrivate(addr, false);
+	}
+
+	static boolean isPrivate(InetAddress addr, boolean allowBenchmarkNet) {
 		if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
 			|| addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
 			return true;
 		}
 		byte[] b = addr.getAddress();
 		if (b.length == 4) {
-			return isPrivateV4(b, 0);
+			return isPrivateV4(b, 0, allowBenchmarkNet);
 		}
 		if (b.length == 16) {
 			// fc00::/7 ULA（含 AWS fd00:ec2::254 元数据）
@@ -245,16 +264,16 @@ public final class UrlSafetyGate {
 			}
 			// ::ffff:a.b.c.d IPv4-mapped：按内嵌 IPv4 判定
 			if (allZero(b, 0, 10) && (b[10] & 0xff) == 0xff && (b[11] & 0xff) == 0xff) {
-				return isPrivateV4(b, 12);
+				return isPrivateV4(b, 12, allowBenchmarkNet);
 			}
 			// 64:ff9b::/96 NAT64：按内嵌 IPv4 判定
 			if ((b[0] & 0xff) == 0x00 && (b[1] & 0xff) == 0x64 && (b[2] & 0xff) == 0xff && (b[3] & 0xff) == 0x9b
 				&& allZero(b, 4, 12)) {
-				return isPrivateV4(b, 12);
+				return isPrivateV4(b, 12, allowBenchmarkNet);
 			}
 			// 2002::/16 6to4：按内嵌 IPv4 判定
 			if ((b[0] & 0xff) == 0x20 && (b[1] & 0xff) == 0x02) {
-				return isPrivateV4(b, 2);
+				return isPrivateV4(b, 2, allowBenchmarkNet);
 			}
 			// 2001:db8::/32 文档地址、2001::/32 Teredo（内嵌 IPv4 取反存储，整段禁止）
 			if ((b[0] & 0xff) == 0x20 && (b[1] & 0xff) == 0x01
@@ -267,7 +286,7 @@ public final class UrlSafetyGate {
 	}
 
 	/** IPv4 禁止网段（b[off..off+3]）：私网/回环/链路本地/CGNAT/保留/基准测试/广播等 */
-	private static boolean isPrivateV4(byte[] b, int off) {
+	private static boolean isPrivateV4(byte[] b, int off, boolean allowBenchmarkNet) {
 		int b0 = b[off] & 0xff, b1 = b[off + 1] & 0xff, b2 = b[off + 2] & 0xff;
 		return b0 == 0 // 0.0.0.0/8
 			|| b0 == 10 // 10/8
@@ -281,7 +300,7 @@ public final class UrlSafetyGate {
 			|| (b0 == 192 && b1 == 88 && b2 == 99) // 192.88.99.0/24 6to4 中继
 			|| (b0 == 198 && b1 == 51 && b2 == 100) // 198.51.100.0/24 文档地址
 			|| (b0 == 203 && b1 == 0 && b2 == 113) // 203.0.113.0/24 文档地址
-			|| (b0 == 198 && (b1 == 18 || b1 == 19)) // 198.18/15 基准测试
+			|| (!allowBenchmarkNet && b0 == 198 && (b1 == 18 || b1 == 19)) // 198.18/15 基准测试（fake-ip 代理段）
 			|| b0 >= 224; // 组播 + 240/4 保留 + 广播
 	}
 

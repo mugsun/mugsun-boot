@@ -23,6 +23,7 @@ WORKDIR /build
 # 为控制基础镜像大小默认不打入，需要时传 --build-arg MUGSUN_DB_PROFILES="full,kingbase,dameng,mysql,oracle,sqlserver"。
 ARG MUGSUN_DB_PROFILES="full,kingbase,dameng,mysql"
 # 只拷构建要用的根 pom 和五个模块（和 docker/full/boot.Dockerfile 一样），.git、文档、脚本不进构建层
+ARG MAVEN_MIRROR_URL=
 COPY mugsun-boot/pom.xml ./
 COPY mugsun-boot/mugsun-boot-core/ mugsun-boot-core/
 COPY mugsun-boot/mugsun-boot-gis/ mugsun-boot-gis/
@@ -30,7 +31,14 @@ COPY mugsun-boot/mugsun-boot-track/ mugsun-boot-track/
 COPY mugsun-boot/mugsun-boot-ai/ mugsun-boot-ai/
 COPY mugsun-boot/mugsun-boot-server/ mugsun-boot-server/
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -q -P"${MUGSUN_DB_PROFILES}" -pl mugsun-boot-server -am package -DskipTests
+    set -e; \
+    MVN_SETTINGS=""; \
+    if [ -n "${MAVEN_MIRROR_URL}" ]; then \
+        printf '<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"><mirrors><mirror><id>cn-mirror</id><mirrorOf>central</mirrorOf><url>%s</url></mirror></mirrors></settings>\n' "${MAVEN_MIRROR_URL}" > /tmp/mugsun-settings.xml; \
+        MVN_SETTINGS="-s /tmp/mugsun-settings.xml"; \
+    fi; \
+    mvn -B -q ${MVN_SETTINGS} -P"${MUGSUN_DB_PROFILES}" -pl mugsun-boot-server -am package -DskipTests; \
+    rm -f /tmp/mugsun-settings.xml
 
 # ---------- 阶段 2：精简运行时（非 root） ----------
 FROM eclipse-temurin:21-jre-jammy@sha256:f04fb34e053148344e83317976114ec3f37e4b830ec8bdab5a2fe3cecd7d010b

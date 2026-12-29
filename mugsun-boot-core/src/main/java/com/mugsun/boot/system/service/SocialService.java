@@ -10,6 +10,7 @@ import com.mugsun.boot.social.SocialAuthFactory;
 import com.mugsun.boot.system.entity.SysUserOauth;
 import com.mugsun.boot.system.mapper.SysUserOauthMapper;
 import com.mugsun.core.tool.exception.ServiceException;
+import com.mybatisflex.core.logicdelete.LogicDeleteManager;
 import com.mybatisflex.core.query.QueryWrapper;
 import com.mugsun.boot.tenant.TenantContext;
 import me.zhyd.oauth.model.AuthCallback;
@@ -195,6 +196,76 @@ public class SocialService {
 				.eq("source", source).eq("user_id", userId));
 			return null;
 		});
+	}
+
+	/** 按来源 + openId 查询绑定记录（跨租户忽略租户隔离） */
+	public SysUserOauth findOauthBinding(String source, String openId) {
+		if (source == null || source.isBlank() || openId == null || openId.isBlank()) {
+			return null;
+		}
+		return TenantContext.ignore(() -> oauthMapper.selectOneByQuery(QueryWrapper.create()
+			.eq("source", source)
+			.eq("open_id", openId)));
+	}
+
+	/** 按 unionId 查询跨端最早的微信绑定记录（用于小程序/公众号/开放平台账号贯通） */
+	public SysUserOauth findOauthByUnionId(String unionId) {
+		if (unionId == null || unionId.isBlank()) {
+			return null;
+		}
+		return TenantContext.ignore(() -> oauthMapper.selectOneByQuery(QueryWrapper.create()
+			.eq("union_id", unionId)
+			.orderBy("id", true)));
+	}
+
+	/** 已有绑定尚缺 unionId 时安全补全（仅空值时写入） */
+	public void fillOauthUnionIdIfEmpty(SysUserOauth bind, String unionId) {
+		if (bind == null || unionId == null || unionId.isBlank()) {
+			return;
+		}
+		if (bind.getUnionId() != null && !bind.getUnionId().isBlank()) {
+			return;
+		}
+		TenantContext.ignore(() -> {
+			bind.setUnionId(unionId);
+			oauthMapper.update(bind);
+			return null;
+		});
+	}
+
+	/** 新增第三方账号绑定（含可选 unionId） */
+	public void insertOauthBinding(Long userId, String source, String openId, String unionId) {
+		TenantContext.ignore(() -> {
+			SysUserOauth oauth = new SysUserOauth();
+			oauth.setUserId(userId);
+			oauth.setSource(source);
+			oauth.setOpenId(openId);
+			oauth.setUnionId(unionId);
+			oauthMapper.insert(oauth);
+			return null;
+		});
+	}
+
+	/** 账号注销时物理删除该用户的全部第三方绑定（释放 source + open_id，重登即全新账号） */
+	public int purgeAllOauthBindings(Long userId) {
+		if (userId == null) {
+			return 0;
+		}
+		return TenantContext.ignore(() ->
+			LogicDeleteManager.execWithoutLogicDelete(() ->
+				oauthMapper.deleteByQuery(QueryWrapper.create().eq("user_id", userId))));
+	}
+
+	/** 物理删除单条指定 (source, open_id) 绑定（用于历史孤儿绑定自愈，释放唯一索引） */
+	public int purgeOauthBinding(String source, String openId) {
+		if (source == null || source.isBlank() || openId == null || openId.isBlank()) {
+			return 0;
+		}
+		return TenantContext.ignore(() ->
+			LogicDeleteManager.execWithoutLogicDelete(() ->
+				oauthMapper.deleteByQuery(QueryWrapper.create()
+					.eq("source", source)
+					.eq("open_id", openId))));
 	}
 
 	private void insertOauth(Long userId, String source, AuthUser authUser) {

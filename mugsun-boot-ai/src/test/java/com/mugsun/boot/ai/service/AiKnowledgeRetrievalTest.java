@@ -277,6 +277,23 @@ class AiKnowledgeRetrievalTest {
 		verify(vectorStore).deleteBySegment(2L);
 	}
 
+	@Test
+	void shortChineseQueryUsesBigramsAndSupportsGb18030RareHanzi() {
+		seed(3, i -> "无关的普通内容 " + i);
+		table.get(1).setContent("达梦数据库配置指南：驱动类与方言说明");
+		table.get(2).setContent("客户姓名登记：𠮷田先生与𠂇女士实名档案");
+
+		List<Map<String, Object>> dmHits = service.hitTest(KB_ID, "如何配置达梦数据库", 3);
+		assertThat(dmHits).isNotEmpty();
+		assertThat(dmHits.get(0)).containsEntry("segmentId", 2L);
+
+		List<String> rareTokens = AiKnowledgeBizService.tokenizeQuery("𠮷田先生 𠂇女士");
+		assertThat(rareTokens).contains("𠮷田先生", "𠮷田", "𠂇女士");
+		List<Map<String, Object>> rareHits = service.hitTest(KB_ID, "𠮷田先生", 3);
+		assertThat(rareHits).isNotEmpty();
+		assertThat(rareHits.get(0)).containsEntry("segmentId", 3L);
+	}
+
 	private static List<float[]> vectors(int n) {
 		List<float[]> out = new ArrayList<>();
 		for (int i = 0; i < n; i++) {

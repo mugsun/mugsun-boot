@@ -1,0 +1,37 @@
+# 中国大陆构建与拉取加速叠加文件（叠在 docker-compose.full.yml 之上使用）：
+#
+#   docker compose -f docker-compose.full.yml -f docker-compose.cn.yml up -d --build
+#
+# 说明：
+# - 数据库镜像改用阿里云 ACR 镜像源（与 .github/workflows/publish-postgis-pgvector.yml 对齐）：
+#   注意 ACR 镜像需先在阿里云容器镜像服务控制台推送并设为公开后方可匿名拉取；若尚未公开或需本地重编，
+#   直接加 `--build` 即走下方阿里云 Debian + PGDG 国内源构建（或通过 MUGSUN_PG_IMAGE 指定自建仓库镜像）；
+# - 管理台源码上下文改用 Gitee 镜像（与 docker-compose.full.yml 固定同一提交 SHA），也可设 MUGSUN_PC_SRC=../mugsun-pc 用本地源码；
+#   注意 `pc` 的 `NPM_REGISTRY` / `COREPACK_NPM_REGISTRY` 构建参数需在更新 `mugsun-pc` 提交 SHA（含对应 ARG）或设 `MUGSUN_PC_SRC=../mugsun-pc` 后生效；
+# - 容器内构建自动注入阿里云 Maven 源、Alpine 源、Debian/PGDG 源与 npmmirror，不影响默认无叠加文件的海外构建；
+# - 若宿主机无法直连 Docker Hub，另在 Docker daemon.json 配置国内镜像加速，或覆盖 MUGSUN_REDIS_IMAGE。
+
+services:
+  init:
+    build:
+      args:
+        ALPINE_MIRROR: ${MUGSUN_ALPINE_MIRROR:-https://mirrors.aliyun.com/alpine}
+
+  postgres:
+    image: ${MUGSUN_PG_IMAGE:-registry.cn-beijing.aliyuncs.com/mugsun/postgis-pgvector:16-3.4}
+    build:
+      args:
+        DEBIAN_MIRROR: ${MUGSUN_DEBIAN_MIRROR:-mirrors.aliyun.com}
+        PGDG_MIRROR: ${MUGSUN_PGDG_MIRROR:-https://mirrors.aliyun.com/postgresql/repos/apt}
+
+  boot:
+    build:
+      args:
+        MAVEN_MIRROR_URL: ${MUGSUN_MAVEN_MIRROR_URL:-https://maven.aliyun.com/repository/public}
+
+  pc:
+    build:
+      context: ${MUGSUN_PC_SRC:-https://gitee.com/mugsun/mugsun-pc.git#8b123c5db7b75fa48c1c2f2d5f2736d911278df1}
+      args:
+        NPM_REGISTRY: ${MUGSUN_NPM_REGISTRY:-https://registry.npmmirror.com}
+        COREPACK_NPM_REGISTRY: ${MUGSUN_NPM_REGISTRY:-https://registry.npmmirror.com}

@@ -14,15 +14,19 @@ import com.mugsun.boot.common.constant.ClientConstants;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * App 拼图滑块（/app/captcha，接口形状保持兼容）：内部委托统一的 {@link SliderCaptchaService}。
- * moveX 视为底图原始像素；ticket 即一次性 captchaToken，绑定 app-login 场景。
+ * moveX 视为底图原始像素；ticket 即一次性 captchaToken，按场景（{@code app-login} / {@code app-sms}）严格隔离防串用。
  */
 @Service
 public class AppSliderCaptchaService {
 
-	static final String SCENE = "app-login";
+	public static final String SCENE_LOGIN = "app-login";
+	public static final String SCENE_SMS = "app-sms";
+	static final String SCENE = SCENE_LOGIN;
+	private static final Set<String> ALLOWED_SCENES = Set.of(SCENE_LOGIN, SCENE_SMS);
 	/** App 登录前不知道租户，ticket 绑定固定占位 */
 	static final String ANY_TENANT = "-";
 
@@ -32,8 +36,25 @@ public class AppSliderCaptchaService {
 		this.engine = engine;
 	}
 
+	/** 规范化并校验 App 验证码场景（空/缺省回落 app-login，白名单之外拒绝） */
+	public static String normalizeScene(String scene) {
+		if (scene == null || scene.isBlank()) {
+			return SCENE_LOGIN;
+		}
+		String trimmed = scene.trim();
+		if (!ALLOWED_SCENES.contains(trimmed)) {
+			throw new ServiceException("不支持的验证码场景");
+		}
+		return trimmed;
+	}
+
 	public AppSliderGenerateVO generate(String clientIp) {
-		ChallengeVO c = engine.challenge(SCENE, ClientConstants.APP_CLIENT_ID, ANY_TENANT,
+		return generate(SCENE_LOGIN, clientIp);
+	}
+
+	public AppSliderGenerateVO generate(String scene, String clientIp) {
+		String resolvedScene = normalizeScene(scene);
+		ChallengeVO c = engine.challenge(resolvedScene, ClientConstants.APP_CLIENT_ID, ANY_TENANT,
 			SliderCaptchaService.MODE_POINTER, clientIp);
 		return new AppSliderGenerateVO(c.captchaId(), c.background(), c.piece(), c.bgWidth(), c.bgHeight(), c.pieceWidth());
 	}
@@ -54,10 +75,16 @@ public class AppSliderCaptchaService {
 		}
 	}
 
-	/** 登录核销：一次性、原子删除；IP + UA 必须与签发 ticket 时一致（同 PC 登录核销口径） */
+	/** 登录核销（默认 app-login 场景，保持向后兼容）：一次性、原子删除；IP + UA 必须与签发 ticket 时一致 */
 	public void consumeTicket(String ticket, String clientIp, String userAgent) {
+		consumeTicket(ticket, SCENE_LOGIN, clientIp, userAgent);
+	}
+
+	/** 按指定场景核销 ticket（严格隔离 app-login 与 app-sms，防跨场景串用） */
+	public void consumeTicket(String ticket, String expectedScene, String clientIp, String userAgent) {
+		String resolvedScene = normalizeScene(expectedScene);
 		try {
-			engine.consume(ticket, SCENE, ClientConstants.APP_CLIENT_ID, ANY_TENANT, clientIp, userAgent);
+			engine.consume(ticket, resolvedScene, ClientConstants.APP_CLIENT_ID, ANY_TENANT, clientIp, userAgent);
 		} catch (CaptchaException e) {
 			throw new ServiceException("请完成滑动验证");
 		}

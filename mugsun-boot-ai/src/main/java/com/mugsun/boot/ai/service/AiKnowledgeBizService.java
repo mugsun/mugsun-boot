@@ -908,14 +908,14 @@ public class AiKnowledgeBizService {
 		return m;
 	}
 
-	/** 拆中英关键词；过滤过短停用词，保证「检索模式」「创建知识库」等能命中 */
+	/** 拆中英关键词；使用 \\p{IsHan} 兼容 GB 18030-2022 四字节生僻字，≥4 字中文同步切 2-gram 提升短问句召回 */
 	static List<String> tokenizeQuery(String query) {
 		if (query == null || query.isBlank()) {
 			return List.of();
 		}
 		String raw = query.trim();
 		List<String> out = new ArrayList<>();
-		for (String w : raw.split("[^A-Za-z0-9_\u4e00-\u9fff]+")) {
+		for (String w : raw.split("[^A-Za-z0-9_\\p{IsHan}]+")) {
 			if (w.isBlank()) {
 				continue;
 			}
@@ -925,12 +925,13 @@ public class AiKnowledgeBizService {
 				}
 				continue;
 			}
-			if (w.length() <= 8) {
+			int[] cps = w.codePoints().toArray();
+			if (cps.length <= 3) {
 				out.add(w);
 			} else {
-				out.add(w.substring(0, Math.min(8, w.length())));
-				for (int i = 0; i + 2 <= w.length(); i++) {
-					out.add(w.substring(i, i + 2));
+				out.add(cps.length <= 8 ? w : new String(cps, 0, 8));
+				for (int i = 0; i + 2 <= cps.length; i++) {
+					out.add(new String(cps, i, 2));
 				}
 			}
 		}

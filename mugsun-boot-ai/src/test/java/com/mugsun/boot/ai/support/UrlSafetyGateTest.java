@@ -211,4 +211,27 @@ class UrlSafetyGateTest {
 		assertNotNull(UrlSafetyGate.guard("http://localhost:11434/v1", List.of("localhost"), ports, FAKE), "白名单主机不限端口");
 		assertNotNull(UrlSafetyGate.guard("http://public.example.com:8080/", List.of(), List.of(), FAKE), "空列表不限端口");
 	}
+
+	@Test
+	void benchmarkNetBlockedByDefaultAndAllowedWhenEnabled() throws Exception {
+		UrlSafetyGate.HostResolver fakeIpDns = host -> switch (host) {
+			case "fakeip.example.com" -> new InetAddress[]{InetAddress.getByName("198.18.0.5")};
+			case "private.example.com" -> new InetAddress[]{InetAddress.getByName("10.0.0.1")};
+			case "meta.example.com" -> new InetAddress[]{InetAddress.getByName("169.254.169.254")};
+			default -> throw new UnknownHostException(host);
+		};
+		// 默认拦截 198.18.0.0/15
+		assertThrows(ServiceException.class,
+			() -> UrlSafetyGate.guard("https://fakeip.example.com/v1", List.of(), List.of(80, 443), false, fakeIpDns));
+		// 显式开启 allowBenchmarkNet 后放行 198.18.0.0/15
+		assertEquals("https://fakeip.example.com/v1",
+			UrlSafetyGate.guard("https://fakeip.example.com/v1", List.of(), List.of(80, 443), true, fakeIpDns));
+		assertEquals(InetAddress.getByName("198.18.0.5"),
+			UrlSafetyGate.resolveSafe("fakeip.example.com", List.of(), true, fakeIpDns)[0]);
+		// 开启 allowBenchmarkNet 仍绝不放行私网与云元数据
+		assertThrows(ServiceException.class,
+			() -> UrlSafetyGate.guard("https://private.example.com/v1", List.of(), List.of(80, 443), true, fakeIpDns));
+		assertThrows(ServiceException.class,
+			() -> UrlSafetyGate.guard("https://meta.example.com/v1", List.of(), List.of(80, 443), true, fakeIpDns));
+	}
 }

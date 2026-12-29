@@ -103,9 +103,52 @@ public class AuthLoginService {
 		assertUserLoginable(user, username, request, client.clientId());
 		loginLockService.clear(lockKey);
 		upgradePasswordIfNeeded(user, rawPassword);
+		return completeLoginWithTwoFactor(user, client, request, "password", "登录成功");
+	}
+
+	/**
+	 * 短信验证码登录（App 端复用：走 ClientPolicy、失败锁定、防枚举话术、租户/停用校验与 2FA 挑战）。
+	 */
+	public Map<String, Object> loginBySms(String rawPhone, String code, String requestedTenant,
+										  ClientPolicy client, HttpServletRequest request,
+										  com.mugsun.boot.common.sms.SmsGateway smsService) {
+		String phone = com.mugsun.boot.common.sms.SmsGateway.normalizePhone(rawPhone);
+		if (phone == null) {
+			throw new ServiceException("手机号不能为空。请填上手机号后再获取验证码或登录");
+		}
+		String lockKey = loginLockService.keyOf("phone", phone);
+		loginLockService.assertNotLocked(lockKey);
+		if (!smsService.verifyCode(phone, code)) {
+			loginLockService.recordFail(lockKey);
+			saveLoginLog(phone, request, client.clientId(), TenantConstants.DEFAULT_TENANT_ID, 0, "短信验证码错误", "sms");
+			throw new ServiceException("手机号或验证码错误。请核对手机号和验证码后再登录");
+		}
+		AuthAccount user = requestedTenant != null && !requestedTenant.isBlank()
+			? authAccountPort.findByTenantAndPhone(
+				com.mugsun.boot.captcha.CaptchaGate.normalizeTenant(requestedTenant), phone)
+			: authAccountPort.findLatestByPhone(phone);
+		if (user == null) {
+			loginLockService.recordFail(lockKey);
+			saveLoginLog(phone, request, client.clientId(), TenantConstants.DEFAULT_TENANT_ID, 0, "手机号未注册", "sms");
+			throw new ServiceException("手机号或验证码错误。请核对手机号和验证码后再登录");
+		}
+		String tenantInvalid = tenantValidator.validate(user.tenantId());
+		if (tenantInvalid != null) {
+			saveLoginLog(user.username(), request, client.clientId(), user.tenantId(), 0, tenantInvalid, "sms");
+			throw new ServiceException(tenantInvalid);
+		}
+		assertUserLoginable(user, user.username(), request, client.clientId(), "sms");
+		loginLockService.clear(lockKey);
+		return completeLoginWithTwoFactor(user, client, request, "sms", "短信登录成功");
+	}
+
+	/** 统一登录收口：开启双因子时下发二次挑战，否则按 ClientPolicy 签发 token 并记登录日志 */
+	public Map<String, Object> completeLoginWithTwoFactor(AuthAccount user, ClientPolicy client,
+														  HttpServletRequest request,
+														  String grantType, String logMsg) {
 		if (twoFactorService.isRequiredForUser(user.id())) {
 			String[] challenge = twoFactorService.challenge(user.id(), twoFactorContact(user));
-			saveLoginLog(username, request, client.clientId(), user.tenantId(), 1, "登录待二次验证", "password");
+			saveLoginLog(user.username(), request, client.clientId(), user.tenantId(), 1, "登录待二次验证", grantType);
 			Map<String, Object> resp = new HashMap<>();
 			resp.put("twoFactorRequired", true);
 			resp.put("twoFactorToken", challenge[0]);
@@ -117,7 +160,7 @@ public class AuthLoginService {
 			}
 			return resp;
 		}
-		return issueToken(user, client, request, "登录成功");
+		return issueToken(user, client, request, logMsg, grantType);
 	}
 
 	/** 历史 BCrypt 口令验密成功后透明升级为 Argon2id（保留原 mustChangePassword 标记，升级异常不阻断本次登录） */
@@ -143,7 +186,7 @@ public class AuthLoginService {
 		Long userId = twoFactorService.verify(twoFactorToken, code);
 		AuthAccount user = authAccountPort.findById(userId);
 		assertUserLoginable(user, user.username(), request, client.clientId());
-		return issueToken(user, client, request, "双因子登录成功");
+		return issueToken(user, client, request, "双因子登录成功", "password");
 	}
 
 	/**
@@ -174,8 +217,13 @@ public class AuthLoginService {
 	}
 
 	public Map<String, Object> issueToken(AuthAccount user, ClientPolicy client, HttpServletRequest request, String logMsg) {
+		return issueToken(user, client, request, logMsg, "password");
+	}
+
+	public Map<String, Object> issueToken(AuthAccount user, ClientPolicy client, HttpServletRequest request,
+										  String logMsg, String grantType) {
 		Map<String, Object> resp = issueSession(user, client, request);
-		saveLoginLog(user.username(), request, client.clientId(), user.tenantId(), 1, logMsg, "password");
+		saveLoginLog(user.username(), request, client.clientId(), user.tenantId(), 1, logMsg, grantType);
 		return resp;
 	}
 
@@ -212,8 +260,13 @@ public class AuthLoginService {
 	}
 
 	public void assertUserLoginable(AuthAccount user, String username, HttpServletRequest request, String clientId) {
+		assertUserLoginable(user, username, request, clientId, "password");
+	}
+
+	public void assertUserLoginable(AuthAccount user, String username, HttpServletRequest request,
+									String clientId, String grantType) {
 		if (user.status() == null || user.status() != 1) {
-			saveLoginLog(username, request, clientId, user.tenantId(), 0, "账号已停用", "password");
+			saveLoginLog(username, request, clientId, user.tenantId(), 0, "账号已停用", grantType);
 			throw new ServiceException("账号已停用，请联系管理员");
 		}
 	}
