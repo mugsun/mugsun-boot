@@ -39,7 +39,7 @@
 
     <!-- 存量审计确认的低风险/误报条目（代码模板路径、暂存清理、内部错误日志落库、有界正则与埋点内部计算） -->
     <Match>
-        <Class name="~com\.mugsun\.boot\.system\.controller\.JobController|com\.mugsun\.boot\.track\.(TrackReplayQueryService|TrackSpatialService|job\.TrackTimelineIndexBackfillJob)|db\.track\.migration\.T4__track_event_timeline_index_partitions"/>
+        <Class name="~com\.mugsun\.boot\.system\.controller\.JobController|com\.mugsun\.boot\.ai\.flow\.AiFlowExecutor|com\.mugsun\.boot\.track\.(TrackReplayQueryService|TrackSpatialService|job\.TrackTimelineIndexBackfillJob)|db\.track\.migration\.T4__track_event_timeline_index_partitions"/>
         <Bug pattern="CRLF_INJECTION_LOGS"/>
     </Match>
     <Match>
@@ -61,5 +61,17 @@
     <Match>
         <Class name="com.mugsun.boot.track.TrackVisualService"/>
         <Bug pattern="UNSAFE_HASH_EQUALS"/>
+    </Match>
+
+    <!-- 过滤器/拦截器均以 application/json;charset=UTF-8 输出经 DirectResponse/JsonMapper 转义的 JSON 信封（无 HTML 反射） -->
+    <Match>
+        <Class name="~com\.mugsun\.boot\.(captcha\.CaptchaBodyLimitFilter|demo\.DemoLimitFilter|demo\.DemoReadOnlyFilter|oauth\.OpenApiInterceptor|ratelimit\.RateLimitInterceptor|security\.(EncodedPathRejectFilter|MultipartAuthFilter|RequestBodyCacheFilter|xss\.XssProtectionFilter)|ai\.mcp\.McpAuthFilter)"/>
+        <Bug pattern="XSS_SERVLET"/>
+    </Match>
+
+    <!-- 授权重定向基址严格锁定服务端配置（oauthConsentPage / 已登记 mock redirectUri）且查询参数均经 UTF-8 URL 编码 -->
+    <Match>
+        <Class name="~com\.mugsun\.boot\.(auth\.AuthController|oauth\.OAuthController)"/>
+        <Bug pattern="UNVALIDATED_REDIRECT"/>
     </Match>
 </FindBugsFilter>

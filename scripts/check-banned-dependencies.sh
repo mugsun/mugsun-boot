@@ -143,7 +143,7 @@ FREEZE_MARKER="FROZEN-STARTERS"
 PROBE_MARKER="$FREEZE_MARKER" probe starter-xss-frozen fail "$(dep com.mugsun mugsun-starter-xss '${mugsun.version}')" "${shift_args[@]}"
 PROBE_MARKER="$FREEZE_MARKER" probe starter-holidays-frozen fail "$(dep com.mugsun mugsun-starter-holidays '${mugsun.version}')" "${shift_args[@]}"
 # Jackson 3 单管道探针：重新引入 spring-boot-jackson2 必须被 ban-jackson2-autoconfigure 拦下
-PROBE_MARKER="JACKSON3-ONLY" probe spring-boot-jackson2-banned fail "$(dep org.springframework.boot spring-boot-jackson2 '4.1.3')" "${shift_args[@]}"
+PROBE_MARKER="JACKSON3-ONLY" probe spring-boot-jackson2-banned fail "$(dep org.springframework.boot spring-boot-jackson2 '4.1.4')" "${shift_args[@]}"
 
 if [ $failures -ne 0 ]; then
 	echo "bannedDependencies 规则验证失败：${failures} 项"

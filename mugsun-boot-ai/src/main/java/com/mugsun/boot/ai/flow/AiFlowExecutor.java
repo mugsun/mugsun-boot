@@ -1058,20 +1058,29 @@ public class AiFlowExecutor {
 	}
 
 	private static String safeNodeError(Object raw, String fallback, String nodeType, Long targetId) {
+		String safeType = sanitizeLogValue(nodeType);
 		if (raw == null) {
-			log.warn("{} 节点执行失败且未返回错误详情 targetId={}", nodeType, targetId);
+			log.warn("{} 节点执行失败且未返回错误详情 targetId={}", safeType, targetId);
 			return fallback;
 		}
 		String text = String.valueOf(raw).trim();
 		if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
-			log.warn("{} 节点执行失败且返回空错误详情 targetId={}", nodeType, targetId);
+			log.warn("{} 节点执行失败且返回空错误详情 targetId={}", safeType, targetId);
 			return fallback;
 		}
 		if (looksLikeInternalError(text)) {
-			log.warn("{} 节点执行失败（已脱敏上游错误） targetId={} detail={}", nodeType, targetId, text);
+			log.warn("{} 节点执行失败（已脱敏上游错误） targetId={} detail={}", safeType, targetId,
+				sanitizeLogValue(text));
 			return fallback;
 		}
 		return text;
+	}
+
+	private static String sanitizeLogValue(String value) {
+		if (value == null) {
+			return "";
+		}
+		return value.replace('\r', ' ').replace('\n', ' ');
 	}
 
 	private static boolean looksLikeInternalError(String text) {

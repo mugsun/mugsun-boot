@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 回归：验证 {@link FileStorageTikaConfig} 隔离 {@code tika-parsers} 的 Detector SPI
  * （防止历史上 {@code commons-compress} 跨版本偏斜导致 {@code DefaultZipContainerDetector}
  * 在探测 gzip 时抛出未捕获的 {@link ArchiveException}），并确认当前 {@code commons-compress 1.28+}
- * 与 {@code tika 3.2.2} 兼容对齐。
+ * 与 {@code tika 3.4.0} 兼容对齐。
  */
 class TikaParsersDoNotBreakMimeDetectTest {
 
@@ -32,7 +32,7 @@ class TikaParsersDoNotBreakMimeDetectTest {
 	@Test
 	void mimeTypesOnlyAndDefaultTikaDetectGzipCleanly() throws Exception {
 		assertThat(IOException.class)
-			.as("commons-compress 须为 1.28+（ArchiveException 继承 IOException）以与 tika 3.2.2 对齐")
+			.as("commons-compress 须为 1.28+（ArchiveException 继承 IOException）以与 tika 3.4.0 对齐")
 			.isAssignableFrom(ArchiveException.class);
 		byte[] gz = gzip("{\"k\":1}");
 		assertThat(new Tika().detect(gz)).isEqualTo("application/gzip");

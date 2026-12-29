@@ -20,6 +20,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import com.mugsun.boot.auth.register.RegisterGate;
@@ -433,12 +435,14 @@ public class AuthController {
 		if (!socialProperties.isEnabled() || !socialProperties.isMockEnabled() || mockCfg == null) {
 			throw new ServiceException("模拟第三方登录未启用（仅限本地联调），请使用已配置的真实登录方式或联系管理员");
 		}
-		if (!mockCfg.getRedirectUri().equals(redirectUri)) {
+		String registeredRedirect = mockCfg.getRedirectUri();
+		if (!registeredRedirect.equals(redirectUri)) {
 			throw new ServiceException("回调地址不合法");
 		}
 		String code = "mockcode-" + IdUtil.fastSimpleUUID();
-		String sep = redirectUri.contains("?") ? "&" : "?";
-		response.sendRedirect(redirectUri + sep + "code=" + code + "&state=" + state);
+		String sep = registeredRedirect.contains("?") ? "&" : "?";
+		response.sendRedirect(registeredRedirect + sep + "code=" + code + "&state="
+			+ URLEncoder.encode(state, StandardCharsets.UTF_8));
 	}
 
 	/**

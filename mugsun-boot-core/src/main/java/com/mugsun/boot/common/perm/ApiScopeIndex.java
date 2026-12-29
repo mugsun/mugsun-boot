@@ -24,13 +24,17 @@ public final class ApiScopeIndex {
 	 */
 	private static volatile boolean loaded = false;
 
+	private static final Object LOCK = new Object();
+
 	private ApiScopeIndex() {
 	}
 
-	public static synchronized void replace(List<Rule> enabled, Map<Long, Set<String>> granted) {
-		rules = enabled == null ? List.of() : List.copyOf(enabled);
-		grants = granted == null ? Map.of() : Map.copyOf(granted);
-		loaded = true;
+	public static void replace(List<Rule> enabled, Map<Long, Set<String>> granted) {
+		synchronized (LOCK) {
+			rules = enabled == null ? List.of() : List.copyOf(enabled);
+			grants = granted == null ? Map.of() : Map.copyOf(granted);
+			loaded = true;
+		}
 	}
 
 	/** 快照是否至少成功加载过一轮；false 时按未就绪处理（拒绝），不能当作「无规则=全放行」 */
