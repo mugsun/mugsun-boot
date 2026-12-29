@@ -1,7 +1,8 @@
 package com.mugsun.boot.social;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -50,7 +51,7 @@ class WechatMiniAppClientTest {
 
 	@BeforeEach
 	void setUp() throws Exception {
-		objectMapper = new ObjectMapper();
+		objectMapper = JsonMapper.builder().build();
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 
 		server.createContext("/cgi-bin/stable_token", ex -> {
