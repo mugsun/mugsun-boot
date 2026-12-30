@@ -13,6 +13,7 @@ import com.mugsun.boot.ai.support.AiLlmClient;
 import com.mugsun.boot.ai.support.AiOutboundProperties;
 import com.mugsun.boot.ai.support.OutboundWebClientFactory;
 import com.mugsun.core.tool.exception.ServiceException;
+import com.mybatisflex.core.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -55,6 +56,8 @@ class AiSecretFollowsAddressTest {
 	// ---- 模型
 
 	private AiModelBizService modelService() {
+		Mockito.when(modelMapper.updateByQuery(Mockito.any(AiModel.class), Mockito.any(QueryWrapper.class)))
+			.thenReturn(1);
 		return new AiModelBizService(Mockito.mock(AiModuleService.class), modelMapper, llm, outbound());
 	}
 
@@ -93,6 +96,8 @@ class AiSecretFollowsAddressTest {
 
 		assertEquals(List.of(), probes, "被拒绝的保存不应该发出探活请求");
 		Mockito.verify(modelMapper, Mockito.never()).update(Mockito.any(AiModel.class));
+		Mockito.verify(modelMapper, Mockito.never())
+			.updateByQuery(Mockito.any(AiModel.class), Mockito.any(QueryWrapper.class));
 	}
 
 	@Test
@@ -107,7 +112,7 @@ class AiSecretFollowsAddressTest {
 
 		modelService().submit(model(MODEL_NEW, "new-key", "new-secret"));
 		assertEquals(List.of(MODEL_NEW + "|new-key|new-secret"), probes);
-		Mockito.verify(modelMapper).update(Mockito.any(AiModel.class));
+		Mockito.verify(modelMapper).updateByQuery(Mockito.any(AiModel.class), Mockito.any(QueryWrapper.class));
 	}
 
 	@Test
@@ -118,7 +123,7 @@ class AiSecretFollowsAddressTest {
 		modelService().submit(model("  " + MODEL_OLD + "  ", "", null));
 
 		assertEquals(List.of(MODEL_OLD + "|stored-key|null"), probes);
-		Mockito.verify(modelMapper).update(Mockito.any(AiModel.class));
+		Mockito.verify(modelMapper).updateByQuery(Mockito.any(AiModel.class), Mockito.any(QueryWrapper.class));
 	}
 
 	@Test
@@ -129,7 +134,7 @@ class AiSecretFollowsAddressTest {
 		modelService().submit(model(MODEL_NEW, "", null));
 
 		assertEquals(List.of(MODEL_NEW + "|null|null"), probes);
-		Mockito.verify(modelMapper).update(Mockito.any(AiModel.class));
+		Mockito.verify(modelMapper).updateByQuery(Mockito.any(AiModel.class), Mockito.any(QueryWrapper.class));
 	}
 
 	// ---- MCP 工具
