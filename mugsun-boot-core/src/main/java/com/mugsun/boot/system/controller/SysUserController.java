@@ -70,7 +70,7 @@ public class SysUserController {
 	private final com.mugsun.boot.system.mapper.SysPostMapper postMapper;
 	private final com.mugsun.boot.security.SecurityPolicyService securityPolicyService;
 	private final NotifySendApi notifySendApi;
-	private final com.mugsun.boot.auth.LoginLockService loginLockService;
+	private final com.mugsun.boot.auth.spi.LoginLockPort loginLockService;
 	private final com.mugsun.boot.log.UsualLogService usualLogService;
 	private final com.mugsun.boot.system.service.SysUserManageService userManageService;
 	private final com.mugsun.boot.system.service.UserRoleAssignGuard roleAssignGuard;
@@ -95,7 +95,7 @@ public class SysUserController {
 							 com.mugsun.boot.system.mapper.SysPostMapper postMapper,
 							 com.mugsun.boot.security.SecurityPolicyService securityPolicyService,
 							 NotifySendApi notifySendApi,
-							 com.mugsun.boot.auth.LoginLockService loginLockService,
+							 com.mugsun.boot.auth.spi.LoginLockPort loginLockService,
 							 com.mugsun.boot.log.UsualLogService usualLogService,
 							 com.mugsun.boot.system.service.SysUserManageService userManageService,
 							 com.mugsun.boot.system.service.UserRoleAssignGuard roleAssignGuard,

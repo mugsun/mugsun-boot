@@ -20,7 +20,7 @@ import java.util.Set;
  * 阈值/时长取自安全策略参数（后台可改、即时生效）。
  */
 @Service
-public class LoginLockService {
+public class LoginLockService implements com.mugsun.boot.auth.spi.LoginLockPort {
 
 	@org.springframework.beans.factory.annotation.Value("${mugsun.demo.enabled:false}")
 	private boolean demoMode;

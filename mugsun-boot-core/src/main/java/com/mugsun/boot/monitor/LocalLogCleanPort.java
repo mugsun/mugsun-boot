@@ -85,25 +85,34 @@ public class LocalLogCleanPort implements LogCleanPort {
 
 	private final ParamService paramService;
 	private final BatchDbOps dbOps;
+	private final LogPartitionManager partitionManager;
 	private final int batchSize;
 	private final int maxBatches;
 	private final long batchPauseMs;
 
 	@Autowired
 	public LocalLogCleanPort(ParamService paramService,
-							 ObjectProvider<PlatformTransactionManager> txManagerProvider) {
+							 ObjectProvider<PlatformTransactionManager> txManagerProvider,
+							 ObjectProvider<LogPartitionManager> partitionManagerProvider) {
 		this(paramService,
 			new MyBatisFlexBatchDbOps(txManagerProvider == null ? null : txManagerProvider.getIfAvailable()),
+			partitionManagerProvider == null ? null : partitionManagerProvider.getIfAvailable(),
 			BATCH_SIZE, MAX_BATCHES, DEFAULT_BATCH_PAUSE_MS);
 	}
 
 	public LocalLogCleanPort(ParamService paramService) {
-		this(paramService, new MyBatisFlexBatchDbOps(null), BATCH_SIZE, MAX_BATCHES, DEFAULT_BATCH_PAUSE_MS);
+		this(paramService, new MyBatisFlexBatchDbOps(null), null, BATCH_SIZE, MAX_BATCHES, DEFAULT_BATCH_PAUSE_MS);
 	}
 
 	LocalLogCleanPort(ParamService paramService, BatchDbOps dbOps, int batchSize, int maxBatches, long batchPauseMs) {
+		this(paramService, dbOps, null, batchSize, maxBatches, batchPauseMs);
+	}
+
+	LocalLogCleanPort(ParamService paramService, BatchDbOps dbOps, LogPartitionManager partitionManager,
+					  int batchSize, int maxBatches, long batchPauseMs) {
 		this.paramService = paramService;
 		this.dbOps = dbOps;
+		this.partitionManager = partitionManager;
 		this.batchSize = Math.max(1, batchSize);
 		this.maxBatches = Math.max(1, maxBatches);
 		this.batchPauseMs = Math.max(0L, batchPauseMs);
@@ -132,6 +141,12 @@ public class LocalLogCleanPort implements LogCleanPort {
 	}
 
 	private int cleanTableInBatches(String table, String timeColumn, LocalDateTime deadline) {
+		if (partitionManager != null && partitionManager.isEnabled()) {
+			LogPartitionManager.DropResult drop = partitionManager.dropExpiredPartitions(table, deadline);
+			if (drop.partitioned()) {
+				return (int) Math.min(Integer.MAX_VALUE, drop.estimatedRowsDropped());
+			}
+		}
 		int totalDeleted = 0;
 		for (int batch = 0; batch < maxBatches; batch++) {
 			List<Long> ids = dbOps.selectExpiredIds(table, timeColumn, deadline, null, batchSize);
@@ -151,6 +166,12 @@ public class LocalLogCleanPort implements LogCleanPort {
 	}
 
 	private int cleanOperLogWithAnchor(LocalDateTime operDeadline) {
+		if (partitionManager != null && partitionManager.isEnabled()) {
+			LogPartitionManager.DropResult drop = partitionManager.dropExpiredPartitions(LogPartitionManager.TABLE_OPER_LOG, operDeadline);
+			if (drop.partitioned()) {
+				return (int) Math.min(Integer.MAX_VALUE, drop.estimatedRowsDropped());
+			}
+		}
 		OperAnchor targetAnchor = dbOps.findOperAnchor(operDeadline);
 		Long maxIdInclusive = targetAnchor == null ? null : targetAnchor.id();
 		int totalDeleted = 0;

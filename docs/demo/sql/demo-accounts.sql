@@ -36,6 +36,8 @@ GRANT INSERT ON sys_login_log, sys_api_log, sys_error_log, sys_oper_log, sys_usu
 -- demo 下日志记录的是「操作尝试」：写请求已被只读过滤器拒绝，日志在独立事务里提交，与业务事务无关。
 GRANT SELECT ON sys_oper_log, sys_oper_log_chain TO mugsun_demo_log;
 GRANT UPDATE (update_time) ON sys_oper_log_chain TO mugsun_demo_log;
+-- 按租户分链链头表（V19）：日志账号按租户行锁推进 last_log_id/last_hash/chain_count/update_time
+GRANT SELECT, INSERT, UPDATE ON sys_oper_log_tenant_chain TO mugsun_demo_log;
 
 
 -- ============ 埋点库 {{TRACK_DB}} ============

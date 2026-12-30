@@ -36,20 +36,20 @@ public class MessageService implements com.mugsun.boot.message.spi.MessageSendPo
 	private final SysMessageMapper messageMapper;
 	private final SysMessageUserMapper messageUserMapper;
 	private final SysMessageTemplateMapper templateMapper;
-	private final com.mugsun.boot.system.mapper.SysUserMapper userMapper;
+	private final com.mugsun.boot.system.spi.OrgDirectoryPort orgDirectory;
 	private final WsMessageSender wsMessageSender;
 	private final NotifyTemplateRenderer renderer;
 
 	public MessageService(SysMessageMapper messageMapper, SysMessageUserMapper messageUserMapper,
 						  SysMessageTemplateMapper templateMapper, WsMessageSender wsMessageSender,
 						  NotifyTemplateRenderer renderer,
-						  com.mugsun.boot.system.mapper.SysUserMapper userMapper) {
+						  com.mugsun.boot.system.spi.OrgDirectoryPort orgDirectory) {
 		this.messageMapper = messageMapper;
 		this.messageUserMapper = messageUserMapper;
 		this.templateMapper = templateMapper;
 		this.wsMessageSender = wsMessageSender;
 		this.renderer = renderer;
-		this.userMapper = userMapper;
+		this.orgDirectory = orgDirectory;
 	}
 
 	/** 发送站内信：可选模板 + 占位替换 → 建消息主体 + 逐收件人未读记录 → 实时推送在线收件人 */
@@ -65,8 +65,7 @@ public class MessageService implements com.mugsun.boot.message.spi.MessageSendPo
 			return;
 		}
 		List<Long> ids = recipientIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
-		long count = userMapper.selectCountByQuery(
-			com.mybatisflex.core.query.QueryWrapper.create().in("id", ids));
+		int count = orgDirectory.findUsersByIds(ids).size();
 		if (count != ids.size()) {
 			throw new ServiceException("有收件人不存在，或不属于当前租户。请重新选择后再发");
 		}

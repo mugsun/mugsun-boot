@@ -2,7 +2,7 @@ package com.mugsun.boot.system.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
-import com.mugsun.boot.common.module.ModuleMenuFilter;
+import com.mugsun.boot.system.service.ModuleMenuFilter;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.system.entity.SysMenu;
 import com.mugsun.boot.system.mapper.SysMenuMapper;

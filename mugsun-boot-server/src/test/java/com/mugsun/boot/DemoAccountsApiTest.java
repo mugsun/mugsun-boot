@@ -11,7 +11,7 @@ import com.mugsun.boot.demo.LogDataSourceRouter;
 import com.mugsun.boot.log.OperationLogService;
 import com.mugsun.boot.log.entity.SysOperLog;
 import com.mugsun.boot.log.mapper.SysOperLogMapper;
-import com.mugsun.boot.system.service.ParamService;
+import com.mugsun.boot.system.spi.ParamLookupPort;
 import com.mybatisflex.core.FlexGlobalConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -233,7 +233,7 @@ class DemoAccountsApiTest extends AbstractIntegrationTest {
 	@Autowired
 	private SysOperLogMapper operLogMapper;
 	@Autowired
-	private ParamService paramService;
+	private ParamLookupPort paramLookupPort;
 	@Autowired
 	private PlatformTransactionManager txManager;
 
@@ -265,8 +265,8 @@ class DemoAccountsApiTest extends AbstractIntegrationTest {
 
 	@Test
 	void concurrentOperLogAppendsThroughLogAccountKeepOneChain() throws Exception {
-		// 两个实例（各自的本地锁）模拟两个节点：只能靠日志连接上的链头行锁串行
-		OperationLogService other = new OperationLogService(operLogMapper, paramService, txManager, logRouter, 64);
+		// 两个实例（各自的本地锁）模拟两个节点：只能靠日志连接上的租户链头行锁串行
+		OperationLogService other = new OperationLogService(operLogMapper, paramLookupPort, txManager, logRouter, 64);
 		long before = count("SELECT COUNT(*) FROM sys_oper_log WHERE request_uri LIKE '/it/demo-chain/%'");
 		int n = 24;
 		java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
@@ -320,7 +320,7 @@ class DemoAccountsApiTest extends AbstractIntegrationTest {
 		try (Connection c = DriverManager.getConnection(primaryJdbcUrl(), primaryJdbcUsername(), primaryJdbcPassword())) {
 			c.setAutoCommit(false);
 			try (Statement st = c.createStatement()) {
-				st.execute("SELECT id FROM sys_oper_log_chain WHERE id = 1 FOR UPDATE");
+				st.execute("SELECT tenant_id FROM sys_oper_log_tenant_chain WHERE tenant_id = '000000' FOR UPDATE");
 				SysOperLog l = chainEntry(0);
 				l.setRequestUri("/it/demo-lock-timeout");
 				TenantContext.execute(PLATFORM_TENANT, () -> operationLogService.saveAsync(l));
@@ -358,6 +358,8 @@ class DemoAccountsApiTest extends AbstractIntegrationTest {
 		for (String sql : List.of(
 			"UPDATE sys_oper_log_chain SET update_time = CURRENT_TIMESTAMP WHERE id = 1",
 			"SELECT id FROM sys_oper_log_chain WHERE id = 1 FOR UPDATE",
+			"UPDATE sys_oper_log_tenant_chain SET update_time = CURRENT_TIMESTAMP WHERE tenant_id = '000000'",
+			"SELECT tenant_id FROM sys_oper_log_tenant_chain WHERE tenant_id = '000000' FOR UPDATE",
 			"SELECT id FROM sys_oper_log ORDER BY id DESC LIMIT 1 FOR UPDATE",
 			"UPDATE sys_oper_log SET title = title WHERE 1 = 0")) {
 			assertThatThrownBy(() -> {

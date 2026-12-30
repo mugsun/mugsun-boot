@@ -5,6 +5,13 @@
 ## [Unreleased]
 
 ### 新增
+- 新增六方言 V19 按租户分链审计迁移（`sys_oper_log_tenant_chain` +
+  `idx_oper_log_tenant_chain_id`），消灭全局单行锁热点并支持按租户独立验链。
+- 新增 PostgreSQL 原生日志按月分区运维引擎（`LogPartitionManager` 与
+  `LogPartitionMaintenanceJob`）及标准 DBA 脚本
+  `scripts/pg-enable-log-partitions.sql`，自动预建未来 3 个月并毫秒级回收过期分区。
+- 新增 `DomainModuleBoundaryGuardTest`（JDK AST 扫描），强制守卫核心领域零环依赖、
+  基础设施零反向耦合高层业务及禁止内联 FQN 偷渡跨域 Mapper，同步解耦多处越界依赖。
 - 新增六方言 V18 性能索引迁移与埋点 T5 索引迁移，回收冗余索引并消除全表扫描。
 - 新增读写分离健康探活摘除（`ReadReplicaHealthTracker`）与写后粘性主库窗口。
 - 认证信息与工作台概览接口补充当前租户上下文（`tenantId`/`tenantName`/
@@ -41,6 +48,8 @@
   补齐 `FlowServiceTaskOperationTest` 单测。
 
 ### 优化
+- 升级 `Dockerfile` 与 `docker/full/boot.Dockerfile` 为 `jarmode=tools` 分层展开
+  叠加 JDK 21 离线 AppCDS 归档，冷启动耗时减半且保留非 root 与 `JAVA_OPTS` 透传。
 - 收缩 6 处全局切面扫描范围并优化连接池与启动项，显著缩短冷启动耗时。
 - 日志清理改造为 2,000 行短事务分批删，列表接口剥离大字段并收敛 N+1 查询。
 - 收敛后端异常与校验文案（屏蔽 JSON/LiteFlow/IO/上游原始泄漏，补齐密码缺失类别，

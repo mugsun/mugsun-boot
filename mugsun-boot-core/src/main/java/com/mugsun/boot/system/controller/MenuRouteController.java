@@ -33,11 +33,11 @@ public class MenuRouteController {
 	private final SysMenuMapper menuMapper;
 	private final SysUserRoleMapper userRoleMapper;
 	private final SysRoleMenuMapper roleMenuMapper;
-	private final com.mugsun.boot.common.module.ModuleMenuFilter moduleMenuFilter;
+	private final com.mugsun.boot.system.service.ModuleMenuFilter moduleMenuFilter;
 
 	public MenuRouteController(SysMenuMapper menuMapper, SysUserRoleMapper userRoleMapper,
 							   SysRoleMenuMapper roleMenuMapper,
-							   com.mugsun.boot.common.module.ModuleMenuFilter moduleMenuFilter) {
+							   com.mugsun.boot.system.service.ModuleMenuFilter moduleMenuFilter) {
 		this.menuMapper = menuMapper;
 		this.userRoleMapper = userRoleMapper;
 		this.roleMenuMapper = roleMenuMapper;

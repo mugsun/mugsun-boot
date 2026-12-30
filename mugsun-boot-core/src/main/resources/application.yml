@@ -329,6 +329,12 @@ mugsun:
   log:
     # 控制台日志输出格式：plain（开发可读文本）| json（Boot 4 原生 ECS JSON，零 Jackson 2 依赖）
     format: ${MUGSUN_LOG_FORMAT:plain}
+    # PostgreSQL 原生按月声明式分区运维引擎：自动探测 relkind='p' 分区表并预建未来 3 个月分区、到期毫秒 DROP TABLE；
+    # 普通非分区表与 MySQL/DM8/openGauss/Oracle/SQLServer 自动零侵入降级为 2,000 行短事务分批清理
+    partition:
+      enabled: ${MUGSUN_LOG_PARTITION_ENABLED:true}
+      prebuild-months: ${MUGSUN_LOG_PARTITION_PREBUILD_MONTHS:3}
+      cron: ${MUGSUN_LOG_PARTITION_CRON:0 15 2 * * ?}
   trace:
     enabled: ${MUGSUN_TRACE_ENABLED:true}
     sampled: ${MUGSUN_TRACE_SAMPLED:true}

@@ -1,7 +1,7 @@
 package com.mugsun.boot.log.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
-import com.mugsun.boot.auth.LoginLockService;
+import com.mugsun.boot.auth.spi.LoginLockPort;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.web.PageBounds;
 import com.mugsun.boot.datasource.ReadOnly;
@@ -31,9 +31,9 @@ public class SysLoginLogController {
 	private static final Set<String> GRANT_TYPES = Set.of("password", "sms", "social", "refresh_token", "captcha");
 
 	private final SysLoginLogMapper loginLogMapper;
-	private final LoginLockService loginLockService;
+	private final LoginLockPort loginLockService;
 
-	public SysLoginLogController(SysLoginLogMapper loginLogMapper, LoginLockService loginLockService) {
+	public SysLoginLogController(SysLoginLogMapper loginLogMapper, LoginLockPort loginLockService) {
 		this.loginLogMapper = loginLogMapper;
 		this.loginLockService = loginLockService;
 	}

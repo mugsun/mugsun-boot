@@ -53,6 +53,8 @@ public interface MonitorConstants {
 	long CLEAN_INTERVAL_MS = 86400000L;
 	/** 交给 LockTemplate（自动叠加 mugsun: 前缀） */
 	String CLEAN_LOCK_NAME = "monitor:log-clean-lock";
+	/** PG 日志月度分区维护锁（自动叠加 mugsun: 前缀） */
+	String PARTITION_LOCK_NAME = "monitor:log-partition-lock";
 
 	String TERMINAL_EXTRA_IP = "loginIp";
 	String TERMINAL_EXTRA_UA = "loginUa";

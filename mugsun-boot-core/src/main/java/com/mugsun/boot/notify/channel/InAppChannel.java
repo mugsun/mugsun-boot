@@ -1,7 +1,7 @@
 package com.mugsun.boot.notify.channel;
 
 import com.mugsun.boot.common.constant.NotifyConstants;
-import com.mugsun.boot.message.MessageService;
+import com.mugsun.boot.message.spi.MessageSendPort;
 import com.mugsun.boot.notify.entity.SysNotifyChannel;
 import com.mugsun.boot.notify.mapper.SysNotifyChannelMapper;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -17,11 +17,11 @@ import java.util.List;
 public class InAppChannel implements MessageChannel {
 
 	private final SysNotifyChannelMapper channelMapper;
-	private final MessageService messageService;
+	private final MessageSendPort messageSendPort;
 
-	public InAppChannel(SysNotifyChannelMapper channelMapper, MessageService messageService) {
+	public InAppChannel(SysNotifyChannelMapper channelMapper, MessageSendPort messageSendPort) {
 		this.channelMapper = channelMapper;
-		this.messageService = messageService;
+		this.messageSendPort = messageSendPort;
 	}
 
 	@Override
@@ -42,7 +42,7 @@ public class InAppChannel implements MessageChannel {
 			throw new ServiceException("站内信接收人缺少用户 id");
 		}
 		// type 传 null 由 MessageService 落默认 system（与手工发送一致）
-		messageService.sendSystem(message.getTitle(), message.getContent(), null,
+		messageSendPort.sendSystem(message.getTitle(), message.getContent(), null,
 			List.of(message.getReceiver().getUserId()));
 	}
 }

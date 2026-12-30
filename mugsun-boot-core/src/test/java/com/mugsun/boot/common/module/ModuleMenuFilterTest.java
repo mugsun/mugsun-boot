@@ -1,6 +1,7 @@
 package com.mugsun.boot.common.module;
 
 import com.mugsun.boot.system.entity.SysMenu;
+import com.mugsun.boot.system.service.ModuleMenuFilter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

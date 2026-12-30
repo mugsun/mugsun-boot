@@ -5,7 +5,7 @@ import com.mugsun.boot.demo.ConditionalOnNotDemo;
 import com.mugsun.boot.common.constant.NotifyConstants;
 import com.mugsun.boot.notify.entity.SysNotifyRecord;
 import com.mugsun.boot.notify.mapper.SysNotifyRecordMapper;
-import com.mugsun.boot.system.service.ParamService;
+import com.mugsun.boot.system.spi.ParamLookupPort;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
@@ -34,14 +34,14 @@ public class NotifyRetryJob {
 
 	private final SysNotifyRecordMapper recordMapper;
 	private final NotifyDispatcher dispatcher;
-	private final ParamService paramService;
+	private final ParamLookupPort paramService;
 	private final LockTemplate lockTemplate;
 
 	/** 上次扫描时间戳（本节点内存节流；集群多节点各自节流 + 分布式锁兜底） */
 	private volatile long lastScanAt;
 
 	public NotifyRetryJob(SysNotifyRecordMapper recordMapper, NotifyDispatcher dispatcher,
-						  ParamService paramService, LockTemplate lockTemplate) {
+						  ParamLookupPort paramService, LockTemplate lockTemplate) {
 		this.recordMapper = recordMapper;
 		this.dispatcher = dispatcher;
 		this.paramService = paramService;

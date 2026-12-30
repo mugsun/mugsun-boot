@@ -134,11 +134,15 @@ public class SysOperLogController {
 	}
 
 	/** 审计完整性验签：重算哈希链 + 验证 SM2 签名，检出篡改并定位首个被篡改记录。
-	 *  仅平台超管可触发（链条横跨全租户，防租户管理员越权扫描或触发全量验签 DoS）；limit&gt;0 只校最近 N 条。 */
+	 *  仅平台超管可触发；传 {@code tenantId} 按租户独立验链（走 {@code (tenant_id, id)} 索引），不传则兼容全租户验链；limit&gt;0 只校最近 N 条。 */
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:oper-log:verify")
 	@GetMapping("/verify")
-	public R<java.util.Map<String, Object>> verify(@RequestParam(required = false) Integer limit) {
+	public R<java.util.Map<String, Object>> verify(@RequestParam(required = false) Integer limit,
+												   @RequestParam(required = false) String tenantId) {
 		com.mugsun.boot.tenant.TenantContext.requirePlatformSuperAdmin();
+		if (tenantId != null && !tenantId.isBlank()) {
+			return R.data(operationLogService.verifyTenant(tenantId, limit));
+		}
 		return R.data(operationLogService.verify(limit));
 	}
 

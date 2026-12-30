@@ -21,7 +21,7 @@ import java.util.List;
  * {@code List<SysDict>} 泛型擦除导致 Redis 命中时抛出 {@code ClassCastException}。
  */
 @Service
-public class DictService {
+public class DictService implements com.mugsun.boot.system.spi.DictTranslatePort {
 
 	private static final TypeReference<List<SysDict>> DICT_LIST_TYPE = new TypeReference<>() {
 	};

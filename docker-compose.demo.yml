@@ -36,7 +36,7 @@ services:
       SMS_SK: unset
       SMS_SIGNATURE: unset
       SMS_TEMPLATE_ID: unset
-    entrypoint: ["sh", "-c", ". /secrets/boot.env && exec java $$JAVA_OPTS -jar /app/app.jar --mugsun.demo.migrate-only=true"]
+    entrypoint: ["sh", "-c", ". /secrets/boot.env && exec java $$JAVA_CDS_OPTS $$JAVA_OPTS -jar /app/app.jar --mugsun.demo.migrate-only=true"]
     volumes:
       - secrets-boot:/secrets:ro
     depends_on:
@@ -98,7 +98,7 @@ services:
       # 显式只信任 pc（Nginx）的固定地址
       MUGSUN_OPENAPI_TRUSTED_PROXIES: ${MUGSUN_PC_IP:-${MUGSUN_NET_PREFIX:-172.30.88}.10}/32
     # boot.env 里是 owner 口令：读完后换成低权限账号口令
-    entrypoint: ["sh", "-c", ". /secrets/boot.env && export JDBC_PASSWORD=\"$$MUGSUN_DEMO_RO_DB_PASSWORD\" TRACK_JDBC_PASSWORD=\"$$MUGSUN_DEMO_TRACK_DB_PASSWORD\" && exec java $$JAVA_OPTS -jar /app/app.jar"]
+    entrypoint: ["sh", "-c", ". /secrets/boot.env && export JDBC_PASSWORD=\"$$MUGSUN_DEMO_RO_DB_PASSWORD\" TRACK_JDBC_PASSWORD=\"$$MUGSUN_DEMO_TRACK_DB_PASSWORD\" && exec java $$JAVA_CDS_OPTS $$JAVA_OPTS -jar /app/app.jar"]
     volumes:
       - boot-logs:/app/logs
     depends_on:

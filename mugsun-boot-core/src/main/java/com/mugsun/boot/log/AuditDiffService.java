@@ -1,6 +1,6 @@
 package com.mugsun.boot.log;
 
-import com.mugsun.boot.system.service.DictService;
+import com.mugsun.boot.system.spi.DictTranslatePort;
 import org.springframework.stereotype.Service;
 
 import java.lang.reflect.Field;
@@ -16,9 +16,9 @@ import java.util.Objects;
 @Service
 public class AuditDiffService {
 
-	private final DictService dictService;
+	private final DictTranslatePort dictService;
 
-	public AuditDiffService(DictService dictService) {
+	public AuditDiffService(DictTranslatePort dictService) {
 		this.dictService = dictService;
 	}
 

@@ -4,7 +4,7 @@ import com.mugsun.boot.AbstractIntegrationTest;
 import com.mugsun.boot.demo.LogDataSourceRouter;
 import com.mugsun.boot.log.entity.SysOperLog;
 import com.mugsun.boot.log.mapper.SysOperLogMapper;
-import com.mugsun.boot.system.service.ParamService;
+import com.mugsun.boot.system.spi.ParamLookupPort;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mybatisflex.core.row.Db;
 import org.junit.jupiter.api.Test;
@@ -28,7 +28,7 @@ class OperLogChainGuardTest extends AbstractIntegrationTest {
 	@Autowired
 	SysOperLogMapper mapper;
 	@Autowired
-	ParamService paramService;
+	ParamLookupPort paramLookupPort;
 	@Autowired
 	PlatformTransactionManager txManager;
 	@Autowired
@@ -59,8 +59,8 @@ class OperLogChainGuardTest extends AbstractIntegrationTest {
 	@Test
 	@Timeout(value = 90, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	void twoInstancesConcurrentAppendsKeepSingleChain() throws Exception {
-		// 两个独立实例（各自的本地锁）模拟两个节点并发写，只能靠数据库链头锁串行
-		OperationLogService other = new OperationLogService(mapper, paramService, txManager, logRouter, 64);
+		// 两个独立实例（各自的本地锁）模拟两个节点并发写，只能靠数据库租户链头行锁串行
+		OperationLogService other = new OperationLogService(mapper, paramLookupPort, txManager, logRouter, 64);
 		long before = count();
 		CountDownLatch go = new CountDownLatch(1);
 		for (int i = 0; i < 20; i++) {
@@ -96,13 +96,14 @@ class OperLogChainGuardTest extends AbstractIntegrationTest {
 	@Test
 	@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	void anonymousOverflowFallsBackToSyncAppendWhileAuthenticatedIsUnbounded() throws Exception {
-		OperationLogService bounded = new OperationLogService(mapper, paramService, txManager, logRouter, 1);
+		OperationLogService bounded = new OperationLogService(mapper, paramLookupPort, txManager, logRouter, 1);
 		long before = count();
 		CountDownLatch locked = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
-		// 另一事务占住链头锁，让排队的审计任务卡住
+		// 另一事务占住匿名租户链头行锁，让排队的匿名审计任务卡住（不影响其他命名租户）
 		Thread holder = Thread.ofVirtual().start(() -> new TransactionTemplate(txManager).executeWithoutResult(s -> {
-			TenantContext.ignore(() -> Db.selectObjectList("SELECT id FROM sys_oper_log_chain WHERE id = 1 FOR UPDATE"));
+			TenantContext.ignore(() -> Db.selectObjectList(
+				"SELECT tenant_id FROM sys_oper_log_tenant_chain WHERE tenant_id = '__ANON__' FOR UPDATE"));
 			locked.countDown();
 			try {
 				release.await(30, TimeUnit.SECONDS);

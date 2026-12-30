@@ -108,7 +108,7 @@ services:
       context: .
       dockerfile: docker/full/boot.Dockerfile
     # 读首启生成的后端专用密钥文件（只读挂载、0600 属 uid 10001），再以 java 为 PID 1 启动（兼容 GHCR 预构建镜像）
-    entrypoint: ["sh", "-c", ". /secrets/boot.env && exec java $$JAVA_OPTS -jar /app/app.jar"]
+    entrypoint: ["sh", "-c", ". /secrets/boot.env && exec java $$JAVA_CDS_OPTS $$JAVA_OPTS -jar /app/app.jar"]
     environment:
       SPRING_PROFILES_ACTIVE: prod
       # JVM 默认时区：应用取的当前时间和数据库会话的 now() 都跟它走（PostgreSQL 驱动建连时把会话时区设成 JVM 时区）

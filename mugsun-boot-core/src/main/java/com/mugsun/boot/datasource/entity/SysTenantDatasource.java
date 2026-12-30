@@ -88,4 +88,19 @@ public class SysTenantDatasource extends BaseEntity {
 	public void setRemark(String remark) {
 		this.remark = remark;
 	}
+
+	/** 转为纯配置快照（位于 datasource 域内，避免控制器反向耦合 system.service） */
+	public static com.mugsun.boot.datasource.spi.TenantDatasourceConfig toConfig(SysTenantDatasource entity) {
+		if (entity == null) {
+			return null;
+		}
+		return new com.mugsun.boot.datasource.spi.TenantDatasourceConfig(
+			entity.getTenantCode(),
+			entity.getIsolationType(),
+			entity.getDsUrl(),
+			entity.getDsUsername(),
+			entity.getDsPassword(),
+			entity.getSchemaName()
+		);
+	}
 }

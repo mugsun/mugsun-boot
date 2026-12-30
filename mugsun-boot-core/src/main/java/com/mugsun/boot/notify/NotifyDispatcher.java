@@ -6,7 +6,7 @@ import com.mugsun.boot.notify.channel.MessageChannel;
 import com.mugsun.boot.notify.channel.NotifyMessage;
 import com.mugsun.boot.notify.entity.SysNotifyRecord;
 import com.mugsun.boot.notify.mapper.SysNotifyRecordMapper;
-import com.mugsun.boot.system.service.ParamService;
+import com.mugsun.boot.system.spi.ParamLookupPort;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mybatisflex.core.query.QueryWrapper;
 import org.slf4j.Logger;
@@ -29,10 +29,10 @@ public class NotifyDispatcher {
 	private static final Logger log = LoggerFactory.getLogger(NotifyDispatcher.class);
 
 	private final SysNotifyRecordMapper recordMapper;
-	private final ParamService paramService;
+	private final ParamLookupPort paramService;
 	private final Map<String, MessageChannel> channels;
 
-	public NotifyDispatcher(SysNotifyRecordMapper recordMapper, ParamService paramService,
+	public NotifyDispatcher(SysNotifyRecordMapper recordMapper, ParamLookupPort paramService,
 							List<MessageChannel> channelList) {
 		this.recordMapper = recordMapper;
 		this.paramService = paramService;

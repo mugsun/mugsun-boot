@@ -37,19 +37,9 @@ public class LocalTenantDatasourceLookupPort implements TenantDatasourceLookupPo
 		return rows.stream().map(LocalTenantDatasourceLookupPort::toConfig).toList();
 	}
 
-	/** 实体转纯配置快照（供同进程控制器注册运行时池复用） */
+	/** 实体转纯配置快照（委托 {@link SysTenantDatasource#toConfig(SysTenantDatasource)}） */
 	public static TenantDatasourceConfig toConfig(SysTenantDatasource entity) {
-		if (entity == null) {
-			return null;
-		}
-		return new TenantDatasourceConfig(
-			entity.getTenantCode(),
-			entity.getIsolationType(),
-			entity.getDsUrl(),
-			entity.getDsUsername(),
-			entity.getDsPassword(),
-			entity.getSchemaName()
-		);
+		return SysTenantDatasource.toConfig(entity);
 	}
 
 	@Override

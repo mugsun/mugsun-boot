@@ -77,7 +77,7 @@ public class TenantDatasourceController {
 			}
 			// P0 一致性防线：启用态保存前先探活，连不上直接抛 400 不落库（杜绝提交后再 AfterCommit 失败留下僵尸记录）
 			if (Integer.valueOf(1).equals(param.getStatus())) {
-				registry.testConnection(com.mugsun.boot.system.service.LocalTenantDatasourceLookupPort.toConfig(param));
+				registry.testConnection(SysTenantDatasource.toConfig(param));
 			}
 			param.sanitizeForInsert();
 			datasourceMapper.insertSelective(param);
@@ -97,7 +97,7 @@ public class TenantDatasourceController {
 			}
 			// P0 一致性防线：启用态更新前先探活，连不上回滚且保留原库配置
 			if (Integer.valueOf(1).equals(param.getStatus())) {
-				registry.testConnection(com.mugsun.boot.system.service.LocalTenantDatasourceLookupPort.toConfig(param));
+				registry.testConnection(SysTenantDatasource.toConfig(param));
 			}
 			param.sanitizeForUpdate();
 			datasourceMapper.update(param);
@@ -109,7 +109,7 @@ public class TenantDatasourceController {
 		boolean enabled = full != null && Integer.valueOf(1).equals(full.getStatus());
 		com.mugsun.boot.common.tx.AfterCommit.execute(() -> {
 			if (enabled) {
-				registry.register(com.mugsun.boot.system.service.LocalTenantDatasourceLookupPort.toConfig(
+				registry.register(SysTenantDatasource.toConfig(
 					datasourceMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_code", tenantCode))));
 			} else if (tenantCode != null) {
 				registry.unregister(tenantCode);
@@ -151,7 +151,7 @@ public class TenantDatasourceController {
 				throw new ServiceException("请填写数据库用户名");
 			}
 		}
-		registry.testConnection(com.mugsun.boot.system.service.LocalTenantDatasourceLookupPort.toConfig(target));
+		registry.testConnection(SysTenantDatasource.toConfig(target));
 		return R.success("数据库连接测试通过");
 	}
 

@@ -7,7 +7,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.DataScopeConstants;
 import com.mugsun.boot.common.constant.RoleConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
-import com.mugsun.boot.common.module.ModuleMenuFilter;
+import com.mugsun.boot.system.service.ModuleMenuFilter;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysMenu;

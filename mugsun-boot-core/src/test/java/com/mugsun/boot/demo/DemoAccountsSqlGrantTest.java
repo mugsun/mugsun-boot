@@ -132,6 +132,10 @@ class DemoAccountsSqlGrantTest {
 		assertThat(log.getOrDefault("sys_oper_log_chain", Set.of()))
 			.as("链头锁 FOR UPDATE 需要 UPDATE 权限，只给 update_time 一列").contains("SELECT", "UPDATE(UPDATE_TIME)")
 			.doesNotContain("UPDATE", "INSERT", "DELETE");
+		assertThat(log.getOrDefault("sys_oper_log_tenant_chain", Set.of()))
+			.as("按租户分链链头表需要 SELECT/INSERT/UPDATE 权限，不允许 DELETE")
+			.contains("SELECT", "INSERT", "UPDATE")
+			.doesNotContain("DELETE");
 	}
 
 	@Test

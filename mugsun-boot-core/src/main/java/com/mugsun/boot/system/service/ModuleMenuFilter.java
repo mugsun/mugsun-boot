@@ -1,5 +1,8 @@
-package com.mugsun.boot.common.module;
+package com.mugsun.boot.system.service;
 
+import com.mugsun.boot.common.module.AiModuleStatus;
+import com.mugsun.boot.common.module.GisModuleStatus;
+import com.mugsun.boot.common.module.TrackModuleStatus;
 import com.mugsun.boot.system.entity.SysMenu;
 import org.springframework.stereotype.Component;
 

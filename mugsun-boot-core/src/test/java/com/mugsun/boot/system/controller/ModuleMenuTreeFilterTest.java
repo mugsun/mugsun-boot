@@ -1,7 +1,7 @@
 package com.mugsun.boot.system.controller;
 
 import com.mugsun.boot.common.constant.RoleConstants;
-import com.mugsun.boot.common.module.ModuleMenuFilter;
+import com.mugsun.boot.system.service.ModuleMenuFilter;
 import com.mugsun.boot.common.module.ModuleMenuFilterTest;
 import com.mugsun.boot.system.entity.SysMenu;
 import com.mugsun.boot.system.entity.SysRole;
