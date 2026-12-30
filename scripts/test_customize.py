@@ -171,7 +171,7 @@ class CliAndGenerationTests(unittest.TestCase):
             for removed in ("mugsun-boot-core", "mugsun-boot-gis", "mugsun-boot-track", "acme-erp-gis", "acme-erp-track"):
                 self.assertFalse((out_dir / removed).exists(), f"{removed} 不应存在")
 
-            # 3) 根 POM：重写项目坐标，严格保留上游 com.mugsun:mugsun-bom:1.0.0 与 Spring Boot Parent
+            # 3) 根 POM：重写项目坐标，严格保留上游 com.mugsun:mugsun-bom:1.1.0 与 Spring Boot Parent
             root_pom = (out_dir / "pom.xml").read_text(encoding="utf-8")
             self.assertIn("<groupId>org.springframework.boot</groupId>", root_pom)
             self.assertIn("<groupId>com.acme.erp</groupId>", root_pom)
@@ -186,7 +186,7 @@ class CliAndGenerationTests(unittest.TestCase):
                 root_pom,
                 r"<groupId>com\.mugsun</groupId>\s*<artifactId>mugsun-bom</artifactId>\s*<version>\$\{mugsun\.version\}</version>",
             )
-            self.assertIn("<mugsun.version>1.0.0</mugsun.version>", root_pom)
+            self.assertIn("<mugsun.version>1.1.0</mugsun.version>", root_pom)
             self.assertIn("<exclude>com.mugsun:mugsun-starter-xss</exclude>", root_pom)
 
             # 4) core POM：完整保留上游 com.mugsun:mugsun-starter-* 依赖
@@ -200,6 +200,10 @@ class CliAndGenerationTests(unittest.TestCase):
             self.assertRegex(
                 core_pom,
                 r"<groupId>com\.mugsun</groupId>\s*<artifactId>mugsun-starter-mybatis</artifactId>",
+            )
+            self.assertRegex(
+                core_pom,
+                r"<groupId>com\.mugsun</groupId>\s*<artifactId>mugsun-starter-datasource</artifactId>",
             )
 
             # 5) server POM：finalName、mainClass、profile 裁剪

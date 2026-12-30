@@ -6,7 +6,7 @@ import cn.dev33.satoken.annotation.SaMode;
 import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.common.i18n.Sentences;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.gis.GisAnalyzeService;
 import com.mugsun.boot.gis.Gis3dTilesSpec;
 import com.mugsun.boot.gis.GisConstants;

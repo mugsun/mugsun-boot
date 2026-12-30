@@ -2,7 +2,7 @@ package com.mugsun.boot.system.controller;
 
 import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;

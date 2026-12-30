@@ -5,7 +5,7 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.web.PageBounds;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysReport;
 import com.mugsun.boot.system.mapper.SysReportMapper;
 import com.mugsun.boot.system.spi.ReportDatasetMeta;

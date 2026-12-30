@@ -4,7 +4,7 @@
 
 ## 仓库是什么
 
-后端参考实现，依赖 [mugsun-core](https://github.com/mugsun/mugsun-core)（`1.0.0`，Spring Boot 4 + Jackson 3 `tools.jackson`，托管 `jqwik`）。Maven 多模块：
+后端参考实现，依赖 [mugsun-core](https://github.com/mugsun/mugsun-core)（`1.1.0`，Spring Boot 4 + Jackson 3 `tools.jackson`，托管 `jqwik` 与 `mugsun-starter-datasource`）。Maven 多模块：
 
 | 模块 | 作用 |
 | --- | --- |
@@ -20,7 +20,7 @@
 
 ## 租户与数据权限
 
-- **租户（`com.mugsun.boot.tenant`）**：`TenantContext`（`current`/`execute`/`ignore` 唯一忽略入口）、`MugsunTenantContextBridge`（桥接 `mugsun-core` `TenantContextHolder` 供 `OutboxTemplate`/`OutboxRelay` 使用）、`TenantTaskDecorator`、`TenantGuardInterceptor`（fail-closed：空会话租户拒绝、平台专属/写保护、套餐强制）、`TenantValidator`（`validate` + `validateForPath` 供 `/system/**`、`/api/mcp`、`/v1/**` 统一执行）。平台超管 = 平台租户 `000000` **且**持内置 `admin` 角色。
+- **租户（`com.mugsun.boot.tenant`）**：`TenantContext`（`current`/`execute`/`ignore` 唯一忽略入口）、`MugsunTenantContextBridge`（桥接 `mugsun-core` `TenantContextHolder` 供 `OutboxTemplate`/`OutboxRelay` 与 `mugsun-starter-datasource` 使用）、`ReadReplicaSpiConfiguration`（读写分离 `TenantDataSourceResolver` / `WriteStickyActorResolver` 业务适配）、`TenantTaskDecorator`、`TenantGuardInterceptor`（fail-closed：空会话租户拒绝、平台专属/写保护、套餐强制）、`TenantValidator`（`validate` + `validateForPath` 供 `/system/**`、`/api/mcp`、`/v1/**` 统一执行）。平台超管 = 平台租户 `000000` **且**持内置 `admin` 角色。
 - **数据权限（`com.mugsun.boot.datascope`）**：查询加 `@DataScope` + `DataScopeTables.register`；写接口不自动注入，须自行校验（用户管理用 `UserDataScopeGuard`）。与租户隔离正交。
 
 ## Flyway 单基线迁移
@@ -32,7 +32,7 @@
 下列红线全部由 CI 自动化阻断（不再靠人工背诵）：
 - **迁移与方言**：`SingleBaselineMigrationGuardTest`、`SqlReservedWordGuardTest`（仅允许 `flow_user.type`/`undo_log.context`）、`ColumnCapacityGuardTest`（Argon2id/SM4-GCM `<=255` + 六方言建表列宽）、`HighVolumeIndexGuardTest`、`ProtectedTableGuardTest`、`OpenGaussMigrationBanTest`、`scripts/check-released-migrations.sh`。
 - **认证、模块与依赖**：`AuthAndModuleGateCompletenessGuardTest`（全控制器认证/模块闸门/套餐闭环）、`TenantSurfaceGuardTest`、`SpiContractGuardTest`、`SpringAiSurfaceGuardTest`、`SpringComponentConstructorGuardTest`、`ProdJacksonTestGuardTest`（安全/认证/租户单测须用 `TestJson.prodJsonMapper()`）、`scripts/check-banned-dependencies.sh`（Spring AI / MCP 与 Jackson 3 单管道守卫）、`*I18nBundleTest`。
-- **属性与变异门禁**：`CryptoAndAuthPropertyTest`、`SecurityAndIsolationPropertyTest`（`jqwik`）；`-Pmutation` PITest 100% 变异与测试强度（含 `TotpService` 等 13 个高危核心类）。
+- **属性与变异门禁**：`CryptoAndAuthPropertyTest`、`SecurityAndIsolationPropertyTest`（`jqwik`）；`-Pmutation` PITest 100% 变异与测试强度（含 `TotpService` 等 12 个高危核心类）。
 
 ## 组件速查
 

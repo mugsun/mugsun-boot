@@ -4,7 +4,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.common.constant.FlowConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.security.spi.PermissionLookupPort;

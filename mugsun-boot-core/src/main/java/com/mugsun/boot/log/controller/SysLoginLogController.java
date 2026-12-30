@@ -4,7 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.mugsun.boot.auth.spi.LoginLockPort;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.web.PageBounds;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.log.OperationLog;
 import com.mugsun.boot.log.entity.SysLoginLog;
 import com.mugsun.boot.log.mapper.SysLoginLogMapper;

@@ -29,6 +29,11 @@
 			<groupId>com.mugsun</groupId>
 			<artifactId>mugsun-starter-mybatis</artifactId>
 		</dependency>
+		<!-- 读写分离底座（@ReadOnly 副本路由、写后即读主库粘滞、副本探活）由 core 的 starter-datasource 提供（版本由 mugsun-bom 托管） -->
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-starter-datasource</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>com.mugsun</groupId>
 			<artifactId>mugsun-starter-lock</artifactId>

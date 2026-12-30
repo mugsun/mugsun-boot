@@ -17,7 +17,7 @@ import tools.jackson.databind.node.ObjectNode;
 import com.mugsun.boot.common.constant.OssConstants;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.web.HighVolumePageHelper;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysAttach;
 import com.mugsun.boot.system.mapper.SysAttachMapper;
 import com.mugsun.boot.system.service.FileAccessService;

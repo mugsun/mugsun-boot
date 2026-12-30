@@ -179,6 +179,22 @@ powerjob:
 liteflow:
   rule-source: flow/*.el.xml
 mugsun:
+  datasource:
+    read-replica:
+      # 写后即读粘滞过滤器跳过的登录/验证码/日志埋点/健康检查路径（mugsun-starter-datasource 底座默认仅排除 /actuator 与 /ping）
+      write-sticky-excluded-paths:
+        - /auth/login
+        - /auth/logout
+        - /auth/captcha
+        - /auth/refresh
+        - /app/auth/login
+        - /app/auth/logout
+        - /app/captcha
+        - /track/collect
+        - /system/api-log
+        - /system/error-log
+        - /actuator
+        - /ping
   file:
     local-access:
       # 本地存储直出 /file/**：公开前缀匿名可取，其余对象须带短时签名（授权下载接口签发）

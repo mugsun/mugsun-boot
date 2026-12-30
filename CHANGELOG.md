@@ -31,6 +31,9 @@
   （含 12 张 16:9 满幅旋转场景）、`icons/` 增至 60 个（同步补齐 `name_en`）。
 
 ### 变更
+- 升级 `mugsun-core` 依赖至 `1.1.0` 并引入 `mugsun-starter-datasource`，
+  移除本地重复读写分离实现，改以薄 SPI 适配器接入租户上下文、Sa-Token、
+  Redis 与 Micrometer（全仓 38 处 `@ReadOnly` 切至 `com.mugsun.core.datasource`）。
 - 升级 Spring Boot 4.1.4 安全基线（Tomcat/BouncyCastle/Tika/Spring AI）。
 - `Dockerfile` 构建阶段启用 `--platform=$BUILDPLATFORM`、补齐 MIT OCI 标签并
   对齐非 root `uid/gid 10001`；同步 README 预构建镜像用法与生态版本。

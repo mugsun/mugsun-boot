@@ -6,7 +6,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import tools.jackson.databind.JsonNode;
 import com.mugsun.boot.common.constant.MonitorConstants;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.log.OperationLog;
 import com.mugsun.boot.monitor.OperatorNameLookup;
 import com.mugsun.boot.monitor.entity.SysErrorLog;

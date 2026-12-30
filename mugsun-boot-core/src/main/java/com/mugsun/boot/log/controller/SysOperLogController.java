@@ -1,7 +1,7 @@
 package com.mugsun.boot.log.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.log.entity.SysOperLog;
 import com.mugsun.boot.log.mapper.SysOperLogMapper;
 import com.mugsun.core.tool.api.R;

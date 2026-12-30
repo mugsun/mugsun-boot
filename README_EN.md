@@ -89,10 +89,10 @@
 
 ## Why mugsun-boot
 
-- **Modern, Clean Java Baseline**: Built on **JDK 21**, **Spring Boot 4.1.3**, and pure **Jackson 3** (`tools.jackson.*`, with Maven Enforcer banning Jackson 2 bridges), powered by MyBatis-Flex, Sa-Token, JetCache, and [mugsun-core](https://github.com/mugsun/mugsun-core) `1.0.0`.
+- **Modern, Clean Java Baseline**: Built on **JDK 21**, **Spring Boot 4.1.4**, and pure **Jackson 3** (`tools.jackson.*`, with Maven Enforcer banning Jackson 2 bridges), powered by MyBatis-Flex, Sa-Token, JetCache, and [mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0`.
 - **Single-JAR Modular Monolith**: **5 Maven modules** (`1,001` main Java classes, `119` REST controllers, `1,964` test methods). Optional **GIS**, **Analytics**, and **AI** modules can be pruned at build time via Maven profiles or toggled at runtime via env vars.
 - **One Codebase, Six SQL Dialects**: Single-baseline `V1__baseline.sql` migrations for **PostgreSQL 16**, **MySQL 8.4**, **Dameng DM8**, **openGauss 6**, **Oracle 23**, and **SQL Server 2022** (plus **KingbaseES 9** PG-compat), protected by immutable SHA-256 release checks in CI.
-- **Defense-in-Depth & Verified Quality**: Native **SM2 / SM3 / SM4-GCM** cryptography, concurrency-bounded **Argon2id**, **SM3+SM2 tamper-evident audit hash-chain**, fail-closed multi-tenancy, and a **3-Stage OIDC Quality Gate** (**100% PITest mutation coverage** across 13 core security classes, jqwik property tests, and Sigstore provenance attestation).
+- **Defense-in-Depth & Verified Quality**: Native **SM2 / SM3 / SM4-GCM** cryptography, concurrency-bounded **Argon2id**, **SM3+SM2 tamper-evident audit hash-chain**, fail-closed multi-tenancy, and a **3-Stage OIDC Quality Gate** (**100% PITest mutation coverage** across 12 core security classes, jqwik property tests, and Sigstore provenance attestation).
 
 ---
 
@@ -124,7 +124,7 @@ Turnkey zero-compilation read-only demo kit for a 2 vCPU / 4 GB VPS (see [`deplo
 <details>
 <summary><strong>Local Development (JDK 21 + Maven 3.9+) &amp; Health Check</strong></summary>
 
-[mugsun-core](https://github.com/mugsun/mugsun-core) `1.0.0` is published on Maven Central and resolves automatically. Always build and run from the repository root with `-am` so local modules stay in sync:
+[mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0` is published on Maven Central and resolves automatically. Always build and run from the repository root with `-am` so local modules stay in sync:
 
 ```bash
 git clone https://github.com/mugsun/mugsun-boot.git && cd mugsun-boot
@@ -251,7 +251,7 @@ See [Architecture](https://mugsun.com/en/guide/architecture) and [Module Assembl
 
 ### One-Command Package Rename & Module Pruning CLI
 
-Zero-dependency Python 3 customizer ([`scripts/customize.py`](./scripts/customize.py)) rewrites project Maven coordinates and Java root packages (while strictly preserving upstream `com.mugsun:mugsun-bom:1.0.0` and `mugsun-starter-*` dependencies), prunes unwanted optional modules (`gis`, `track`, `ai`) and SQL dialects, and updates `AutoConfiguration.imports`, `@MapperScan`, `logback-spring.xml`, `Dockerfile`, and the Helm chart:
+Zero-dependency Python 3 customizer ([`scripts/customize.py`](./scripts/customize.py)) rewrites project Maven coordinates and Java root packages (while strictly preserving upstream `com.mugsun:mugsun-bom:1.1.0` and `mugsun-starter-*` dependencies), prunes unwanted optional modules (`gis`, `track`, `ai`) and SQL dialects, and updates `AutoConfiguration.imports`, `@MapperScan`, `logback-spring.xml`, `Dockerfile`, and the Helm chart:
 
 ```bash
 # Keep core + ai + server on PostgreSQL and emit a standalone project
@@ -294,7 +294,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 | **Password & MFA Hardening** | Concurrency-bounded **Argon2id** (`KdfBoundedPasswordEncoder`) with transparent BCrypt migration; TOTP 2FA with 10 Argon2id-hashed one-time recovery codes; [behavioral captcha](https://mugsun.com/en/pc/captcha) and `PlaintextPasswordTlsGate`. |
 | **Tamper-Evident Audit Chain** | Every `sys_oper_log` row chains `SM3(canonical ‖ prev_hash)` and carries an **SM2** signature; one-click chain verification pinpoints the exact first tampered record. MLPS 2.0 Level 3 mapping in [docs/security](./docs/security/等保2.0三级条款映射.md) (ZH). |
 | **Architecture & Enforcer Guards** | 12 architectural guard tests (`com.mugsun.boot.arch`) enforce tenant isolation, production-parity Jackson 3 tests, module toggles, and repo cleanliness; Maven Enforcer bans Jackson 2 bridges, `io.modelcontextprotocol*`, and non-whitelisted Spring AI packages (only 4 core libraries allowed). |
-| **3-Stage OIDC Quality Gate** | [quality-gate.yml](./.github/workflows/quality-gate.yml): **Stage 1** runs full tests, JaCoCo, SpotBugs + FindSecBugs, **jqwik** property tests, and **PITest 100% mutation coverage** on 13 core security classes; **Stage 2** evaluates from trusted `main` rules with Trivy (vuln/secret/misconfig), CycloneDX SBOM, and Semgrep SAST; **Stage 3** issues **Sigstore OIDC** build provenance attestations on `main`; [ci.yml](./.github/workflows/ci.yml) and [repo-checks.yml](./.github/workflows/repo-checks.yml) run full-history Gitleaks secret scanning and workflow lint. |
+| **3-Stage OIDC Quality Gate** | [quality-gate.yml](./.github/workflows/quality-gate.yml): **Stage 1** runs full tests, JaCoCo, SpotBugs + FindSecBugs, **jqwik** property tests, and **PITest 100% mutation coverage** on 12 core security classes; **Stage 2** evaluates from trusted `main` rules with Trivy (vuln/secret/misconfig), CycloneDX SBOM, and Semgrep SAST; **Stage 3** issues **Sigstore OIDC** build provenance attestations on `main`; [ci.yml](./.github/workflows/ci.yml) and [repo-checks.yml](./.github/workflows/repo-checks.yml) run full-history Gitleaks secret scanning and workflow lint. |
 | **10M-Row Benchmarks** | Full latency, throughput, and soak-stability benchmarks are published at [Benchmarks](https://mugsun.com/en/guide/benchmark). |
 
 ---
@@ -313,7 +313,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 | --- | --- | --- |
 | **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | **`v1.0.0`** | **Modular Spring Boot 4 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects)** |
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
-| [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.0.0` | Maven Central foundation (BOM + zero-Spring core tool + 16 Spring Boot 4 starters) |
+| [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.1.0` | Maven Central foundation (BOM + zero-Spring core tool + 17 Spring Boot 4 starters) |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
 | [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [mugsun.com](https://mugsun.com/en/) & `llms.txt` source |

@@ -16,7 +16,7 @@
 FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
 WORKDIR /build
 
-# mugsun-core 1.0.0 由 Maven Central / 本地 .m2 缓存直接解析，无需同级 mugsun-core/ 源码上下文
+# mugsun-core 1.1.0 由 Maven Central / 本地 .m2 缓存直接解析，无需同级 mugsun-core/ 源码上下文
 
 # 默认带 -Pfull,kingbase,dameng,mysql 构建（显式 -P 会关掉默认激活的 full，所以 full 要写上）：
 # 镜像内置 PG / 人大金仓 / 达梦 / openGauss / MySQL JDBC 驱动；Oracle 23 与 SQL Server 2022 驱动体积较大，

@@ -1,6 +1,6 @@
 # 读写分离与水平分库分表架构指南
 
-本文说明 `mugsun-boot` 基于 MyBatis-Flex `FlexDataSource` 的声明式读写分离机制（`@ReadOnly` + `ReadOnlyReplicaAspect`），说明它与多租户数据源路由（`@TenantRouted`）及事务边界的协同规则，并给出面向亿级数据的分库分表演进路线。
+本文说明 `mugsun-boot` 基于 `mugsun-starter-datasource`（`com.mugsun.core.datasource.*`）与 MyBatis-Flex `FlexDataSource` 的声明式读写分离机制（`@ReadOnly` + `ReadOnlyReplicaAspect`），说明它与多租户数据源路由（`@TenantRouted`）及事务边界的协同规则，并给出面向亿级数据的分库分表演进路线。
 
 ## 1. 为什么采用「渐进式扩展」而非一步分片
 
@@ -94,7 +94,7 @@ public class AuditQueryService {
         return highVolumePageHelper.paginate(...);
     }
 
-    @ReadOnly("replica-analytics")
+    @ReadOnly(replica = "replica-analytics")
     public ReportSummary heavyReport(ReportQuery query) {
         // 指定专用分析副本，避免慢查询拖累常规在线读副本
         return reportMapper.aggregate(query);

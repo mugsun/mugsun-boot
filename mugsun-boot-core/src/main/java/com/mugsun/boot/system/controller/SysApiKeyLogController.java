@@ -3,7 +3,7 @@ package com.mugsun.boot.system.controller;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.mugsun.boot.common.web.HighVolumePageHelper;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 import com.mugsun.boot.system.entity.SysApiKey;
 import com.mugsun.boot.system.entity.SysApiKeyLog;
 import com.mugsun.boot.system.mapper.SysApiKeyLogMapper;

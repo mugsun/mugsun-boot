@@ -80,7 +80,7 @@ class ReadOnlyAnnotationGuardTest {
 	void guardRejectsViolationsAndAllowsSafeReadOnlyMethods(@TempDir Path tmp) throws IOException {
 		writeFile(tmp.resolve("mugsun-boot-core/src/main/java/com/mugsun/boot/demo/BadClassLevel.java"), """
 			package com.mugsun.boot.demo;
-			import com.mugsun.boot.datasource.ReadOnly;
+			import com.mugsun.core.datasource.ReadOnly;
 			@ReadOnly
 			public class BadClassLevel {
 				public void list() {}
@@ -88,7 +88,7 @@ class ReadOnlyAnnotationGuardTest {
 			""");
 		writeFile(tmp.resolve("mugsun-boot-core/src/main/java/com/mugsun/boot/demo/BadTxConflict.java"), """
 			package com.mugsun.boot.demo;
-			import com.mugsun.boot.datasource.ReadOnly;
+			import com.mugsun.core.datasource.ReadOnly;
 			import org.springframework.transaction.annotation.Transactional;
 			public class BadTxConflict {
 				@ReadOnly
@@ -102,7 +102,7 @@ class ReadOnlyAnnotationGuardTest {
 			""");
 		writeFile(tmp.resolve("mugsun-boot-core/src/main/java/com/mugsun/boot/demo/BadClassTx.java"), """
 			package com.mugsun.boot.demo;
-			import com.mugsun.boot.datasource.ReadOnly;
+			import com.mugsun.core.datasource.ReadOnly;
 			import org.springframework.transaction.annotation.Transactional;
 			@Transactional
 			public class BadClassTx {
@@ -112,7 +112,7 @@ class ReadOnlyAnnotationGuardTest {
 			""");
 		writeFile(tmp.resolve("mugsun-boot-core/src/main/java/com/mugsun/boot/auth/AuthController.java"), """
 			package com.mugsun.boot.auth;
-			import com.mugsun.boot.datasource.ReadOnly;
+			import com.mugsun.core.datasource.ReadOnly;
 			public class AuthController {
 				@ReadOnly
 				public void loginCheck() {}
@@ -120,7 +120,7 @@ class ReadOnlyAnnotationGuardTest {
 			""");
 		writeFile(tmp.resolve("mugsun-boot-ai/src/main/java/com/mugsun/boot/ai/service/AiQuotaBizService.java"), """
 			package com.mugsun.boot.ai.service;
-			import com.mugsun.boot.datasource.ReadOnly;
+			import com.mugsun.core.datasource.ReadOnly;
 			public class AiQuotaBizService {
 				@ReadOnly
 				public void checkQuota() {}
@@ -128,7 +128,7 @@ class ReadOnlyAnnotationGuardTest {
 			""");
 		writeFile(tmp.resolve("mugsun-boot-core/src/main/java/com/mugsun/boot/demo/BadLockedRead.java"), """
 			package com.mugsun.boot.demo;
-			import com.mugsun.boot.datasource.ReadOnly;
+			import com.mugsun.core.datasource.ReadOnly;
 			import com.mugsun.core.lock.annotation.DistributedLock;
 			public class BadLockedRead {
 				@ReadOnly

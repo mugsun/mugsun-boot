@@ -2,7 +2,7 @@ package com.mugsun.boot.ai.service;
 
 import com.mugsun.boot.common.web.HighVolumePageHelper;
 import com.mugsun.boot.common.web.PageBounds;
-import com.mugsun.boot.datasource.ReadOnly;
+import com.mugsun.core.datasource.ReadOnly;
 
 import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.ai.AiConstants;

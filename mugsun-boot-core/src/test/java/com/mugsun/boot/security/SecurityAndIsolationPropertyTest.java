@@ -4,9 +4,7 @@ import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.common.web.PageBounds;
-import com.mugsun.boot.datasource.ReadOnlyContext;
-import com.mugsun.boot.datasource.ReadOnlyReplicaAspect;
-import com.mugsun.boot.datasource.ReadReplicaProperties;
+import com.mugsun.boot.datasource.ReadReplicaSpiConfiguration;
 import com.mugsun.boot.datasource.TenantDataSourceRegistry;
 import com.mugsun.boot.support.TestJson;
 import com.mugsun.boot.tenant.TenantContext;
@@ -14,6 +12,10 @@ import com.mugsun.boot.tenant.TenantGuardInterceptor;
 import com.mugsun.boot.tenant.TenantValidator;
 import com.mugsun.boot.tenant.spi.TenantLookupPort;
 import com.mugsun.boot.tenant.spi.TenantSnapshot;
+import com.mugsun.core.datasource.ReadOnlyContext;
+import com.mugsun.core.datasource.ReadOnlyReplicaAspect;
+import com.mugsun.core.datasource.ReadReplicaProperties;
+import com.mugsun.core.datasource.TenantDataSourceResolver;
 import com.mugsun.core.lock.template.LockTemplate;
 import com.mugsun.core.tool.exception.ForbiddenException;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -339,11 +341,10 @@ class SecurityAndIsolationPropertyTest {
 	}
 
 	private static ReadOnlyReplicaAspect instantiateAspect(
-			DataSource ds, ReadReplicaProperties props, TenantDataSourceRegistry registry) throws Exception {
-		var ctor = ReadOnlyReplicaAspect.class.getDeclaredConstructor(
-			DataSource.class, ReadReplicaProperties.class, TenantDataSourceRegistry.class);
-		ctor.setAccessible(true);
-		return ctor.newInstance(ds, props, registry);
+			DataSource ds, ReadReplicaProperties props, TenantDataSourceRegistry registry) {
+		TenantDataSourceResolver resolver =
+			tenantId -> ReadReplicaSpiConfiguration.isPrimaryDataSource(registry, tenantId);
+		return new ReadOnlyReplicaAspect(ds, props, resolver, null);
 	}
 
 	private static String invokeSelect(Method m, ReadOnlyReplicaAspect aspect, String requested) {
