@@ -41,6 +41,8 @@
   预构建镜像（`mugsun-boot:1.0.0` / `mugsun-pc:1.0.0`）。
 
 ### 修复
+- 修复 `ReadReplicaSpiConfiguration` 只读副本 Micrometer 指标弱引用被 GC 回收
+  退化为 `NaN` 问题，并校准 `OperLogChainGuardTest` 按租户分链唯一性断言。
 - 修复 `@ReadOnly` 嵌套 `forcePrimary` 键恢复、写事务误落从库及故障重试主库。
 - 修复 Warm-Flow 待办 `del_flag` 空值漏查与超管切入子租户数据权限为空问题。
 - 修复 WebSocket 握手未校验停用或已删租户生命周期的问题，拒连返回 403。

@@ -166,9 +166,10 @@ class ReadReplicaSpiConfigurationTest {
 				assertThat(tenantResolver.isPrimaryDataSource("acme")).isFalse();
 				assertThat(tenantResolver.isPrimaryDataSource("000000")).isTrue();
 
-				// 2) Micrometer ReplicaMetricsRegistrar：探测后暴露健康度与延迟指标
+				// 2) Micrometer ReplicaMetricsRegistrar：探测后暴露健康度与延迟指标（强引用抗 GC）
 				ReadReplicaHealthTracker healthTracker = ctx.getBean(ReadReplicaHealthTracker.class);
 				healthTracker.probeAll();
+				System.gc();
 				Gauge healthyGauge = meterRegistry.find(ReadReplicaHealthTracker.METRIC_HEALTHY)
 					.tag("key", "replica1").gauge();
 				Gauge lagGauge = meterRegistry.find(ReadReplicaHealthTracker.METRIC_LAG_SECONDS)

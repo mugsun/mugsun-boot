@@ -79,8 +79,11 @@ class OperLogChainGuardTest extends AbstractIntegrationTest {
 		Map<String, Object> r = service.verify(25);
 		assertThat(r.get("valid")).as(String.valueOf(r)).isEqualTo(true);
 		long dupChainPrev = TenantContext.ignore(() -> Db.selectCount(
-			"SELECT count(*) FROM (SELECT prev_hash FROM sys_oper_log WHERE chain_prev IS NOT NULL GROUP BY prev_hash HAVING count(*) > 1) t"));
+			"SELECT count(*) FROM (SELECT chain_prev FROM sys_oper_log WHERE chain_prev IS NOT NULL GROUP BY chain_prev HAVING count(*) > 1) t"));
 		assertThat(dupChainPrev).isZero();
+		long dupTenantPrevHash = TenantContext.ignore(() -> Db.selectCount(
+			"SELECT count(*) FROM (SELECT tenant_id, prev_hash FROM sys_oper_log WHERE chain_prev IS NOT NULL GROUP BY tenant_id, prev_hash HAVING count(*) > 1) t"));
+		assertThat(dupTenantPrevHash).isZero();
 	}
 
 	@Test
