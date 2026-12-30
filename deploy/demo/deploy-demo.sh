@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mugsun 公开只读演示站一键幂等部署脚本（支持生产 Auto-HTTPS 与本地 HTTP 冒烟模式）
-# 兼容 macOS bash 3.2 与 Linux bash 4/5；零 Maven/Node 编译（直接拉取 GHCR 1.0.0 预构建镜像）。
+# 兼容 macOS bash 3.2 与 Linux bash 4/5；零 Maven/Node 编译（直接拉取 GHCR 1.1.0 预构建镜像）。
 #
 # 用法示例：
 #   ./deploy/demo/deploy-demo.sh --domain demo.mugsun.com

@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
 ### 新增
 - 新增六方言 V19 按租户分链审计迁移（`sys_oper_log_tenant_chain` +
   `idx_oper_log_tenant_chain_id`），消灭全局单行锁热点并支持按租户独立验链。

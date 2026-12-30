@@ -102,7 +102,7 @@ services:
 
   boot:
     # 默认拉取 GHCR 多架构预构建镜像（linux/amd64 + linux/arm64）；加 --build 则从当前源码重建
-    image: ${MUGSUN_BOOT_IMAGE:-ghcr.io/mugsun/mugsun-boot:1.0.0}
+    image: ${MUGSUN_BOOT_IMAGE:-ghcr.io/mugsun/mugsun-boot:1.1.0}
     pull_policy: missing
     build:
       context: .
@@ -160,7 +160,7 @@ services:
     # （nginx-unprivileged 非 root、digest 钉版、CSP、网关 CIDR、XFF 覆盖）。
     # 源码钉可复现提交（不跟浮动 main）；pc 镜像里 pnpm 用 --frozen-lockfile，登录页使用行为验证码，
     # 依赖 npm @mugsun/track-web@1.0.0，无需额外 track 构建上下文。
-    image: ${MUGSUN_PC_IMAGE:-ghcr.io/mugsun/mugsun-pc:1.0.0}
+    image: ${MUGSUN_PC_IMAGE:-ghcr.io/mugsun/mugsun-pc:1.1.0}
     pull_policy: missing
     build:
       context: ${MUGSUN_PC_SRC:-https://github.com/mugsun/mugsun-pc.git#02f3be94974cc62eeff9d77f50258863f222445a}
