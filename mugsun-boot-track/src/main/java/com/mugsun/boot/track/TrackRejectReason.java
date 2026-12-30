@@ -25,8 +25,8 @@ public enum TrackRejectReason {
 		"多为用户设备时间不准，少量可忽略；比例高时检查是否有自定义 ts 或离线补发积压过久。"),
 	RATE_LIMITED("fail", "同一 IP 对这个应用的上报超过每分钟上限（429）。",
 		"检查是否有循环/重复上报（如在渲染函数里 track）；公司出口 NAT 共用 IP 时，请管理员调高 track.collect.rate-limit 参数。"),
-	BATCH_TRUNCATED("warn", "一次上报的事件条数超过上限，多出的被截掉。",
-		"调小 SDK 的 batchSize，或升级 SDK（新版自动分批）。"),
+	BATCH_TOO_LARGE("fail", "一次上报的事件条数超过上限，整批未接收。",
+		"请将 SDK 的 maxBatchSize 调整到服务端上限以内。"),
 	QUEUE_FULL("warn", "服务端写入队列已满，部分事件被丢弃（服务端背压）。",
 		"这是服务端容量问题：联系运维检查埋点库写入和消费延迟，必要时扩容。"),
 	IDENTIFY_REJECTED("warn", "identify 被拒：没有带登录令牌，或令牌用户与传入的 userId 不一致，未建立身份映射。",
@@ -78,7 +78,7 @@ public enum TrackRejectReason {
 			case "bad_name" -> BAD_EVENT_NAME;
 			case "event_disabled" -> EVENT_DISABLED;
 			case "ts_absurd" -> TS_ABSURD;
-			case "batch_truncated" -> BATCH_TRUNCATED;
+			case "batch_too_large" -> BATCH_TOO_LARGE;
 			case "queue_full" -> QUEUE_FULL;
 			case "identify_no_token", "identify_user_mismatch" -> IDENTIFY_REJECTED;
 			case "token_tenant_mismatch" -> TENANT_MISMATCH;

@@ -4,6 +4,7 @@ import com.mugsun.boot.common.i18n.StoredSentence;
 import com.mugsun.core.i18n.message.I18n;
 
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * collect 端点拒收信号：携带 HTTP 状态码（400 协议/应用非法，413 超限，429 限流），
@@ -22,6 +23,7 @@ public class TrackCollectException extends RuntimeException {
 	/** 原文；带变量的句子用 {0}、{1} 占位 */
 	private final String pattern;
 	private final Object[] args;
+	private final Map<String, Integer> receipt;
 
 	public TrackCollectException(int status, String message) {
 		this(status, null, message, NO_ARGS);
@@ -37,11 +39,32 @@ public class TrackCollectException extends RuntimeException {
 	}
 
 	private TrackCollectException(int status, TrackRejectReason reason, String pattern, Object[] args) {
+		this(status, reason, pattern, args, Map.of("accepted", 0, "received", 0));
+	}
+
+	static TrackCollectException batchTooLarge(int batchMax) {
+		return new TrackCollectException(413, TrackRejectReason.BATCH_TOO_LARGE,
+			"单次最多上报 {0} 条事件，本批未接收。请分批重试", new Object[]{batchMax},
+			Map.of("accepted", 0, "received", 0, "batchMax", batchMax));
+	}
+
+	static TrackCollectException queueFull(int accepted) {
+		return new TrackCollectException(503, TrackRejectReason.QUEUE_FULL,
+			"上报通道暂时繁忙，请稍后重试", NO_ARGS, Map.of("accepted", accepted, "received", accepted));
+	}
+
+	public Map<String, Integer> receipt() {
+		return receipt;
+	}
+
+	private TrackCollectException(int status, TrackRejectReason reason, String pattern, Object[] args,
+								  Map<String, Integer> receipt) {
 		super(args.length == 0 ? pattern : I18n.get((Locale) null, pattern, args));
 		this.status = status;
 		this.reason = reason;
 		this.pattern = pattern;
 		this.args = args;
+		this.receipt = receipt;
 	}
 
 	public TrackRejectReason getReason() {

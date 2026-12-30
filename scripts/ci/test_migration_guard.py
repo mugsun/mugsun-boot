@@ -176,24 +176,71 @@ class GuardTest(unittest.TestCase):
         self.assertNotEqual(g.returncode, 0)
         self.assertIn("已发布迁移被修改", g.stdout)
 
-    def test_comment_only_manifest_allows_baseline_edits(self):
-        """版本还没发布：清单只有注释，基线可以直接改。"""
-        sh(self.repo, "git", "checkout", "-qb", "unreleased")
-        os.remove(os.path.join(self.repo, MANIFEST))
-        self.commit("base without manifest")
-        base = self.head()
-        self.write(MANIFEST, "# 还没有发布过迁移\n")
-        self.write(self.mig, "create table t(id bigint);\n")
-        self.commit("empty manifest, edit baseline")
-        g = self.guard(base)
-        self.assertEqual(g.returncode, 0, g.stdout + g.stderr)
-        self.assertIn("(0 files)", g.stdout)
-
     def test_deleting_manifest_fails(self):
         sh(self.repo, "git", "checkout", "-qb", "no-manifest")
         os.remove(os.path.join(self.repo, MANIFEST))
         self.commit("delete manifest")
         self.assertNotEqual(self.guard(self.main_sha).returncode, 0)
+
+    def test_release_tag_header_enforces_completeness_and_ci_presence(self):
+        """清单声明 # release-tag 时：验证标签内迁移不漏登不篡改，且 CI 下缺标签直接失败。"""
+        with open(os.path.join(self.repo, self.mig), "rb") as f:
+            v1_sum = hashlib.sha256(f.read()).hexdigest()
+        self.write("db/migration/V2__released.sql", "create table u(id int);\n")
+        with open(os.path.join(self.repo, "db/migration/V2__released.sql"), "rb") as f:
+            v2_sum = hashlib.sha256(f.read()).hexdigest()
+        self.write(
+            MANIFEST,
+            f"# release-tag: v1.1.0\n{v1_sum}  {self.mig}\n{v2_sum}  db/migration/V2__released.sql\n",
+        )
+        self.commit("release v1.1.0")
+        sh(self.repo, "git", "tag", "v1.1.0")
+        tag_sha = self.head()
+
+        # 完整登记且标签可达 -> 通过（含 CI=true）
+        env = dict(os.environ, BASE_SHA=tag_sha, CI="true")
+        ok = sh(self.repo, "scripts/check-released-migrations.sh", env=env, check=False)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+        # CI=true 下声明了不存在的发布标签 -> 失败
+        missing_env = dict(os.environ, BASE_SHA=tag_sha, CI="true", RELEASE_TAG="v9.9.9")
+        missing = sh(self.repo, "scripts/check-released-migrations.sh", env=missing_env, check=False)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("缺少可信发布标签", missing.stdout)
+
+        # 标签内存在漏登文件 -> 失败
+        self.write("db/migration/V3__missed.sql", "create table m(id int);\n")
+        self.commit("unregistered V3")
+        sh(self.repo, "git", "tag", "v1.2.0")
+        missed_env = dict(os.environ, BASE_SHA=self.head(), RELEASE_TAG="v1.2.0")
+        missed = sh(self.repo, "scripts/check-released-migrations.sh", env=missed_env, check=False)
+        self.assertNotEqual(missed.returncode, 0)
+        self.assertIn("漏登已发布迁移", missed.stdout)
+
+
+class ReleasedManifestTest(unittest.TestCase):
+    """发布线从空树开始也须校验有效条目，无需创建提交或远端。"""
+
+    def test_initial_manifest(self):
+        with tempfile.TemporaryDirectory() as repo:
+            sh(repo, "git", "init", "-q")
+            os.makedirs(os.path.join(repo, "scripts"))
+            script = "scripts/check-released-migrations.sh"
+            shutil.copy(os.path.join(ROOT, script), os.path.join(repo, script))
+            os.makedirs(os.path.join(repo, "db", "migration"))
+            path = "db/migration/V1__init.sql"
+            with open(os.path.join(repo, path), "wb") as f:
+                f.write(b"select 1;")
+            line = hashlib.sha256(b"select 1;").hexdigest() + "  " + path
+            for content, expected in [("", "清单为空"), ("# blank\n  \n", "清单为空"),
+                                      ("bad entry", "无效"), (line, "OK (1 files)"),
+                                      ("0" * 64 + "  " + path, "已发布迁移被修改")]:
+                with self.subTest(content=content):
+                    with open(os.path.join(repo, MANIFEST), "w") as f:
+                        f.write(content)
+                    result = sh(repo, script, env=dict(os.environ, BASE_SHA=EMPTY_TREE), check=False)
+                    self.assertEqual(result.returncode == 0, content == line, result.stderr)
+                    self.assertIn(expected, result.stdout)
 
 
 if __name__ == "__main__":

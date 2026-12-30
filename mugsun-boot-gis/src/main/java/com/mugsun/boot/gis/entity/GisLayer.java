@@ -1,5 +1,6 @@
 package com.mugsun.boot.gis.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.mugsun.core.mybatis.base.BaseEntity;
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Table;
@@ -19,6 +20,12 @@ public class GisLayer extends BaseEntity {
 	private String dataJson;
 	private String styleJson;
 	private Integer featureCount;
+	/** 正文 data_json 的 SHA-256 摘要（写时单次计算落库，供 readReady O(1) 比对） */
+	@JsonIgnore
+	private String sourceDigest;
+	/** 加速副本对应的正文摘要。NULL 仅供历史记录惰性回填。 */
+	@JsonIgnore
+	private String featureDigest;
 	private String bbox;
 	private Integer status;
 	private String remark;
@@ -83,6 +90,22 @@ public class GisLayer extends BaseEntity {
 
 	public void setFeatureCount(Integer featureCount) {
 		this.featureCount = featureCount;
+	}
+
+	public String getSourceDigest() {
+		return sourceDigest;
+	}
+
+	public void setSourceDigest(String sourceDigest) {
+		this.sourceDigest = sourceDigest;
+	}
+
+	public String getFeatureDigest() {
+		return featureDigest;
+	}
+
+	public void setFeatureDigest(String featureDigest) {
+		this.featureDigest = featureDigest;
 	}
 
 	public String getBbox() {

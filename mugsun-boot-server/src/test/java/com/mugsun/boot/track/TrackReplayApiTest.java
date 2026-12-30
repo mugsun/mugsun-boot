@@ -128,6 +128,7 @@ class TrackReplayApiTest extends AbstractTrackIntegrationTest {
 		}
 		// track 域行（事件/会话/回放/应用；Redis 键 TTL 25h 自然过期，容器随 JVM 销毁不清）
 		DataSourceKey.use(TrackConstants.DS_KEY, () -> {
+			Db.updateBySql("DELETE FROM track_replay_block WHERE app_key IN (?, ?, ?)", APP_R, APP_R_B, APP_R_OFF);
 			Db.updateBySql("DELETE FROM track_replay WHERE app_key IN (?, ?, ?)", APP_R, APP_R_B, APP_R_OFF);
 			Db.updateBySql("DELETE FROM track_session WHERE app_key IN (?, ?, ?)", APP_R, APP_R_B, APP_R_OFF);
 			Db.updateBySql("DELETE FROM track_event WHERE app_key IN (?, ?, ?)", APP_R, APP_R_B, APP_R_OFF);
@@ -170,8 +171,8 @@ class TrackReplayApiTest extends AbstractTrackIntegrationTest {
 		assertThat(row.getInt("has_error")).isEqualTo(0);
 		assertThat(row.getString("entry_path")).as("入口路径取会话裁定值").isEqualTo("/entry-one");
 		String storageKey = row.getString("storage_key");
-		assertThat(storageKey).as("对象键规则 replay/{app_key}/{yyyyMM}/{session_id}/{seq}.gz")
-			.matches("mugsun/replay/" + APP_R + "/\\d{6}/" + sessionId + "/0\\.gz");
+		assertThat(storageKey).as("对象键规则 replay/{app_key}/{yyyyMM}/{session_id}/{seq}-{uuid12}.gz")
+			.matches("mugsun/replay/" + APP_R + "/\\d{6}/" + sessionId + "/0-[0-9a-f]{12}\\.gz");
 		assertThat(row.getString("storage_platform")).isNotBlank();
 
 		// 存储真文件存在且字节与上传一致（原样存储，不再压缩）
@@ -184,6 +185,32 @@ class TrackReplayApiTest extends AbstractTrackIntegrationTest {
 			Row s = trackRow("SELECT has_replay FROM track_session WHERE session_id = ?", sessionId);
 			return s != null && s.getInt("has_replay") == 1;
 		});
+	}
+
+	@Test
+	void refreshedSegmentsReadByTheirOwnKeysAndExpireTogether() {
+		String session = uuid();
+		Block first = block(session, 0, List.of(rrweb(2, 1000)));
+		Block next = block(session, 0, List.of(rrweb(2, 2000)));
+		assertThat(postReplay(APP_R, next, "next").getStatusCode().value()).isEqualTo(200);
+		assertThat(postReplay(APP_R, first, "first").getStatusCode().value()).isEqualTo(200);
+		awaitUntil("两段的首片均已登记", () -> trackLong(
+			"SELECT count(*) AS c FROM track_replay_block WHERE session_id = ?", session) == 2L);
+		String base = "/system/track/replay/";
+		JsonNode blocks = readBody(get(base + "detail?sessionId=" + session, adminToken)).path("data").path("blocks");
+		assertThat(blocks.size()).isEqualTo(2);
+		assertThat(blocks.get(0).path("segmentId").asText()).isEqualTo("first");
+		assertThat(blocks.get(1).path("segmentId").asText()).isEqualTo("next");
+		String data = base + "data?sessionId=" + session + "&seq=0&segmentId=";
+		assertThat(get(data + "first", adminToken).getBody()).isEqualTo(first.json());
+		assertThat(get(data + "next", adminToken).getBody()).isEqualTo(next.json());
+		DataSourceKey.use(TrackConstants.DS_KEY, () -> Db.updateBySql(
+			"UPDATE track_replay SET start_time = now() - interval '30 days' WHERE session_id = ?", session));
+		cleanJob.cleanNow();
+		assertThat(trackLong("SELECT count(*) AS c FROM track_replay_block WHERE session_id = ?", session)).isZero();
+		for (JsonNode part : blocks) {
+			assertThat(new File(STORAGE_ROOT + part.path("key").asText())).doesNotExist();
+		}
 	}
 
 	/** ② 同 session+seq 重发：200 duplicated=true 幂等丢弃，元数据不累加 */
@@ -340,8 +367,10 @@ class TrackReplayApiTest extends AbstractTrackIntegrationTest {
 		JsonNode blocks = detail.path("blocks");
 		assertThat(blocks.size()).isEqualTo(2);
 		assertThat(blocks.get(0).path("seq").asInt()).isEqualTo(0);
-		assertThat(blocks.get(0).path("key").asText()).endsWith("/" + apiSession + "/0.gz");
-		assertThat(blocks.get(1).path("key").asText()).endsWith("/" + apiSession + "/1.gz");
+		assertThat(blocks.get(0).path("key").asText())
+			.matches(".*/" + apiSession + "/0-[0-9a-f]{12}\\.gz");
+		assertThat(blocks.get(1).path("key").asText())
+			.matches(".*/" + apiSession + "/1-[0-9a-f]{12}\\.gz");
 
 		// data：读取块内容（服务端已解压明文）
 		ResponseEntity<String> data = get("/system/track/replay/data?sessionId=" + apiSession + "&seq=1", adminToken);
@@ -669,7 +698,14 @@ class TrackReplayApiTest extends AbstractTrackIntegrationTest {
 
 	/** 上传回放块（协议：{app_key, session_id, seq, event_count, gzip:true, payload:<base64>}） */
 	private ResponseEntity<String> postReplay(String appKey, Block block) {
+		return postReplay(appKey, block, null);
+	}
+
+	private ResponseEntity<String> postReplay(String appKey, Block block, String segmentId) {
 		Map<String, Object> body = new HashMap<>();
+		if (segmentId != null) {
+			body.put("segmentId", segmentId);
+		}
 		body.put("app_key", appKey);
 		body.put("session_id", block.sessionId());
 		body.put("seq", block.seq());

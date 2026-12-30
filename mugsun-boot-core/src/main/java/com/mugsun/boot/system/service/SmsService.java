@@ -25,10 +25,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 短信服务：验证码发送与校验。发送通道由 sys_sms 启用配置驱动（SMS4J SmsReadConfig），
@@ -46,6 +49,10 @@ public class SmsService implements SmsGateway {
 
 	/** 发送节流锁键前缀（同号 60s 一码） */
 	private static final String THROTTLE_KEY = "mugsun:sms:throttle:";
+	/** 注销验证码独立节流锁键前缀（同号 60s 一码，与登录隔离） */
+	private static final String CANCEL_THROTTLE_KEY = "mugsun:sms:throttle:cancel:";
+	/** 注销验证码独立存储键前缀（5 分钟有效，与登录验证码物理隔离） */
+	private static final String CANCEL_CODE_KEY = "mugsun:sms:code:cancel:";
 
 	private final SysSmsCodeMapper smsCodeMapper;
 	private final SysSmsMapper smsMapper;
@@ -102,6 +109,68 @@ public class SmsService implements SmsGateway {
 		SysSmsCode rec = smsCodeMapper.selectOneByQuery(QueryWrapper.create()
 			.eq("phone", phone).ge("expire_time", LocalDateTime.now()).orderBy("id", false));
 		return rec == null ? null : rec.getCode();
+	}
+
+	@Override
+	public String peekCode(String phone, String purpose) {
+		String normalized = normalizePurpose(purpose);
+		if (PURPOSE_CANCEL.equals(normalized)) {
+			if (phone == null || phone.isBlank()) {
+				return null;
+			}
+			return redis.opsForValue().get(CANCEL_CODE_KEY + phone);
+		}
+		return peekCode(phone);
+	}
+
+	/** 按用途发送验证码：login 沿用登录表，cancel 落独立 Redis 键与节流锁，严禁跨场景复用 */
+	@Override
+	public void sendCode(String phone, String purpose) {
+		String normalized = normalizePurpose(purpose);
+		if (PURPOSE_LOGIN.equals(normalized)) {
+			sendCode(phone);
+			return;
+		}
+		if (demoMode) {
+			DEMO_LOG.info("[demo] 跳过对外发送：SmsService(cancel)");
+			return;
+		}
+		String throttleKey = CANCEL_THROTTLE_KEY + phone;
+		Boolean first = redis.opsForValue().setIfAbsent(throttleKey, "1", Duration.ofSeconds(60));
+		if (!Boolean.TRUE.equals(first)) {
+			throw new ServiceException("发送过于频繁，请 60 秒后再试");
+		}
+		SysSms sms = TenantContext.ignore(() ->
+			smsMapper.selectOneByQuery(QueryWrapper.create().eq("status", 1).orderBy("id", false)));
+		if (sms == null) {
+			redis.delete(throttleKey);
+			throw new ServiceException("短信通道未配置");
+		}
+		String codeKey = CANCEL_CODE_KEY + phone;
+		String code = String.valueOf(100000 + random.nextInt(900000));
+		redis.opsForValue().set(codeKey, code, Duration.ofMinutes(5));
+		try {
+			dispatchSms(sms, phone, code);
+			log.info("注销短信配置[{}/{}]下发成功", sms.getSmsCode(), sms.getCategory());
+		} catch (ServiceException e) {
+			redis.delete(codeKey);
+			throw e;
+		} catch (Exception e) {
+			redis.delete(codeKey);
+			log.warn("注销短信下发失败 code={}", sms.getSmsCode());
+			throw new ServiceException("短信没有发出去。请核对签名、模板和密钥，确认账号可用后再试");
+		}
+	}
+
+	private static String normalizePurpose(String purpose) {
+		if (purpose == null || purpose.isBlank()) {
+			return PURPOSE_LOGIN;
+		}
+		String normalized = purpose.trim().toLowerCase(Locale.ROOT);
+		if (PURPOSE_LOGIN.equals(normalized) || PURPOSE_CANCEL.equals(normalized)) {
+			return normalized;
+		}
+		throw new ServiceException("不支持的短信验证码用途");
 	}
 
 	/** 发送验证码：同号 60s 节流（防短信轰炸），发新作废旧码（任意时刻仅一码有效）。
@@ -297,5 +366,26 @@ public class SmsService implements SmsGateway {
 		}
 		smsCodeMapper.deleteById(rec.getId());
 		return true;
+	}
+
+	/** 按用途校验验证码：cancel 仅认独立 Redis 键，常时比对并通过原子 DEL 一次性核销 */
+	@Override
+	public boolean verifyCode(String phone, String code, String purpose) {
+		if (phone == null || phone.isBlank() || code == null || code.isBlank()) {
+			return false;
+		}
+		if (purpose == null || purpose.isBlank() || PURPOSE_LOGIN.equals(purpose.trim().toLowerCase(Locale.ROOT))) {
+			return verifyCode(phone, code);
+		}
+		if (!PURPOSE_CANCEL.equals(purpose.trim().toLowerCase(Locale.ROOT))) {
+			return false;
+		}
+		String key = CANCEL_CODE_KEY + phone;
+		String stored = redis.opsForValue().get(key);
+		if (stored == null || !MessageDigest.isEqual(
+			stored.getBytes(StandardCharsets.UTF_8), code.getBytes(StandardCharsets.UTF_8))) {
+			return false;
+		}
+		return Boolean.TRUE.equals(redis.delete(key));
 	}
 }

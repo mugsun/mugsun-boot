@@ -1,10 +1,12 @@
 package com.mugsun.boot.system.file;
 
+import com.mybatisflex.core.datasource.DataSourceKey;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 import com.mugsun.boot.common.constant.OssConstants;
 import com.mugsun.boot.system.mapper.SysAttachMapper;
+import com.mugsun.boot.system.spi.AttachPort;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
@@ -101,15 +103,18 @@ public class PendingObjectCleaner {
 		String name = info.getFilename() == null ? "" : info.getFilename();
 		boolean staging = path.equals(OssConstants.PATH_STAGING) || path.startsWith(OssConstants.PATH_STAGING);
 		boolean freshKey = fresh && RANDOM_NAME.matcher(name).matches()
-			&& (path.equals(OssConstants.PATH_PUBLIC) || path.equals(OssConstants.PATH_PRIVATE));
+			&& (path.equals(OssConstants.PATH_PUBLIC) || path.equals(OssConstants.PATH_PRIVATE)
+				|| path.equals(AttachPort.PATH_AVATAR));
 		if (!staging && !freshKey) {
 			log.warn("待删对象不在暂存前缀，也不是本次新生成的 key，拒绝删除并丢弃：{}/{}{}", info.getPlatform(), path, name);
 			return Verdict.REFUSE;
 		}
 		long registered;
 		try {
-			registered = TenantContext.ignore(() -> attachMapper.selectCountByQuery(QueryWrapper.create()
-				.eq("platform", info.getPlatform()).eq("path", path).eq("filename", name)));
+			// 清理前只信主库，避免从库同步延迟时误删已登记对象。
+			registered = DataSourceKey.use("primary", () -> TenantContext.ignore(() ->
+				attachMapper.selectCountByQuery(QueryWrapper.create()
+					.eq("platform", info.getPlatform()).eq("path", path).eq("filename", name))));
 		} catch (Exception e) {
 			log.warn("查附件登记失败，暂不删除：{}{}", path, name);
 			return Verdict.UNKNOWN;
@@ -150,8 +155,7 @@ public class PendingObjectCleaner {
 
 	private boolean tryDelete(FileInfo info) {
 		try {
-			fileStorageService.getFileStorageVerify(info).delete(info);
-			return true;
+			return fileStorageService.getFileStorageVerify(info).delete(info);
 		} catch (Exception e) {
 			log.warn("删除存储对象失败，稍后重试：{}{}", info.getPath(), info.getFilename());
 			return false;

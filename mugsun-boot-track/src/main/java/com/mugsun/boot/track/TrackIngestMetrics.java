@@ -26,7 +26,7 @@ public class TrackIngestMetrics {
 		registry.counter(TrackConstants.METRIC_RECEIVED).increment(n);
 	}
 
-	/** 丢弃事件数（reason：batch_truncated / invalid_event / bad_name / ts_absurd / queue_full / retry_exhausted / persist_failed） */
+	/** 丢弃事件数（reason：batch_too_large / invalid_event / bad_name / ts_absurd / queue_full / retry_exhausted / persist_failed） */
 	public void dropped(String reason, long n) {
 		registry.counter(TrackConstants.METRIC_DROPPED, Tags.of("reason", reason)).increment(n);
 	}

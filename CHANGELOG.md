@@ -4,6 +4,36 @@
 
 ## [Unreleased]
 
+### 新增
+- 新增六方言 V20 迁移（`gis_layer.source_digest` 与 `feature_digest`）及
+  埋点库 T6 迁移（`track_replay_block` 分片预留表、`cleaning` 冻结标记与
+  `legacy_last_seq`），支撑 GIS O(1) 副本就绪校验与回放多段 Claim-Check。
+- 新增 `TrackWriteDialectGuard` 启动方言守卫（覆盖 `TrackEventConsumer` 与
+  `TrackReplayConsumer`），阻止非 PG 埋点库静默启动。
+- 短信发送接口 `POST /app/auth/sms-code` 与 `/auth/sms-code` 支持
+  `purpose=login|cancel`，注销码独立存 Redis 键并强制校验本人绑定手机。
+- 新增 3 项永久架构守卫：`SqlServerForUpdateGuardTest`（禁六方言模块裸调
+  `.forUpdate()`）、`ServiceExceptionI18nGuardTest`（反向中文异常翻译覆盖）
+  与 `NoStorageIoInTransactionGuardTest`（禁事务内直调对象存储 I/O）。
+
+### 变更
+- GIS 矢量瓦片端点支持 `ETag`、`If-None-Match` 304 零渲染短路与 `?v=`
+  版本化私有缓存（`private, max-age=3600`），热路径零 `data_json` TOAST 读取
+  与零 `COUNT(*)`。
+- 埋点批量接口 `POST /track/collect` 对齐 OTLP `PartialSuccess`：正常批返回
+  `{accepted, received, rejected}`，超 `batchMax` 整批拒绝 413，队满返回 503。
+- `SingleBaselineMigrationGuardTest` 原生识别 `pom.xml` 模块裁剪，无需外部
+  脚手架改写测试源码；`check-released-migrations.sh` 支持 `# release-tag:` 声明。
+
+### 修复
+- 回放存储改用三段式 Claim-Check（短事务预留不可变 UUID 键 → 事务外无锁上传 →
+  短事务行锁核验提交）并钳制 `duration_ms` 防 int32 溢出，清理改三段式并支持
+  `SKIP LOCKED` 回收孤儿预留。
+- 消除 `HolidayService`、`AiDatasetBizService` 与 `DbSerialNumberGenerator`
+  裸 `.forUpdate()`，统一改用六方言感知 `RuntimeSql.lockRow()`；补全站内信、
+  AI 配置、头像上传、通知阅读（非 PG 去全员行锁热点）与链路追踪过滤器的事务与
+  并发缺陷，并补齐 32 条缺失英文异常翻译与 H2 事务测试夹具隔离。
+
 ## [1.1.0] - 2026-12-30
 
 ### 新增

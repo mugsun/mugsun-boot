@@ -4,6 +4,7 @@ import com.mugsun.boot.common.web.PageBounds;
 
 import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.config.BizTables;
+import com.mugsun.boot.datascope.DataScopeContext;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.gen.SqlDialect;
@@ -17,11 +18,12 @@ import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
-import com.mybatisflex.core.row.Db;
-import com.mybatisflex.core.row.Row;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.sql.DataSource;
 import java.util.List;
 
 /**
@@ -45,13 +47,15 @@ public class NoticeReadService implements NoticeTitleFinder {
 	private final SysNoticeReadMapper readMapper;
 	private final SysNoticeScopeMapper scopeMapper;
 	private final OrgDirectoryPort orgDirectory;
+	private final JdbcTemplate jdbc;
 
 	public NoticeReadService(SysNoticeMapper noticeMapper, SysNoticeReadMapper readMapper,
-							 SysNoticeScopeMapper scopeMapper, OrgDirectoryPort orgDirectory) {
+							 SysNoticeScopeMapper scopeMapper, OrgDirectoryPort orgDirectory, DataSource dataSource) {
 		this.noticeMapper = noticeMapper;
 		this.readMapper = readMapper;
 		this.scopeMapper = scopeMapper;
 		this.orgDirectory = orgDirectory;
+		this.jdbc = new JdbcTemplate(dataSource);
 	}
 
 	/** 看得到的公告分页：置顶在前、新的在前，带上这个人读没读过（列表剥离 content 大字段） */
@@ -97,31 +101,36 @@ public class NoticeReadService implements NoticeTitleFinder {
 			throw new ServiceException(NOT_FOUND);
 		}
 		long userId = viewer.userId();
-		// PG：原子 upsert + xmax 判首读；Oracle/达梦/MySQL 无 xmax，应用层先查后写
-		boolean firstRead;
 		SqlDialect d = DbDialects.current();
-		if (!d.postgresFamily()) {
-			Row existed = Db.selectOneBySql(
-				"select id from " + BizTables.of("sys_notice_read")
-					+ " where notice_id = ? and user_id = ? and is_deleted = 0"
-					+ d.limitOne(),
-				noticeId, userId);
-			if (existed == null) {
-				Db.updateBySql(RuntimeSql.insertNoticeRead(d),
-					IdUtil.getSnowflakeNextId(), noticeId, userId);
-				firstRead = true;
-			} else {
-				Db.updateBySql(RuntimeSql.bumpNoticeRead(d), noticeId, userId);
-				firstRead = false;
-			}
-		} else {
-			Row row = Db.selectOneBySql(RuntimeSql.upsertNoticeReadPg(),
-				IdUtil.getSnowflakeNextId(), noticeId, userId);
-			firstRead = row != null && Boolean.TRUE.equals(row.getBoolean("first_read"));
+		if (d.postgresFamily()) {
+			boolean first = Boolean.TRUE.equals(jdbc.queryForObject(RuntimeSql.upsertNoticeReadPg(),
+				Boolean.class, IdUtil.getSnowflakeNextId(), noticeId, userId));
+			bumpViews(noticeId, first ? "view_pv = view_pv + 1, view_uv = view_uv + 1" : "view_pv = view_pv + 1");
+			return;
 		}
-		Db.updateBySql("update " + BizTables.of("sys_notice")
-			+ " set view_pv = view_pv + 1" + (firstRead ? ", view_uv = view_uv + 1" : "")
-			+ " where id = ?", noticeId);
+
+		// 非 PG 路径：先操作用户维度 sys_notice_read（避免一进事务就锁全员共享的 sys_notice 单行造成热点），
+		// 若同用户并发首次阅读撞唯一索引则捕获 DuplicateKeyException 后改走当前读 UPDATE 累加，
+		// 事务末尾再一次性更新 sys_notice 的 PV/UV，最大程度缩短单行写锁持有时间。
+		boolean firstRead = false;
+		if (jdbc.update(RuntimeSql.bumpNoticeRead(d), noticeId, userId) == 0) {
+			try {
+				jdbc.update(RuntimeSql.insertNoticeRead(d), IdUtil.getSnowflakeNextId(), noticeId, userId);
+				firstRead = true;
+			} catch (DuplicateKeyException dup) {
+				if (jdbc.update(RuntimeSql.bumpNoticeRead(d), noticeId, userId) == 0) {
+					throw dup;
+				}
+			}
+		}
+		bumpViews(noticeId, firstRead ? "view_pv = view_pv + 1, view_uv = view_uv + 1" : "view_pv = view_pv + 1");
+	}
+
+	private void bumpViews(Long noticeId, String counters) {
+		if (jdbc.update("update " + BizTables.of("sys_notice") + " set " + counters
+			+ " where id = ? and is_deleted = 0", noticeId) != 1) {
+			throw new ServiceException(NOT_FOUND);
+		}
 	}
 
 	@Override
@@ -162,7 +171,7 @@ public class NoticeReadService implements NoticeTitleFinder {
 		return query;
 	}
 
-	private void applyVisibleScope(NoticeViewer viewer, QueryWrapper query) {
+	public void applyVisibleScope(NoticeViewer viewer, QueryWrapper query) {
 		if (viewer.manage()) {
 			return;
 		}
@@ -173,7 +182,7 @@ public class NoticeReadService implements NoticeTitleFinder {
 			viewer.userId(), deptId == null ? -1L : deptId);
 	}
 
-	private void fillReadFlag(NoticeViewer viewer, List<SysNotice> notices) {
+	public void fillReadFlag(NoticeViewer viewer, List<SysNotice> notices) {
 		if (notices.isEmpty()) {
 			return;
 		}
@@ -185,6 +194,10 @@ public class NoticeReadService implements NoticeTitleFinder {
 	}
 
 	private Long deptIdOf(long userId) {
+		DataScopeContext.Ctx ctx = DataScopeContext.current();
+		if (ctx != null && Long.valueOf(userId).equals(ctx.userId()) && ctx.deptId() != null) {
+			return ctx.deptId();
+		}
 		UserProfile user = orgDirectory.findUserById(userId);
 		return user == null ? null : user.deptId();
 	}

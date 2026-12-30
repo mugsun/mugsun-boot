@@ -32,7 +32,7 @@ import com.mugsun.boot.common.web.PageBounds;
  * 回放读取服务（/system/track/replay/** 数据源，G100）：类级 {@link TrackDS} 路由埋点库。
  * <p><b>租户隔离</b>：Flex mapper 查询，租户行级插件按会话上下文自动拼 tenant_id 条件
  * （超管「查看全部」模式不加条件；跨租户读取命中「不存在」），与 TrackAdminService 同语义。
- * <p><b>块内容读取</b>：按元数据行记录的存储坐标（platform/basePath + storage_key 目录 + seq 推导文件名）
+ * <p><b>块内容读取</b>：按分片登记的实际存储坐标（存量块仍由首块目录推导）
  * 经 x-file-storage 下载 gzip 字节，服务端解压后以 application/json 明文返回 rrweb 事件数组——
  * 前端零解压依赖；写时已约束单块解压后 ≤1MB，读侧同界解压兜底。
  * <p><b>会话事件打点（G105）</b>：会话墙钟窗内事件流走 JdbcTemplate 原生 SQL（±1min 裁剪分区 +
@@ -48,6 +48,9 @@ public class TrackReplayQueryService {
 
 	/** 读侧解压分块大小 */
 	private static final int GZIP_CHUNK_BYTES = 8192;
+
+	private record Location(String platform, String basePath, String key) {
+	}
 
 	private final TrackReplayMapper replayMapper;
 	private final TrackReplayStorage storage;
@@ -80,17 +83,30 @@ public class TrackReplayQueryService {
 		return new Page<>(records, page.getPageNumber(), page.getPageSize(), page.getTotalRow());
 	}
 
-	/** 回放元数据 + 块清单（块键按 seq ∈ [0, last_seq] 纯推导，见 TrackReplayStorage javadoc） */
+	/** 旧块沿用原目录。新块按录制段的最早事件时间、段内序号排列，不为跳号生成虚假对象。 */
 	public Map<String, Object> detail(String sessionId) {
 		TrackReplay replay = requireReplay(sessionId);
+		int legacyLastSeq = replay.getLegacyLastSeq() == null ? -1 : replay.getLegacyLastSeq();
 		List<Map<String, Object>> blocks = new ArrayList<>();
-		int lastSeq = replay.getLastSeq() == null ? -1 : replay.getLastSeq();
-		for (int seq = 0; seq <= lastSeq; seq++) {
+		for (int seq = 0; seq <= legacyLastSeq; seq++) {
+			blocks.add(Map.of("seq", seq, "key", TrackReplayStorage.deriveKey(replay.getStorageKey(), seq)));
+		}
+		jdbc.query("SELECT segment_id, block_seq, storage_key FROM track_replay_block"
+			+ " WHERE app_key = ? AND session_id = ? AND tenant_id = ? AND block_state = 1"
+			+ " ORDER BY MIN(first_event_ts) OVER (PARTITION BY segment_id), segment_id, block_seq", rs -> {
+			String segment = rs.getString("segment_id");
+			int seq = rs.getInt("block_seq");
 			Map<String, Object> block = new LinkedHashMap<>();
 			block.put("seq", seq);
-			block.put("key", TrackReplayStorage.deriveKey(replay.getStorageKey(), seq));
+			block.put("key", rs.getString("storage_key"));
+			if (!segment.isEmpty()) {
+				block.put("segmentId", segment);
+			} else if (seq <= legacyLastSeq) {
+				blocks.set(seq, block);
+				return;
+			}
 			blocks.add(block);
-		}
+		}, replay.getAppKey(), replay.getSessionId(), replay.getTenantId());
 		Map<String, Object> result = new LinkedHashMap<>();
 		Map<String, Integer> sessionPageviews = sessionPageviews(replay.getAppKey(), List.of(replay));
 		result.put("replay", project(replay, sessionPageviews.get(replay.getSessionId())));
@@ -102,15 +118,27 @@ public class TrackReplayQueryService {
 	 * 读取块内容：rrweb 事件数组 JSON 明文字节（服务端已解压）。
 	 * 对象不存在/平台下线/解压失败一律说明这一段读不出来（不暴露存储内部错误形态）。
 	 */
-	public byte[] blockJson(String sessionId, int seq) {
+	public byte[] blockJson(String sessionId, int seq, String segmentId) {
 		TrackReplay replay = requireReplay(sessionId);
-		int lastSeq = replay.getLastSeq() == null ? -1 : replay.getLastSeq();
-		if (seq < 0 || seq > lastSeq) {
-			throw new ServiceException("回放分片校验不匹配，请返回列表重新打开");
-		}
+		int legacyLastSeq = replay.getLegacyLastSeq() == null ? -1 : replay.getLegacyLastSeq();
+		String segment = segmentId == null ? "" : segmentId;
+		List<Location> locations = jdbc.query("SELECT storage_platform, storage_base_path, storage_key"
+			+ " FROM track_replay_block WHERE app_key = ? AND session_id = ? AND tenant_id = ? AND block_state = 1"
+			+ " AND segment_id = ? AND block_seq = ?", (rs, i) -> new Location(
+				rs.getString(1), rs.getString(2), rs.getString(3)),
+			replay.getAppKey(), replay.getSessionId(), replay.getTenantId(), segment, seq);
 		byte[] gz;
 		try {
-			gz = storage.load(replay.getStoragePlatform(), replay.getStorageBasePath(), replay.getStorageKey(), seq);
+			if (!locations.isEmpty()) {
+				Location location = locations.get(0);
+				gz = storage.load(location.platform(), location.basePath(), location.key());
+			} else if (segment.isEmpty() && seq >= 0 && seq <= legacyLastSeq) {
+				gz = storage.load(replay.getStoragePlatform(), replay.getStorageBasePath(), replay.getStorageKey(), seq);
+			} else {
+				throw new ServiceException("回放分片校验不匹配，请返回列表重新打开");
+			}
+		} catch (ServiceException e) {
+			throw e;
 		} catch (Exception e) {
 			log.warn("回放块读取失败 session={} seq={}：{}", sessionId, seq, e.getMessage());
 			throw new ServiceException("该回放分片读取失败，请返回列表重新打开");

@@ -1,6 +1,9 @@
 package com.mugsun.boot.holiday.service;
 
+import com.mugsun.boot.common.tx.AfterCommit;
 import com.mugsun.boot.common.web.PageBounds;
+import com.mugsun.boot.gen.DbDialects;
+import com.mugsun.boot.gen.RuntimeSql;
 
 import com.mugsun.boot.holiday.HolidayConstants;
 import com.mugsun.boot.holiday.dto.HolidayDayVO;
@@ -11,8 +14,12 @@ import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+
+import javax.sql.DataSource;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -42,10 +49,12 @@ public class HolidayService {
 
 	private final SysHolidayMapper holidayMapper;
 	private final HolidayYearCache yearCache;
+	private final JdbcTemplate jdbc;
 
-	public HolidayService(SysHolidayMapper holidayMapper, HolidayYearCache yearCache) {
+	public HolidayService(SysHolidayMapper holidayMapper, HolidayYearCache yearCache, DataSource dataSource) {
 		this.holidayMapper = holidayMapper;
 		this.yearCache = yearCache;
+		this.jdbc = new JdbcTemplate(dataSource);
 	}
 
 	public Page<SysHoliday> page(long pageNum, long pageSize, Integer year, String dayType, String name) {
@@ -62,6 +71,7 @@ public class HolidayService {
 		return TenantContext.ignore(() -> holidayMapper.paginate(PageBounds.num(pageNum), PageBounds.size(pageSize), q));
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void submit(SysHoliday input) {
 		if (input == null || input.getHolidayDate() == null) {
 			throw new ServiceException("请选择具体日期后再保存");
@@ -76,6 +86,8 @@ public class HolidayService {
 
 		SysHoliday sameDate = TenantContext.ignore(() ->
 			holidayMapper.selectOneByQuery(QueryWrapper.create().eq("holiday_date", date)));
+		Set<Integer> affectedYears = new HashSet<>();
+		affectedYears.add(date.getYear());
 		if (input.getId() == null) {
 			if (sameDate != null) {
 				throw new ServiceException("该日期已配置节假日规则。请直接编辑原记录");
@@ -88,12 +100,11 @@ public class HolidayService {
 			row.setRemark(remark);
 			row.sanitizeForInsert();
 			TenantContext.ignore(() -> holidayMapper.insertSelective(row));
-			yearCache.evictYear(date.getYear());
 		} else {
 			if (sameDate != null && !input.getId().equals(sameDate.getId())) {
 				throw new ServiceException("该日期已配置节假日规则。请直接编辑原记录");
 			}
-			SysHoliday exist = TenantContext.ignore(() -> holidayMapper.selectOneById(input.getId()));
+			SysHoliday exist = lockHoliday(input.getId());
 			if (exist == null) {
 				throw new ServiceException("节假日配置不存在，或已被删除，请刷新列表后重试");
 			}
@@ -105,14 +116,14 @@ public class HolidayService {
 			exist.setRemark(remark);
 			exist.sanitizeForUpdate();
 			TenantContext.ignore(() -> holidayMapper.update(exist));
-			if (oldYear != null && oldYear != date.getYear()) {
-				yearCache.evictYear(oldYear);
+			if (oldYear != null) {
+				affectedYears.add(oldYear);
 			}
-			yearCache.evictYear(date.getYear());
 		}
+		evictAfterCommit(affectedYears);
 	}
 
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void remove(List<Long> ids) {
 		if (ids == null || ids.isEmpty()) {
 			throw new ServiceException("请从列表里选择要删除的节假日配置");
@@ -120,11 +131,9 @@ public class HolidayService {
 		PageBounds.requireBatchLimit(ids);
 		Set<Integer> affectedYears = new HashSet<>();
 		int removed = 0;
-		for (Long id : ids) {
-			if (id == null) {
-				continue;
-			}
-			SysHoliday exist = TenantContext.ignore(() -> holidayMapper.selectOneById(id));
+		// 批量删除按主键升序逐行加锁，避免交叉批次以相反顺序等待。
+		for (Long id : ids.stream().filter(java.util.Objects::nonNull).distinct().sorted().toList()) {
+			SysHoliday exist = lockHoliday(id);
 			if (exist != null) {
 				TenantContext.ignore(() -> holidayMapper.deleteById(id));
 				if (exist.getHolidayYear() != null) {
@@ -136,7 +145,7 @@ public class HolidayService {
 		if (removed == 0) {
 			throw new ServiceException("所选节假日配置不存在或已被删除，请刷新列表后重试");
 		}
-		affectedYears.forEach(yearCache::evictYear);
+		evictAfterCommit(affectedYears);
 	}
 
 	/** 按内置法定安排幂等初始化指定年份（已有日期不覆盖），返回新增条数 */
@@ -170,9 +179,38 @@ public class HolidayService {
 			inserted++;
 		}
 		if (inserted > 0) {
-			yearCache.evictYear(year);
+			evictAfterCommit(Set.of(year));
 		}
 		return inserted;
+	}
+
+	// 跨六方言行锁直读最新已提交行（SQL Server 走 WITH (UPDLOCK, ROWLOCK)），等待并发写入提交后再取当前年份。
+	private SysHoliday lockHoliday(Long id) {
+		if (id == null) {
+			return null;
+		}
+		List<SysHoliday> rows = jdbc.query(
+			RuntimeSql.lockRow(DbDialects.current(), "sys_holiday",
+				"id, holiday_year, holiday_date, holiday_name, day_type, remark",
+				"id = ? AND is_deleted = 0"),
+			(rs, n) -> {
+				SysHoliday row = new SysHoliday();
+				row.setId(rs.getLong("id"));
+				Object yearObj = rs.getObject("holiday_year");
+				row.setHolidayYear(yearObj == null ? null : ((Number) yearObj).intValue());
+				java.sql.Date date = rs.getDate("holiday_date");
+				row.setHolidayDate(date == null ? null : date.toLocalDate());
+				row.setHolidayName(rs.getString("holiday_name"));
+				row.setDayType(rs.getString("day_type"));
+				row.setRemark(rs.getString("remark"));
+				return row;
+			}, id);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	private void evictAfterCommit(Set<Integer> years) {
+		Set<Integer> snapshot = Set.copyOf(years);
+		AfterCommit.execute(() -> snapshot.forEach(yearCache::evictYear));
 	}
 
 	/** 查询单日状态 */

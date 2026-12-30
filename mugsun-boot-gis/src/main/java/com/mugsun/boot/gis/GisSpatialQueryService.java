@@ -62,30 +62,36 @@ public class GisSpatialQueryService {
 
 	// ==================== 对外查询 ====================
 
-	public Map<String, Object> bbox(GisLayer layer, double minLon, double minLat,
-									double maxLon, double maxLat, int limit, boolean forceJava) {
+	public Map<String, Object> bbox(GisLayer layer, double westLon, double minLat,
+									double eastLon, double maxLat, int limit, boolean forceJava) {
 		requireIndexable(layer);
-		minLon = wrapLon(minLon);
-		maxLon = wrapLon(maxLon);
+		double minLon = wrapLon(westLon);
+		double maxLon = wrapLon(eastLon);
 		if (!valid(minLon, minLat) || !valid(maxLon, maxLat) || minLon == maxLon || minLat >= maxLat) {
 			throw new ServiceException(GisConstants.MSG_SPATIAL_BBOX);
 		}
 		int cap = clampLimit(limit);
 		if (minLon > maxLon) {
 			// RFC 7946 §5.2：west > east 表示跨 180° 经线的范围，拆成 [west, 180] 与 [-180, east] 两个框
-			if (ready(layer, forceJava)) {
-				return sqlWrapAware(layer, "ST_Intersects",
+			if (!forceJava && support.available()) {
+				var result = featureStore.readReady(layer, () -> sqlWrapAware(layer, "ST_Intersects",
 					"ST_Collect(ST_MakeEnvelope(?, ?, 180, ?, 4326), ST_MakeEnvelope(-180, ?, ?, ?, 4326))",
-					new Object[] { minLon, minLat, maxLat, minLat, maxLon, maxLat }, cap);
+					new Object[] { minLon, minLat, maxLat, minLat, maxLon, maxLat }, cap));
+				if (result != null) {
+					return result;
+				}
 			}
 			Geometry east = codec.factory().toGeometry(new org.locationtech.jts.geom.Envelope(minLon, 180d, minLat, maxLat));
 			Geometry west = codec.factory().toGeometry(new org.locationtech.jts.geom.Envelope(-180d, maxLon, minLat, maxLat));
 			return java(layer, cap, (geom, feat) ->
 				GisAntimeridian.intersects(geom, east) || GisAntimeridian.intersects(geom, west) ? 0d : null);
 		}
-		if (ready(layer, forceJava)) {
-			return sqlWrapAware(layer, "ST_Intersects", "ST_MakeEnvelope(?, ?, ?, ?, 4326)",
-				new Object[] { minLon, minLat, maxLon, maxLat }, cap);
+		if (!forceJava && support.available()) {
+			var result = featureStore.readReady(layer, () -> sqlWrapAware(layer, "ST_Intersects", "ST_MakeEnvelope(?, ?, ?, ?, 4326)",
+				new Object[] { minLon, minLat, maxLon, maxLat }, cap));
+			if (result != null) {
+				return result;
+			}
 		}
 		Geometry box = codec.factory().toGeometry(
 			new org.locationtech.jts.geom.Envelope(minLon, maxLon, minLat, maxLat));
@@ -111,7 +117,7 @@ public class GisSpatialQueryService {
 			throw new ServiceException(GisConstants.MSG_SPATIAL_RADIUS);
 		}
 		int cap = clampLimit(limit);
-		if (ready(layer, forceJava)) {
+		if (!forceJava && support.available()) {
 			// 先用包围盒收窄（走 GiST），再用 geography 精确判距；只有后者是准的，前者只为提速。
 			// 预筛框越过 ±180° 时拆成多个框。跨 180° 行（wraps_antimeridian）走 ShiftLongitude 部分索引，
 			// 非跨行显式排除，避免世界宽包络误进普通 GiST 支。
@@ -140,9 +146,12 @@ public class GisSpatialQueryService {
 			}
 			where.append(")))) AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, ?)");
 			args.addAll(List.of(lon, lat, meters));
-			return sql(layer, where.toString(), args.toArray(),
-				"ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(" + lon + ", " + lat + "), 4326)::geography)",
-				cap);
+			var result = featureStore.readReady(layer, () -> sql(layer, where.toString(), args.toArray(),
+				"ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(" + lonF + ", " + lat + "), 4326)::geography)",
+				cap));
+			if (result != null) {
+				return result;
+			}
 		}
 		List<Envelope> boxes = GisGeodesic.looseEnvelopes(lon, lat, meters);
 		Skips skips = new Skips();
@@ -166,9 +175,12 @@ public class GisSpatialQueryService {
 		requireIndexable(layer);
 		Map<?, ?> geomMap = geometryOf(geometry);
 		int cap = clampLimit(limit);
-		if (ready(layer, forceJava)) {
-			return sqlWrapAware(layer, "ST_Intersects", "ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)",
-				new Object[] { writeJson(geomMap) }, cap);
+		if (!forceJava && support.available()) {
+			var result = featureStore.readReady(layer, () -> sqlWrapAware(layer, "ST_Intersects", "ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)",
+				new Object[] { writeJson(geomMap) }, cap));
+			if (result != null) {
+				return result;
+			}
 		}
 		Geometry other = codec.fromGeometry(geomMap);
 		if (other == null || other.isEmpty()) {
@@ -191,7 +203,7 @@ public class GisSpatialQueryService {
 			throw new ServiceException(GisConstants.MSG_SPATIAL_POINT);
 		}
 		int cap = clampLimit(limit);
-		if (ready(layer, forceJava)) {
+		if (!forceJava && support.available()) {
 			// <-> 是 GiST 的 KNN 算子，但按经纬度平面距离出序，与地面距离不一致（高纬、跨 180°）。
 			// 按 PostGIS 手册 geometry_distance_knn 的做法：先用 <-> 多取候选（手册示例取 10 倍：100 个候选出前 10），
 			// 再按 geography 距离重排。候选另外并上：查询点平移 ±360 后的 KNN（180° 对岸的普通要素），
@@ -204,10 +216,13 @@ public class GisSpatialQueryService {
 				+ "SELECT id FROM (SELECT id " + scope + " AND NOT wraps_antimeridian ORDER BY geom <-> " + point + " LIMIT ?) k1"
 				+ " UNION SELECT id FROM (SELECT id " + scope + " AND NOT wraps_antimeridian ORDER BY geom <-> " + mirror + " LIMIT ?) k2"
 				+ " UNION SELECT id " + scope + WIDE + ")";
-			return sql(layer, where,
+			var result = featureStore.readReady(layer, () -> sql(layer, where,
 				new Object[] { layer.getId(), candidates, layer.getId(), candidates, layer.getId() },
 				"ST_Distance(geom::geography, " + point + "::geography)",
-				cap, " ORDER BY meters");
+				cap, " ORDER BY meters"));
+			if (result != null) {
+				return result;
+			}
 		}
 		Skips skips = new Skips();
 		// 包络预筛：已有 cap 个候选时，纬度差下限都比第 cap 近的还远的要素直接跳过，不做精算
@@ -245,9 +260,12 @@ public class GisSpatialQueryService {
 		requireIndexable(layer);
 		Map<?, ?> geomMap = geometryOf(geometry);
 		int cap = clampLimit(limit);
-		if (ready(layer, forceJava)) {
-			return sqlWrapAware(layer, "ST_Contains", "ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)",
-				new Object[] { writeJson(geomMap) }, cap);
+		if (!forceJava && support.available()) {
+			var result = featureStore.readReady(layer, () -> sqlWrapAware(layer, "ST_Contains", "ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)",
+				new Object[] { writeJson(geomMap) }, cap));
+			if (result != null) {
+				return result;
+			}
 		}
 		Geometry other = codec.fromGeometry(geomMap);
 		if (other == null || other.isEmpty()) {
@@ -272,52 +290,11 @@ public class GisSpatialQueryService {
 			throw new ServiceException(GisConstants.MSG_ANALYZE_DISTANCE);
 		}
 		int cap = clampLimit(limit);
-		if (ready(layer, forceJava)) {
-			// geography ST_Buffer 对极冠会丢掉极点一侧（PostGIS 大圆短边/半地球限制）。
-			// 走向无法确定的面改取原几何，在 JVM 里用极点 AEQD 缓冲；其余仍下沉 ST_Buffer
-			String select = "SELECT ST_AsGeoJSON(geom) AS raw,"
-				+ " CASE WHEN " + AMBIGUOUS + " THEN NULL"
-				+ " ELSE ST_AsGeoJSON(ST_Buffer(geom::geography, ?)::geometry) END AS geom,"
-				+ " props_json, id"
-				+ " FROM gis_feature WHERE layer_id = ? AND is_deleted = 0 LIMIT ?";
-			List<Map<String, Object>> feats = new ArrayList<>();
-			Skips sqlSkips = new Skips();
-			support.jdbc().query(select, rs -> {
-				String geomJson = rs.getString("geom");
-				Map<String, Object> props = readProps(rs.getString("props_json"));
-				props.put("bufferMeters", meters);
-				Map<String, Object> feat = new LinkedHashMap<>();
-				feat.put("type", "Feature");
-				feat.put("properties", props);
-				if (geomJson != null) {
-					feat.put("geometry", readJson(geomJson));
-					feats.add(feat);
-					return;
-				}
-				// 极冠：Java 极点 AEQD 缓冲
-				String rawJson = rs.getString("raw");
-				if (rawJson == null) {
-					sqlSkips.add(Map.of("id", rs.getString("id")));
-					return;
-				}
-				try {
-					@SuppressWarnings("unchecked")
-					Map<String, Object> rawMap = (Map<String, Object>) readJson(rawJson);
-					Geometry raw = codec.fromGeometry(rawMap);
-					Geometry buf = GisGeodesic.tryBuffer(raw, meters);
-					if (buf == null || buf.isEmpty()) {
-						sqlSkips.add(Map.of("id", rs.getString("id")));
-						return;
-					}
-					feat.put("geometry", codec.toGeometry(buf));
-					feats.add(feat);
-				} catch (GisGeodesic.DensifyLimitException tooMany) {
-					throw tooMany;
-				} catch (RuntimeException ex) {
-					sqlSkips.add(Map.of("id", rs.getString("id")));
-				}
-			}, meters, layer.getId(), cap);
-			return sqlSkips.finish(collection(feats, GisConstants.ENGINE_POSTGIS, cap), "buffer", layer);
+		if (!forceJava && support.available()) {
+			var result = featureStore.readReady(layer, () -> sqlBuffer(layer, meters, cap));
+			if (result != null) {
+				return result;
+			}
 		}
 		List<Map<String, Object>> feats = new ArrayList<>();
 		Skips skips = new Skips();
@@ -414,6 +391,54 @@ public class GisSpatialQueryService {
 	 * 极冠这类本来就横跨全经度的面平移后仍宽于 180°，不算。
 	 */
 	static final String WIDE = " AND wraps_antimeridian";
+
+	private Map<String, Object> sqlBuffer(GisLayer layer, double meters, int cap) {
+		// geography ST_Buffer 对极冠会丢掉极点一侧（PostGIS 大圆短边/半地球限制）。
+		// 走向无法确定的面改取原几何，在 JVM 里用极点 AEQD 缓冲；其余仍下沉 ST_Buffer
+		String select = "SELECT ST_AsGeoJSON(geom) AS raw,"
+			+ " CASE WHEN " + AMBIGUOUS + " THEN NULL"
+			+ " ELSE ST_AsGeoJSON(ST_Buffer(geom::geography, ?)::geometry) END AS geom,"
+			+ " props_json, id"
+			+ " FROM gis_feature WHERE layer_id = ? AND is_deleted = 0 LIMIT ?";
+		List<Map<String, Object>> feats = new ArrayList<>();
+		Skips sqlSkips = new Skips();
+		support.jdbc().query(select, rs -> {
+			String geomJson = rs.getString("geom");
+			Map<String, Object> props = readProps(rs.getString("props_json"));
+			props.put("bufferMeters", meters);
+			Map<String, Object> feat = new LinkedHashMap<>();
+			feat.put("type", "Feature");
+			feat.put("properties", props);
+			if (geomJson != null) {
+				feat.put("geometry", readJson(geomJson));
+				feats.add(feat);
+				return;
+			}
+			// 极冠：Java 极点 AEQD 缓冲
+			String rawJson = rs.getString("raw");
+			if (rawJson == null) {
+				sqlSkips.add(Map.of("id", rs.getString("id")));
+				return;
+			}
+			try {
+				@SuppressWarnings("unchecked")
+				Map<String, Object> rawMap = (Map<String, Object>) readJson(rawJson);
+				Geometry raw = codec.fromGeometry(rawMap);
+				Geometry buf = GisGeodesic.tryBuffer(raw, meters);
+				if (buf == null || buf.isEmpty()) {
+					sqlSkips.add(Map.of("id", rs.getString("id")));
+					return;
+				}
+				feat.put("geometry", codec.toGeometry(buf));
+				feats.add(feat);
+			} catch (GisGeodesic.DensifyLimitException tooMany) {
+				throw tooMany;
+			} catch (RuntimeException ex) {
+				sqlSkips.add(Map.of("id", rs.getString("id")));
+			}
+		}, meters, layer.getId(), cap);
+		return sqlSkips.finish(collection(feats, GisConstants.ENGINE_POSTGIS, cap), "buffer", layer);
+	}
 
 	/**
 	 * 与查询几何 G 做谓词判断，兼顾库里存的跨 180° 要素：
@@ -536,27 +561,6 @@ public class GisSpatialQueryService {
 	}
 
 	// ==================== 杂项 ====================
-
-	/** forceJava 只给诊断与压测用：PostGIS 在线时也能走一遍回落路径，方便对比耗时、核对两条路的差异（米制差异见类注释） */
-	private boolean ready(GisLayer layer, boolean forceJava) {
-		if (forceJava || !support.available()) {
-			return false;
-		}
-		int rows = featureStore.count(layer.getId());
-		if (rows > 0) {
-			// 副本行数必须与正文计数一致才当查询源：同步中途失败/部分几何被跳过时副本是残缺的
-			// （详情里的 data_json 已是新数据，视野/半径/瓦片还走旧副本），对不上就回落 Java 正算，
-			// 结果正确只是慢；修法是重存图层触发重建（对账端点 /drift 能看到这类图层）
-			int expected = layer.getFeatureCount() == null ? 0 : layer.getFeatureCount();
-			return expected == 0 || rows == expected;
-		}
-		// 存量图层（PostGIS 之前入库的）第一次被查到时按需回填，省一次全库迁移任务
-		if (rows == 0 && layer.getFeatureCount() != null && layer.getFeatureCount() > 0) {
-			return featureStore.backfillIfEmpty(
-				layer.getId(), layer.getTenantId(), layer.getKind(), layer.getDataJson()) > 0;
-		}
-		return false;
-	}
 
 	private static void requireIndexable(GisLayer layer) {
 		if (!GisFeatureStore.indexable(layer.getKind())) {

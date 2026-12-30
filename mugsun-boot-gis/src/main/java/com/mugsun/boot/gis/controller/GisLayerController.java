@@ -3,6 +3,7 @@ package com.mugsun.boot.gis.controller;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
+import cn.hutool.crypto.digest.DigestUtil;
 import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.common.i18n.Sentences;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
@@ -224,6 +225,8 @@ public class GisLayerController {
 		row.setKind(kind);
 		row.setCrs(crs);
 		row.setDataJson(json);
+		row.setSourceDigest(DigestUtil.sha256Hex(json));
+		row.setFeatureDigest(GisFeatureStore.PENDING);
 		row.setStyleJson(stringOf(body.get("styleJson")));
 		row.setFeatureCount(featureCount);
 		row.setBbox(bbox);
@@ -241,9 +244,9 @@ public class GisLayerController {
 			layerMapper.update(row);
 		}
 		// 要素行是空间查询的加速副本，同步失败只降级不报错（见 GisFeatureStore）：
-		// PostGIS 可用但同步失败时在回执里说清（查询行数对不上会回落正文计算）；PostGIS 不可用是预期降级，不提
+		// PostGIS 可用但同步失败时在回执里说清（副本未就绪会回落正文计算）；PostGIS 不可用是预期降级，不提
 		int synced = featureStore.sync(row.getId(), row.getTenantId(), row.getKind(), row.getDataJson());
-		String syncFailMsg = featureStore.available() && synced < 0
+		String syncFailMsg = featureStore.available() && GisFeatureStore.indexable(kind) && synced != featureCount
 			? I18n.translate("空间查询副本同步失败，查询会回落到图层正文计算（结果不受影响，可能较慢）")
 			: null;
 		R<GisLayer> res = R.data(row);

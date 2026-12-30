@@ -181,4 +181,21 @@ public final class RuntimeSql {
 			+ " set read_count = read_count + 1, last_time = " + ts + ", update_time = " + ts
 			+ " where notice_id = ? and user_id = ? and is_deleted = 0";
 	}
+
+	/**
+	 * 跨六方言行锁查询：SQL Server 不支持 {@code FOR UPDATE}，改为 {@code WITH (UPDLOCK, ROWLOCK)}；
+	 * 其余五方言（PG/MySQL/达梦/openGauss/Oracle）使用 {@code FOR UPDATE}。
+	 */
+	public static String lockRow(SqlDialect d, String table, String whereClause) {
+		return lockRow(d, table, "id", whereClause);
+	}
+
+	/** 跨六方言行锁查询（指定投影列，锁定同时直读最新已提交字段，规避 MySQL REPEATABLE READ 快照旧读） */
+	public static String lockRow(SqlDialect d, String table, String columns, String whereClause) {
+		String tbl = com.mugsun.boot.config.BizTables.of(table);
+		if (d.sqlServerFamily()) {
+			return "SELECT " + columns + " FROM " + tbl + " WITH (UPDLOCK, ROWLOCK) WHERE " + whereClause;
+		}
+		return "SELECT " + columns + " FROM " + tbl + " WHERE " + whereClause + " FOR UPDATE";
+	}
 }

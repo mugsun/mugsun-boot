@@ -36,10 +36,12 @@ public class TrackReplay extends BaseEntity {
 	private Integer hasError;
 	/** 入口路径 */
 	private String entryPath;
-	/** 对象存储对象键（私有桶；首块键，多块会话的块清单按 seq 推导：dir(storage_key)+seq+".gz"） */
+	/** 对象存储对象键（首块键，T6 前的存量块由其目录推导） */
 	private String storageKey;
-	/** 已持久化的最大块序号（seq 自 0 连续递增；-1=尚无块） */
+	/** 已持久化的最大块序号（段内序号的最大值，完整清单见分片登记表） */
 	private Integer lastSeq;
+	/** T6 升级前无分片登记的序号上界 */
+	private Integer legacyLastSeq;
 	/** 首块写入的 x-file-storage 平台名（读取/删除按原平台寻址） */
 	private String storagePlatform;
 	/** 首块写入时平台的 basePath（FileInfo 重建坐标；storage_key 含此前缀） */
@@ -151,6 +153,14 @@ public class TrackReplay extends BaseEntity {
 
 	public void setStorageKey(String storageKey) {
 		this.storageKey = storageKey;
+	}
+
+	public Integer getLegacyLastSeq() {
+		return legacyLastSeq;
+	}
+
+	public void setLegacyLastSeq(Integer legacyLastSeq) {
+		this.legacyLastSeq = legacyLastSeq;
 	}
 
 	public Integer getLastSeq() {

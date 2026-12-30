@@ -75,7 +75,7 @@ public class TrackCollectController {
 	}
 
 	/**
-	 * 批量摄入：同步路径只做校验/限流/幂等/入队即返回（R 信封 code=200，无需响应体语义）。
+	 * 批量摄入：同步路径只做校验/限流/幂等/入队即返回（accepted 和旧字段 received 均为实际入队数，超限整批返回 413）。
 	 * 协议：{app_key, schema_version, sdk:{platform,version}, sent_at, events:[...]}（Content-Encoding: gzip 可选）。
 	 */
 	@PostMapping("/collect")
@@ -107,12 +107,20 @@ public class TrackCollectController {
 			if (root.path(TrackConstants.FIELD_APP_KEY).isTextual()) {
 				appKeyHint = root.path(TrackConstants.FIELD_APP_KEY).asText();
 			}
-			int accepted = ingestService.ingest(root, request.getRemoteAddr(), request.getHeader("User-Agent"),
+			TrackIngestService.IngestReceipt receipt = ingestService.ingestWithReceipt(
+				root, request.getRemoteAddr(), request.getHeader("User-Agent"),
 				request.getHeader("Origin") != null ? request.getHeader("Origin") : request.getHeader("Referer"));
-			return ResponseEntity.ok(R.data(Map.of("received", accepted)));
+			return ResponseEntity.ok(R.data(Map.of(
+				"accepted", receipt.accepted(),
+				"received", receipt.accepted(),
+				"rejected", receipt.rejected())));
 		} catch (TrackCollectException e) {
-			recordRejection(appKeyHint, e, TrackRejectReason.PAYLOAD_TOO_LARGE);
+			// 队满已由摄入服务按丢弃事件数上报，保留原始 503 回执。
+			if (e.getReason() != TrackRejectReason.QUEUE_FULL) {
+				recordRejection(appKeyHint, e, TrackRejectReason.PAYLOAD_TOO_LARGE);
+			}
 			R<Object> body = R.fail(e.messageForCaller());
+			body.setData(e.receipt());
 			body.setCode(e.getStatus());
 			return ResponseEntity.status(e.getStatus()).body(body);
 		}
@@ -120,10 +128,10 @@ public class TrackCollectController {
 
 	/**
 	 * 回放块摄入（G100）：同步路径只做校验/限流/幂等/体积累计/入队即返回（R 信封 code=200）。
-	 * 协议：{app_key, session_id, seq, event_count, gzip, payload:&lt;base64&gt;}——gzip=true 时 payload=base64(gzip(rrweb 事件数组 JSON))；
+	 * 协议：{app_key, session_id, segmentId?, seq, event_count, gzip, payload:&lt;base64&gt;}——gzip=true 时 payload=base64(gzip(rrweb 事件数组 JSON))；
 	 * gzip=false 时 payload=base64(明文 JSON)（SDK pagehide 收尾块：异步 gzip 活不过卸载，同步明文编码）。
-	 * （application/json；seq 会话内自 0 连续递增）。响应 data：{accepted, duplicated}——
-	 * duplicated=true 为同 session+seq 重发被幂等丢弃（视为成功，SDK 无需重试）。
+	 * （application/json；seq 录制段内自 0 递增，未传段标识则按原会话编号）。响应 data：{accepted, duplicated}——
+	 * duplicated=true 为同应用、会话、录制段和序号重发被幂等丢弃（视为成功，SDK 无需重试）。
 	 */
 	@PostMapping("/replay")
 	public ResponseEntity<R<?>> replay(HttpServletRequest request) throws IOException {

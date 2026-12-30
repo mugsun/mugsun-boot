@@ -1,10 +1,17 @@
 package com.mugsun.boot.gis;
 
+import cn.hutool.crypto.digest.DigestUtil;
+import com.mugsun.boot.gis.entity.GisLayer;
 import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -14,6 +21,8 @@ import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * 要素行写入：把图层的 GeoJSON FeatureCollection 拆成 {@code gis_feature} 一要素一行。
@@ -28,6 +37,8 @@ public class GisFeatureStore {
 
 	/** 分批插入，单批太大时 PG 的参数上限与内存都不划算 */
 	private static final int BATCH = 500;
+	public static final String PENDING = "pending";
+	private static final String SOURCE_DIGEST = "encode(sha256(convert_to(l.data_json, 'UTF8')), 'hex')";
 
 	private static final String INSERT = "INSERT INTO gis_feature"
 		+ " (tenant_id, layer_id, geom, props_json, create_time, update_time, is_deleted)"
@@ -35,10 +46,15 @@ public class GisFeatureStore {
 
 	private final GisSpatialSupport support;
 	private final ObjectMapper objectMapper;
+	private volatile DataSourceTransactionManager txManager;
 
 	public GisFeatureStore(GisSpatialSupport support, ObjectMapper objectMapper) {
 		this.support = support;
 		this.objectMapper = objectMapper;
+	}
+
+	/** 副本快照就绪结果：附带当前已对齐的正文摘要，供瓦片生成 ETag 与条件缓存 */
+	public record ReadyResult<T>(String digest, T value) {
 	}
 
 	/** PostGIS 是否可用（不可用时 sync 返回 -1 是预期降级，不算失败） */
@@ -53,74 +69,137 @@ public class GisFeatureStore {
 		return sync(layerId, tenantId, kind, dataJson, false);
 	}
 
-	/**
-	 * 存量图层被查到时按需回填。与 {@link #sync} 的差别是拿到锁后会再查一次行数，
-	 * 已经有人填好就直接用——并发首枪只让一个请求真干活，其余等锁后复用结果。
-	 */
+	/** 只回填升级前尚无标记的图层。并发请求等到行锁后复用已完成的重建。 */
 	public int backfillIfEmpty(Long layerId, String tenantId, String kind, String dataJson) {
 		return sync(layerId, tenantId, kind, dataJson, true);
 	}
 
-	/**
-	 * 整个「清空 + 重插」必须是一个事务里的一件事，且同一图层全集群串行，否则并发首枪会互相穿插：
-	 * A 删完正插一半，B 又删（把 A 已插的删掉）再插，最终行数既不是 0 也不是要素数，
-	 * 而是随机的重复行——实测 8 并发首枪把 8000 要素灌成 62235 行，空间查询从此返回重复要素。
-	 *
-	 * <p>串行用 PostgreSQL 咨询锁而不是 JVM 锁：多实例部署时 JVM 锁互相看不见，照样穿插。
-	 * {@code pg_advisory_xact_lock} 随事务提交自动释放，不会漏锁。
-	 *
-	 * @param skipIfPresent true 表示拿到锁后若已有要素行就不重建（按需回填语义）
-	 */
-	private int sync(Long layerId, String tenantId, String kind, String dataJson, boolean skipIfPresent) {
+	private DataSourceTransactionManager txManager() {
+		DataSourceTransactionManager mgr = txManager;
+		if (mgr == null) {
+			mgr = new DataSourceTransactionManager(support.jdbc().getDataSource());
+			txManager = mgr;
+		}
+		return mgr;
+	}
+
+	private TransactionTemplate transaction() {
+		return new TransactionTemplate(txManager());
+	}
+
+	private int sync(Long layerId, String tenantId, String kind, String dataJson, boolean backfill) {
 		if (layerId == null || !support.available() || !indexable(kind) || dataJson == null) {
 			return -1;
 		}
 		try {
 			List<Object[]> rows = rows(layerId, tenantId, dataJson);
-			Integer ok = support.jdbc().execute(
-				(ConnectionCallback<Integer>) conn -> rebuild(conn, layerId, rows, skipIfPresent));
+			String digest = DigestUtil.sha256Hex(dataJson);
+			Integer ok = transaction().execute(status -> support.jdbc().execute(
+				(ConnectionCallback<Integer>) conn -> rebuild(conn, layerId, tenantId, kind, digest, rows, backfill)));
 			if (ok != null && ok >= 0 && ok < rows.size()) {
-				log.warn("图层 {} 要素行写入 {}/{}，跳过的是几何非法的要素", layerId, ok, rows.size());
+				log.warn("图层 {} 要素行写入 {}/{}，副本未就绪", layerId, ok, rows.size());
 			}
 			return ok == null ? -1 : ok;
 		} catch (Exception e) {
-			log.warn("图层 {} 要素行同步失败，空间查询将回落 Java 侧：{}", layerId, e.getMessage());
+			log.warn("图层 {} 要素行同步失败，空间查询将回落 Java 侧：{}", layerId, e.getClass().getSimpleName());
 			return -1;
 		}
 	}
 
-	private int rebuild(Connection conn, Long layerId, List<Object[]> rows, boolean skipIfPresent)
-		throws SQLException {
-		boolean auto = conn.getAutoCommit();
-		conn.setAutoCommit(false);
-		try {
-			lockLayer(conn, layerId);
-			if (skipIfPresent) {
-				int present = countInTx(conn, layerId);
-				if (present > 0) {
-					conn.commit();
-					return present;
+	/** 正文行锁同时串行化保存、回填和重建。过期请求拿到锁后不能清除新副本。 */
+	private int rebuild(Connection conn, Long layerId, String tenantId, String kind, String digest,
+						List<Object[]> rows, boolean backfill) throws SQLException {
+		int expected;
+		try (PreparedStatement lock = conn.prepareStatement(
+			"SELECT l.feature_count, l.source_digest, l.feature_digest FROM gis_layer l WHERE l.id = ? AND l.is_deleted = 0"
+				+ " AND l.tenant_id IS NOT DISTINCT FROM ? AND l.kind = ?"
+				+ " AND (l.source_digest = ? OR (l.source_digest IS NULL AND " + SOURCE_DIGEST + " = ?)) FOR UPDATE")) {
+			lock.setLong(1, layerId);
+			lock.setString(2, tenantId);
+			lock.setString(3, kind);
+			lock.setString(4, digest);
+			lock.setString(5, digest);
+			try (ResultSet rs = lock.executeQuery()) {
+				if (!rs.next()) {
+					return -1;
+				}
+				expected = rs.getInt(1);
+				String previousSource = rs.getString(2);
+				String previousFeature = rs.getString(3);
+				if (backfill && previousFeature != null) {
+					return digest.equals(previousFeature) && digest.equals(previousSource)
+						&& countInTx(conn, layerId) == expected ? expected : -1;
 				}
 			}
-			try (PreparedStatement del = conn.prepareStatement("DELETE FROM gis_feature WHERE layer_id = ?")) {
-				del.setLong(1, layerId);
-				del.executeUpdate();
-			}
-			int ok = insertRows(conn, rows);
-			conn.commit();
-			return ok;
-		} catch (SQLException e) {
-			conn.rollback();
-			throw e;
-		} finally {
-			conn.setAutoCommit(auto);
 		}
+		try (PreparedStatement del = conn.prepareStatement("DELETE FROM gis_feature WHERE layer_id = ?")) {
+			del.setLong(1, layerId);
+			del.executeUpdate();
+		}
+		int ok = insertRows(conn, rows);
+		boolean complete = ok == expected && rows.size() == expected && countInTx(conn, layerId) == expected;
+		try (PreparedStatement mark = conn.prepareStatement(
+			"UPDATE gis_layer SET source_digest = ?, feature_digest = ? WHERE id = ?")) {
+			mark.setString(1, digest);
+			mark.setString(2, complete ? digest : PENDING);
+			mark.setLong(3, layerId);
+			if (mark.executeUpdate() != 1) {
+				throw new SQLException("图层副本标记写入失败");
+			}
+		}
+		return ok;
 	}
 
-	private static void lockLayer(Connection conn, Long layerId) throws SQLException {
-		try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
-			lock.setLong(1, layerId);
-			lock.execute();
+	/** 校验与实际读取在同一 PG 快照中，避免校验通过后并发重建替换结果。null 表示不能使用副本。 */
+	public <T> T readReady(GisLayer layer, Supplier<T> query) {
+		ReadyResult<T> res = readReadyWithDigest(layer, digest -> query.get());
+		return res == null ? null : res.value();
+	}
+
+	/**
+	 * 轻量副本就绪校验（O(1) 主键投影比对 {@code feature_digest = source_digest}，零 data_json TOAST 读取、
+	 * 零逐片 SHA-256、零 COUNT(*)），校验通过后在同一 REPEATABLE READ 快照内执行 {@code query} 并回传摘要。
+	 */
+	public <T> ReadyResult<T> readReadyWithDigest(GisLayer layer, Function<String, T> query) {
+		Integer expected = layer.getFeatureCount();
+		if (!available() || layer.getId() == null || expected == null || expected < 0) {
+			return null;
+		}
+		if (layer.getFeatureDigest() == null) {
+			if (layer.getDataJson() == null || backfillIfEmpty(
+				layer.getId(), layer.getTenantId(), layer.getKind(), layer.getDataJson()) != expected) {
+				return null;
+			}
+		}
+		TransactionTemplate snapshot = transaction();
+		snapshot.setReadOnly(true);
+		snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+		String expectedSource = layer.getSourceDigest();
+		try {
+			return snapshot.execute(status -> {
+				List<String> digests;
+				if (expectedSource != null && !expectedSource.isBlank()) {
+					digests = support.jdbc().queryForList(
+						"SELECT l.feature_digest FROM gis_layer l WHERE l.id = ? AND l.is_deleted = 0"
+							+ " AND l.tenant_id IS NOT DISTINCT FROM ? AND l.kind = ? AND l.feature_count = ?"
+							+ " AND l.source_digest = ? AND l.feature_digest = l.source_digest",
+						String.class, layer.getId(), layer.getTenantId(), layer.getKind(), expected, expectedSource);
+				} else {
+					digests = support.jdbc().queryForList(
+						"SELECT l.feature_digest FROM gis_layer l WHERE l.id = ? AND l.is_deleted = 0"
+							+ " AND l.tenant_id IS NOT DISTINCT FROM ? AND l.kind = ? AND l.feature_count = ?"
+							+ " AND l.source_digest IS NOT NULL AND l.feature_digest = l.source_digest",
+						String.class, layer.getId(), layer.getTenantId(), layer.getKind(), expected);
+				}
+				if (digests.isEmpty()) {
+					return null;
+				}
+				String readyDigest = digests.get(0);
+				return new ReadyResult<>(readyDigest, query.apply(readyDigest));
+			});
+		} catch (DataAccessException | TransactionException e) {
+			log.warn("图层 {} 空间副本读取失败：{}", layer.getId(), e.getClass().getSimpleName());
+			return null;
 		}
 	}
 
@@ -192,7 +271,7 @@ public class GisFeatureStore {
 		}
 	}
 
-	/** 该图层当前有多少要素行，用于判断存量图层要不要回填 */
+	/** 仅供统计；是否允许读取副本统一由 readReady 判断。 */
 	public int count(Long layerId) {
 		if (layerId == null || !support.available()) {
 			return -1;
@@ -208,7 +287,7 @@ public class GisFeatureStore {
 
 	/**
 	 * 副本对账：要素行是 data_json 的加速副本，写失败只记日志不报错，所以必须能主动查出漂移的图层
-	 * （行数与 gis_layer.feature_count 不一致，或该填却一行没有）。
+	 * （正文版本失配、行数不一致或尚未回填）。
 	 *
 	 * <p>只看可索引图层；几何非法的要素本就插不进去，所以差值不一定是故障，但需要被看见。
 	 * 返回按差值绝对值从大到小，最多 limit 条。
@@ -231,8 +310,10 @@ public class GisFeatureStore {
 		String sql = "SELECT l.id, l.name, l.kind, coalesce(l.feature_count, 0) AS expected,"
 			+ " (SELECT count(*) FROM gis_feature f WHERE f.layer_id = l.id AND f.is_deleted = 0) AS actual"
 			+ " FROM gis_layer l WHERE l.is_deleted = 0 AND l.kind IN (?, ?)" + tenantSql
-			+ " AND coalesce(l.feature_count, 0) <> (SELECT count(*) FROM gis_feature f"
-			+ " WHERE f.layer_id = l.id AND f.is_deleted = 0)"
+			+ " AND (l.source_digest IS NULL OR l.feature_digest IS DISTINCT FROM l.source_digest"
+			+ " OR l.feature_digest IS DISTINCT FROM " + SOURCE_DIGEST
+			+ " OR coalesce(l.feature_count, 0) <> (SELECT count(*) FROM gis_feature f"
+			+ " WHERE f.layer_id = l.id AND f.is_deleted = 0))"
 			+ " ORDER BY abs(coalesce(l.feature_count, 0) - (SELECT count(*) FROM gis_feature f"
 			+ " WHERE f.layer_id = l.id AND f.is_deleted = 0)) DESC LIMIT " + cap;
 		try {
@@ -247,7 +328,7 @@ public class GisFeatureStore {
 				item.put("kind", row.get("kind"));
 				item.put("expected", expected);
 				item.put("actual", actual);
-				// 一行都没有 = 存量图层还没回填；有行但数不对 = 真漂移，要重存图层重建
+				// 等量换坐标也属于漂移，需重存图层重建
 				item.put("reason", actual == 0 ? "missing" : "mismatch");
 				out.add(item);
 			}

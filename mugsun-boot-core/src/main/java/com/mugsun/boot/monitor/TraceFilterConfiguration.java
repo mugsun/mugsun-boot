@@ -1,9 +1,12 @@
 package com.mugsun.boot.monitor;
 
+import com.mugsun.boot.common.module.ConditionalOnModuleSwitch;
 import com.mugsun.core.trace.TraceResolver;
 import com.mugsun.core.trace.web.TraceServletFilter;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,10 +21,13 @@ import org.springframework.context.annotation.Configuration;
  * 再用登记 Bean 把顺序定死，行为与替换前一致。starter 上游修好（类上加 {@code @Order} 或改登记 Bean）后本类可删。
  */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnModuleSwitch("mugsun.trace.enabled")
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class TraceFilterConfiguration {
 
 	/** 与 starter 自动配置同构造、同 Bean 名：这里定义后自动配置那边退让，只剩这一个实例 */
 	@Bean
+	@ConditionalOnMissingBean(TraceServletFilter.class)
 	public TraceServletFilter mugsunTraceServletFilter(TraceResolver resolver,
 			ObjectProvider<ObservationRegistry> registries) {
 		return new TraceServletFilter(resolver, registries);

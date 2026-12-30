@@ -9,6 +9,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Component;
 
 import java.sql.SQLException;
@@ -39,6 +40,7 @@ import java.util.concurrent.TimeUnit;
  * 幂等键防重放）。数据本身被库拒收的事件不重试：拆批找出后单条丢弃 + 计数，同批其他事件照常落库。
  */
 @Component
+@DependsOn("trackWriteDialectGuard")
 public class TrackEventConsumer {
 
 	private static final Logger log = LoggerFactory.getLogger(TrackEventConsumer.class);

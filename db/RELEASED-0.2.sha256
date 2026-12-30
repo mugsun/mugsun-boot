@@ -1,3 +1,28 @@
 # 已发布的 Flyway 迁移（sha256  路径）。登记在这里的文件不可修改；发版时追加本版新增的迁移，清单只能追加。
 # 1.0.0 正式发布后将主库六方言与埋点库两方言基线登记进来：
 #   scripts/check-released-migrations.sh --print <文件...> >> db/RELEASED-0.2.sha256
+# release-tag: v1.1.0
+# v1.0.0 (b8e63992d643a135f51a5b0afec7b50ffa79b2bd)
+5a28f582b0584a4b80fe87963f94859c2fbaf9a791c7ce49dcf57dc29b85d6e7  mugsun-boot-core/src/main/resources/db/migration-dm/V1__baseline.sql
+e7022c0d5138318d764c7f5383c103b927bd036686096aa428931dc47d2c76cd  mugsun-boot-core/src/main/resources/db/migration-mysql/V1__baseline.sql
+2b4a9f4c75d4e26406a2722f054b9129a85858fdfc4b64dd07a7bd154533b006  mugsun-boot-core/src/main/resources/db/migration-og/V1__baseline.sql
+c2c51af789038e0ae5779af90376fd249379717f85ca0bc468a76ef4b76ab256  mugsun-boot-core/src/main/resources/db/migration-oracle/V1__baseline.sql
+e9a6f01ae1cd79d66559af00f2d2d91abac164ec1f896fcf3f76ca7b008f66c0  mugsun-boot-core/src/main/resources/db/migration-sqlserver/V1__baseline.sql
+5193eb0b62223db065e0213f098097637e3ae8e87d93e9f2ec469ed825bf63cd  mugsun-boot-core/src/main/resources/db/migration/V1__baseline.sql
+feb067ffe16730a05cdf7062183e447e284bf63555b7c0af3fef49bcc6a7cf10  mugsun-boot-track/src/main/resources/db/track/migration-mysql/T1__baseline.sql
+d39c1bfd1076b401799301014e865d32334f11dc285e034d19fbbff5c0552dbf  mugsun-boot-track/src/main/resources/db/track/migration/T1__baseline.sql
+# v1.1.0 (4bcec673e994d6b1889c6aeba2856c08760621af)
+1fffdbb2abeeab7e489dfac9c9c3dd5a8969ab534e1db8809baf3fe0ac24a94a  mugsun-boot-core/src/main/resources/db/migration-dm/V18__dba_perf_indexes.sql
+d09e3a4e44f20cd39b1fe7c6f8ef87d3e46b0b76a5816af763585d1592c1df28  mugsun-boot-core/src/main/resources/db/migration-dm/V19__tenant_audit_chain.sql
+a358e678fd655f52fc9d27939283cb6c9a3d964a8bd72c7f411f8322e1062bbd  mugsun-boot-core/src/main/resources/db/migration-mysql/V18__dba_perf_indexes.sql
+369f0c2b9889121d0c4ea200915fdfcbc60f4cfd62f1168db95b6a8446772a54  mugsun-boot-core/src/main/resources/db/migration-mysql/V19__tenant_audit_chain.sql
+d5d05ad9df799166846d02dff6791ae46d6335160d8f566ec2660f05c836d572  mugsun-boot-core/src/main/resources/db/migration-og/V18__dba_perf_indexes.sql
+a4de61acdfcf649d2ce10d1540d2e23db11f02e3520bff4180d3e5a50b437592  mugsun-boot-core/src/main/resources/db/migration-og/V19__tenant_audit_chain.sql
+d100da24d34136e4b0fcb86594c9fde243733d60172e74eb9a7a49f0f88eb6be  mugsun-boot-core/src/main/resources/db/migration-oracle/V18__dba_perf_indexes.sql
+027ec704da982624c3352d9f6311dec3307151378c460872aa15538cab14132c  mugsun-boot-core/src/main/resources/db/migration-oracle/V19__tenant_audit_chain.sql
+907244de778ef3fb7f60ebf9600f3872a9b2c21fe776c7beaa22a292c6ffe23a  mugsun-boot-core/src/main/resources/db/migration-sqlserver/V18__dba_perf_indexes.sql
+0cabef3771f92fb89e9998d9fb5cca778a5af334ba34b1d60ef96b7976bb67d3  mugsun-boot-core/src/main/resources/db/migration-sqlserver/V19__tenant_audit_chain.sql
+8e3d75313fc8389706774f82afcc878c328d89ee45a94fc4a1717f55828d4154  mugsun-boot-core/src/main/resources/db/migration/V18__dba_perf_indexes.sql
+183c18600fc15341d1f9e3dc9ea8d49df20992263c43b95ad7d2b51a6786d967  mugsun-boot-core/src/main/resources/db/migration/V19__tenant_audit_chain.sql
+c84382f1bcb821607696e4b4fece40be913ac9efd0ae9e2a26e31ca95785fae1  mugsun-boot-track/src/main/resources/db/track/migration-mysql/T5__track_perf_indexes.sql
+f0a1c9409da8b1d0c0e401567f4c737ffd854fb4963724b5d46f5444928213b6  mugsun-boot-track/src/main/resources/db/track/migration/T5__track_perf_indexes.sql

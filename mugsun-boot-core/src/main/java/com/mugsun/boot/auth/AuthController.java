@@ -315,10 +315,50 @@ public class AuthController {
 		return R.success("密码已重置，请使用新密码登录");
 	}
 
-	/** 短信登录：发送验证码（开发回显） */
+	/** 短信验证码发送：支持 purpose=login（默认公开+滑块）与 purpose=cancel（强制登录+仅发本人绑定手机） */
 	@PostMapping("/sms-code")
-	public R<Map<String, Object>> smsCode(@RequestBody Map<String, String> body, HttpServletRequest request) {
-		String phone = com.mugsun.boot.common.sms.SmsGateway.normalizePhone(body.get("phone"));
+	public R<Map<String, Object>> smsCode(@RequestBody(required = false) Map<String, String> body,
+										  HttpServletRequest request) {
+		String rawPurpose = body == null ? null : body.get("purpose");
+		String purpose = (rawPurpose == null || rawPurpose.isBlank())
+			? com.mugsun.boot.common.sms.SmsGateway.PURPOSE_LOGIN
+			: rawPurpose.trim().toLowerCase(java.util.Locale.ROOT);
+		if (!com.mugsun.boot.common.sms.SmsGateway.PURPOSE_LOGIN.equals(purpose)
+			&& !com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
+			throw new ServiceException("不支持的短信验证码用途");
+		}
+		if (com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
+			StpUtil.checkLogin();
+			AuthAccount user = authAccountPort.findById(StpUtil.getLoginIdAsLong());
+			if (user == null) {
+				throw new ServiceException("账号不存在或已注销");
+			}
+			String boundPhone = com.mugsun.boot.common.sms.SmsGateway.normalizePhone(user.phone());
+			if (boundPhone == null) {
+				throw new ServiceException("当前账号未绑定手机号，请改用密码确认注销");
+			}
+			String rawPhone = body == null ? null : body.get("phone");
+			if (rawPhone != null && !rawPhone.isBlank()
+				&& !boundPhone.equals(com.mugsun.boot.common.sms.SmsGateway.normalizePhone(rawPhone))) {
+				throw new ServiceException("只能向当前账号绑定的手机号发送注销验证码");
+			}
+			captchaGate.hitSmsBurstIp(request);
+			captchaGate.checkSmsQuota(boundPhone, request);
+			captchaGate.hitSmsBurstPhone(boundPhone);
+			captchaGate.takeSmsQuota(boundPhone, request);
+			try {
+				smsService.sendCode(boundPhone, com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL);
+			} catch (RuntimeException e) {
+				captchaGate.smsSendFailed(boundPhone, request, e);
+				throw e;
+			}
+			Map<String, Object> resp = new java.util.HashMap<>();
+			if (smsService.isShowCode()) {
+				resp.put("code", smsService.peekCode(boundPhone, com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL));
+			}
+			return R.data(resp);
+		}
+		String phone = com.mugsun.boot.common.sms.SmsGateway.normalizePhone(body == null ? null : body.get("phone"));
 		if (phone == null) {
 			throw new ServiceException("手机号不能为空。请填上手机号后再获取验证码");
 		}
@@ -327,8 +367,9 @@ public class AuthController {
 		// ① 只读查配额（不计数）：已超额时不消耗 captchaToken
 		captchaGate.checkSmsQuota(phone, request);
 		// ② 原子核销 captchaToken（防短信轰炸）；是否需要只看全局开关，不采信请求里的 tenantId。无/无效 token 不计数
-		captchaGate.check(com.mugsun.boot.captcha.CaptchaGate.SCENE_SMS, captchaGate.resolveClient(body.get("clientId")),
-			com.mugsun.boot.captcha.CaptchaGate.NO_TENANT, body.get("captchaToken"), request);
+		captchaGate.check(com.mugsun.boot.captcha.CaptchaGate.SCENE_SMS,
+			captchaGate.resolveClient(body == null ? null : body.get("clientId")),
+			com.mugsun.boot.captcha.CaptchaGate.NO_TENANT, body == null ? null : body.get("captchaToken"), request);
 		// ②' 手机号短窗口：仅在 token 核销成功后计数（无/无效 token 不计入，防止锁住受害号码）
 		captchaGate.hitSmsBurstPhone(phone);
 		// ③ 原子「未超上限才计数」（单手机号每天、单 IP 每小时；叠加短信服务里同号 60s 节流）

@@ -2,15 +2,22 @@ package com.mugsun.boot.track;
 
 import cn.hutool.core.util.IdUtil;
 import org.dromara.x.file.storage.core.FileInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.sql.Timestamp;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.List;
 
 /**
@@ -31,6 +38,14 @@ import java.util.List;
 @TrackDS
 public class TrackReplayStore {
 
+	private static final Logger log = LoggerFactory.getLogger(TrackReplayStore.class);
+	private static final String BLOCK_SCOPE = " WHERE app_key = ? AND session_id = ? AND segment_id = ?"
+		+ " AND block_seq = ? AND tenant_id = ?";
+	private static final String REGISTER_BLOCK = "INSERT INTO track_replay_block"
+		+ " (app_key, session_id, segment_id, block_seq, tenant_id, first_event_ts,"
+		+ " storage_key, storage_platform, storage_base_path, content_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+		+ " ON CONFLICT (app_key, session_id, segment_id, block_seq) DO NOTHING";
+
 	/** 回放元数据 upsert：首块建行（start_time/存储坐标取首块），后续块累加 + 置位 + 空值回填；
 	 * 时长为墙钟口径——first_event_ts 取 LEAST、last_event_ts 取 GREATEST，duration_ms = 末-首（与播放器时间轴一致） */
 	private static final String REPLAY_UPSERT = "INSERT INTO track_replay (id, session_id, app_key, tenant_id,"
@@ -41,9 +56,10 @@ public class TrackReplayStore {
 		+ " ON CONFLICT (session_id) WHERE is_deleted = 0 DO UPDATE SET"
 		+ " first_event_ts = LEAST(COALESCE(track_replay.first_event_ts, EXCLUDED.first_event_ts), EXCLUDED.first_event_ts),"
 		+ " last_event_ts = GREATEST(COALESCE(track_replay.last_event_ts, EXCLUDED.last_event_ts), EXCLUDED.last_event_ts),"
-		+ " duration_ms = GREATEST(0, (GREATEST(COALESCE(track_replay.last_event_ts, EXCLUDED.last_event_ts),"
-		+ " EXCLUDED.last_event_ts) - LEAST(COALESCE(track_replay.first_event_ts, EXCLUDED.first_event_ts),"
-		+ " EXCLUDED.first_event_ts))::int),"
+		+ " duration_ms = LEAST(2147483647::numeric, GREATEST(0::numeric,"
+		+ " GREATEST(COALESCE(track_replay.last_event_ts, EXCLUDED.last_event_ts), EXCLUDED.last_event_ts)::numeric"
+		+ " - LEAST(COALESCE(track_replay.first_event_ts, EXCLUDED.first_event_ts), EXCLUDED.first_event_ts)::numeric"
+		+ " ))::int,"
 		+ " page_count = track_replay.page_count + EXCLUDED.page_count,"
 		+ " rrweb_events = track_replay.rrweb_events + EXCLUDED.rrweb_events,"
 		+ " size_bytes = track_replay.size_bytes + EXCLUDED.size_bytes,"
@@ -52,20 +68,23 @@ public class TrackReplayStore {
 		+ " user_id = COALESCE(track_replay.user_id, EXCLUDED.user_id),"
 		+ " entry_path = COALESCE(track_replay.entry_path, EXCLUDED.entry_path),"
 		+ " has_error = GREATEST(track_replay.has_error, EXCLUDED.has_error),"
-		+ " update_time = now()";
+		+ " update_time = now() WHERE track_replay.app_key = EXCLUDED.app_key";
 
 	/** 会话回放置位：has_replay GREATEST(1) 不回退；会话行不存在落占位行（distinct_id 空串，事件流到达后自愈） */
 	private static final String SESSION_MARK_REPLAY = "INSERT INTO track_session (id, session_id, app_key, tenant_id,"
 		+ " distinct_id, start_time, end_time, has_replay, create_time, update_time, is_deleted)"
 		+ " VALUES (?, ?, ?, ?, ?, ?, ?, 1, now(), now(), 0)"
 		+ " ON CONFLICT (session_id) WHERE is_deleted = 0 DO UPDATE SET"
-		+ " has_replay = GREATEST(track_session.has_replay, 1), update_time = now()";
+		+ " has_replay = GREATEST(track_session.has_replay, 1), update_time = now()"
+		+ " WHERE track_session.app_key = EXCLUDED.app_key";
 
 	/** 会话快照查询（回放元数据的身份/入口/错误标记来源：事件流已裁定的服务端口径） */
 	private static final String SESSION_SNAPSHOT = "SELECT distinct_id, user_id, tenant_id, entry_path, has_error"
-		+ " FROM track_session WHERE session_id = ? AND is_deleted = 0";
+		+ " FROM track_session WHERE session_id = ? AND app_key = ? AND is_deleted = 0";
 
 	private final JdbcTemplate jdbc;
+	private final TransactionTemplate tx;
+	private final boolean demo;
 
 	/** 注入全局路由数据源（连接获取时按 {@code @TrackDS} 压栈的 DataSourceKey 路由埋点库） */
 	private final String replayUpsertSql;
@@ -75,43 +94,132 @@ public class TrackReplayStore {
 	public TrackReplayStore(DataSource dataSource,
 			@org.springframework.beans.factory.annotation.Value("${mugsun.demo.enabled:false}") boolean demo) {
 		this.jdbc = new JdbcTemplate(dataSource);
+		this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+		this.demo = demo;
 		this.replayUpsertSql = TrackInsertOnlySql.pick(REPLAY_UPSERT, demo);
 		this.sessionMarkReplaySql = TrackInsertOnlySql.pick(SESSION_MARK_REPLAY, demo);
 	}
 
 	/** 会话快照（distinctId/userId/tenantId/entryPath/hasError；会话行不存在返回 null 由各调用方兜底） */
-	public SessionSnapshot snapshotOfSession(String sessionId) {
+	public SessionSnapshot snapshotOfSession(String sessionId, String appKey) {
 		List<SessionSnapshot> rows = jdbc.query(SESSION_SNAPSHOT, (rs, i) -> new SessionSnapshot(
 			rs.getString("distinct_id"),
 			rs.getObject("user_id") == null ? null : rs.getLong("user_id"),
 			rs.getString("tenant_id"),
 			rs.getString("entry_path"),
-			rs.getInt("has_error")), sessionId);
+			rs.getInt("has_error")), sessionId, appKey);
 		return rows.isEmpty() ? null : rows.get(0);
 	}
 
+	/** 清理和预留共用同一把 PG 事务锁。首块可能还没有可供 FOR UPDATE 的汇总行。 */
+	public static void lockSession(JdbcTemplate jdbc, String sessionId) {
+		jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> {
+			// 锁由事务结束自动释放。
+		}, sessionId);
+	}
+
 	/**
-	 * 落一块：会话置位在前（GREATEST 幂等），元数据 upsert 在后（累加语义，仅执行一次——
-	 * 失败后整批重试时前序步骤幂等，杜绝累加列双计）。
-	 *
-	 * @param block    回放块（已落对象存储）
-	 * @param stored   对象存储回执（platform/basePath/path/filename）
-	 * @param snapshot 会话快照（可空 = 会话行尚未建立，身份/入口空口径待后续块回填）
+	 * 三段式 Claim-Check 落盘，严禁在任何数据库事务或行锁内执行对象存储网络 I/O：
+	 * <ol>
+	 *   <li>Tx1 短事务：锁会话校验 app_key/租户/未冻结/不盖旧范围 → 插 {@code block_state=0} 预留不可变 UUID 对象键 → 读取预留坐标并立刻提交；</li>
+	 *   <li>无事务、无行锁：按已提交预留坐标执行 {@code storage.save()} 上传对象；</li>
+	 *   <li>Tx2 短事务：锁单块行校验 {@code block_state=0} 与 {@code content_sha256} → upsert 会话与汇总 → CAS 置 {@code block_state=1} 并提交。</li>
+	 * </ol>
 	 */
-	public void persistBlock(TrackReplayBlock block, FileInfo stored, SessionSnapshot snapshot) {
+	public void persistBlock(TrackReplayBlock block, TrackReplayStorage storage, SessionSnapshot snapshot) {
+		String tenantId = snapshot != null && snapshot.tenantId() != null && !snapshot.tenantId().isBlank()
+			? snapshot.tenantId() : block.getTenantId();
+		String digest = contentDigest(block.getGzBytes());
+		FileInfo planned = storage.plan(block);
+		String base = planned.getBasePath() == null ? "" : planned.getBasePath();
+		String key = planned.getUrl() != null ? planned.getUrl() : base + planned.getPath() + planned.getFilename();
+		if (key.length() > 512 || base.length() > 255 || planned.getPlatform().length() > 64) {
+			throw new IllegalArgumentException("回放预留对象坐标超长");
+		}
+		Object[] pk = {block.getAppKey(), block.getSessionId(), block.getSegmentId(), block.getSeq(), tenantId};
+
+		Reservation reserved = tx.execute(status -> {
+			lockSession(jdbc, block.getSessionId());
+			List<Boolean> forbidden = jdbc.query("SELECT app_key, tenant_id, cleaning, legacy_last_seq"
+				+ " FROM track_replay WHERE session_id = ? AND (is_deleted = 0 OR cleaning = 1)",
+				(rs, n) -> rs.getInt("cleaning") == 1 || !block.getAppKey().equals(rs.getString("app_key"))
+					|| !tenantId.equals(rs.getString("tenant_id"))
+					|| (block.getSegmentId().isEmpty() && block.getSeq() <= rs.getInt("legacy_last_seq")),
+				block.getSessionId());
+			if (forbidden.contains(true)) {
+				return null;
+			}
+			jdbc.update(REGISTER_BLOCK, block.getAppKey(), block.getSessionId(), block.getSegmentId(),
+				block.getSeq(), tenantId, block.getFirstEventTs(), key, planned.getPlatform(), base, digest);
+			List<Reservation> rows = jdbc.query("SELECT block_state, content_sha256, storage_key, storage_platform,"
+				+ " storage_base_path FROM track_replay_block" + BLOCK_SCOPE,
+				(rs, n) -> new Reservation(rs.getInt("block_state"), rs.getString("content_sha256"),
+					rs.getString("storage_key"), rs.getString("storage_platform"), rs.getString("storage_base_path")), pk);
+			if (rows.isEmpty()) {
+				return null;
+			}
+			Reservation row = rows.get(0);
+			if (!digest.equals(row.digest())) {
+				log.warn("回放分片内容与原登记不符，拒绝覆盖");
+				return null;
+			}
+			return row.state() == 0 ? row : null;
+		});
+		if (reserved == null) {
+			return;
+		}
+
+		// 事务外、无行锁上传不可变对象键：避免对象存储慢响应拖垮数据库连接池。
+		FileInfo original = TrackReplayStorage.toFileInfo(reserved.platform(), reserved.base(), reserved.key());
+		storage.save(block, original);
+
+		tx.executeWithoutResult(status -> {
+			List<Reservation> rows = jdbc.query("SELECT block_state, content_sha256, storage_key, storage_platform,"
+				+ " storage_base_path FROM track_replay_block" + BLOCK_SCOPE + " FOR UPDATE",
+				(rs, n) -> new Reservation(rs.getInt("block_state"), rs.getString("content_sha256"),
+					rs.getString("storage_key"), rs.getString("storage_platform"), rs.getString("storage_base_path")), pk);
+			if (rows.isEmpty()) {
+				return;
+			}
+			Reservation row = rows.get(0);
+			if (!digest.equals(row.digest())) {
+				log.warn("回放分片内容与原登记不符，拒绝覆盖");
+				return;
+			}
+			if (row.state() != 0) {
+				return;
+			}
+			FileInfo committed = TrackReplayStorage.toFileInfo(row.platform(), row.base(), row.key());
+			updateSessionAndReplay(block, committed, snapshot, tenantId, row.key());
+			if (jdbc.update("UPDATE track_replay_block SET block_state = 1" + BLOCK_SCOPE + " AND block_state = 0", pk) != 1) {
+				throw new IllegalStateException("回放分片预留已失效");
+			}
+		});
+	}
+
+	private record Reservation(int state, String digest, String key, String platform, String base) {
+	}
+
+	private static String contentDigest(byte[] bytes) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	private void updateSessionAndReplay(TrackReplayBlock block, FileInfo stored, SessionSnapshot snapshot,
+									   String tenantId, String key) {
 		LocalDateTime receivedAt = localTs(block.getReceivedAtMs());
 		String distinctId = snapshot != null && snapshot.distinctId() != null ? snapshot.distinctId() : "";
 		Long userId = snapshot == null ? null : snapshot.userId();
 		String entryPath = snapshot == null ? null : snapshot.entryPath();
 		int hasError = snapshot == null ? 0 : snapshot.hasError();
-		// 租户裁定：会话已建立取会话租户（与事件流 token 裁定同口径），否则用摄入侧 app_key 映射租户
-		String tenantId = snapshot != null && snapshot.tenantId() != null && !snapshot.tenantId().isBlank()
-			? snapshot.tenantId() : block.getTenantId();
 
-		jdbc.update(sessionMarkReplaySql, IdUtil.getSnowflakeNextId(), block.getSessionId(), block.getAppKey(),
+		int marked = jdbc.update(sessionMarkReplaySql, IdUtil.getSnowflakeNextId(), block.getSessionId(), block.getAppKey(),
 			tenantId, distinctId, receivedAt, receivedAt);
 
-		jdbc.update(replayUpsertSql, ps -> {
+		int merged = jdbc.update(replayUpsertSql, ps -> {
 			ps.setLong(1, IdUtil.getSnowflakeNextId());
 			ps.setString(2, block.getSessionId());
 			ps.setString(3, block.getAppKey());
@@ -132,13 +240,17 @@ public class TrackReplayStore {
 			ps.setLong(11, block.getGzBytes().length);
 			ps.setInt(12, hasError);
 			ps.setString(13, entryPath);
-			ps.setString(14, stored.getBasePath() + stored.getPath() + stored.getFilename());
+			ps.setString(14, key);
 			ps.setInt(15, block.getSeq());
 			ps.setString(16, stored.getPlatform());
 			ps.setString(17, stored.getBasePath());
 			ps.setLong(18, block.getFirstEventTs());
 			ps.setLong(19, block.getLastEventTs());
 		});
+		// T1 会话键全局唯一；冲突属于别的应用时不允许把回放合并到对方会话。
+		if (!demo && (marked != 1 || merged != 1)) {
+			throw new IllegalStateException("回放会话与应用不匹配");
+		}
 	}
 
 	/** 会话快照（track_session 行投影；身份/租户均事件流服务端裁定口径） */

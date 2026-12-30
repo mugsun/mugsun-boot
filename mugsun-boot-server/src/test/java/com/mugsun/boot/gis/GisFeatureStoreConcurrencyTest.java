@@ -1,5 +1,7 @@
 package com.mugsun.boot.gis;
 
+import com.mugsun.boot.gis.entity.GisLayer;
+import com.mugsun.core.tool.exception.ServiceException;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -20,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -42,6 +45,7 @@ class GisFeatureStoreConcurrencyTest {
 	private static JdbcTemplate jdbc;
 
 	private GisFeatureStore store;
+	private GisSpatialSupport support;
 
 	@BeforeAll
 	static void startDb() {
@@ -58,6 +62,7 @@ class GisFeatureStoreConcurrencyTest {
 		ds.setDriverClassName("org.postgresql.Driver");
 		jdbc = new JdbcTemplate(ds);
 		jdbc.execute("CREATE EXTENSION IF NOT EXISTS postgis");
+		GisReplicaFixture.create(jdbc);
 		// 与 V79 的 gis_feature 同构（省掉与本用例无关的注释与租户索引）
 		jdbc.execute("""
 			CREATE TABLE gis_feature (
@@ -87,11 +92,13 @@ class GisFeatureStoreConcurrencyTest {
 
 	@BeforeEach
 	void setUp() {
-		GisSpatialSupport support = mock(GisSpatialSupport.class);
+		support = mock(GisSpatialSupport.class);
 		when(support.available()).thenReturn(true);
 		when(support.jdbc()).thenReturn(jdbc);
 		store = new GisFeatureStore(support, new ObjectMapper());
 		jdbc.update("DELETE FROM gis_feature WHERE layer_id = ?", LAYER_ID);
+		jdbc.update("DELETE FROM gis_layer WHERE id = ?", LAYER_ID);
+		GisReplicaFixture.save(jdbc, LAYER_ID, TENANT, featureCollection(), FEATURES);
 	}
 
 	@Test
@@ -178,8 +185,53 @@ class GisFeatureStoreConcurrencyTest {
 			 {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[116.5,39.8]}}
 			]}
 			""";
+		GisReplicaFixture.save(jdbc, LAYER_ID, TENANT, data, 3);
 		assertThat(store.sync(LAYER_ID, TENANT, GisConstants.KIND_VECTOR, data)).isEqualTo(2);
+		assertThat(jdbc.queryForObject("SELECT feature_digest FROM gis_layer WHERE id = ?", String.class, LAYER_ID))
+			.isEqualTo(GisFeatureStore.PENDING);
 		assertThat(rowCount()).isEqualTo(2);
+	}
+
+	@Test
+	void equalCountFailedRebuildNeverServesOldPoint() {
+		String oldData = """
+			{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+			"geometry":{"type":"Point","coordinates":[10,20]}}]}
+			""";
+		String moved = oldData.replace("[10,20]", "[30,40]");
+		GisReplicaFixture.save(jdbc, LAYER_ID, TENANT, oldData, 1);
+		assertThat(store.sync(LAYER_ID, TENANT, GisConstants.KIND_VECTOR, oldData)).isOne();
+		GisReplicaFixture.save(jdbc, LAYER_ID, TENANT, moved, 1);
+		// 在发布就绪标记时注入失败，验证整个副本事务回滚。
+		jdbc.execute("ALTER TABLE gis_layer ADD CONSTRAINT reject_publish CHECK (feature_digest = 'pending')");
+		try {
+			assertThat(store.sync(LAYER_ID, TENANT, GisConstants.KIND_VECTOR, moved)).isEqualTo(-1);
+		} finally {
+			jdbc.execute("ALTER TABLE gis_layer DROP CONSTRAINT reject_publish");
+		}
+		assertThat(jdbc.queryForObject("SELECT ST_X(geom) FROM gis_feature WHERE layer_id = ?", Double.class, LAYER_ID))
+			.isEqualTo(10d);
+		GisLayer layer = new GisLayer();
+		layer.setId(LAYER_ID);
+		layer.setKind(GisConstants.KIND_VECTOR);
+		layer.setTenantId(TENANT);
+		layer.setFeatureCount(1);
+		layer.setFeatureDigest(GisFeatureStore.PENDING);
+		layer.setDataJson(moved);
+		var query = new GisSpatialQueryService(support, store, new GisGeometryCodec(), new ObjectMapper());
+		var tiles = new GisVectorTileService(support, store);
+		var result = query.bbox(layer, 29, 39, 31, 41, 10, false);
+		assertThat(result.get("engine")).isEqualTo("java");
+		assertThat((List<?>) result.get("features")).hasSize(1);
+		assertThat((List<?>) query.bbox(layer, 9, 19, 11, 21, 10, false).get("features")).isEmpty();
+		assertThatThrownBy(() -> tiles.tile(layer, 1, 1, 0)).isInstanceOf(ServiceException.class)
+			.hasMessageContaining("瓦片暂不可用");
+		assertThat(store.drift(10)).singleElement().satisfies(item -> assertThat(item.get("reason")).isEqualTo("mismatch"));
+		assertThat(store.sync(LAYER_ID, TENANT, GisConstants.KIND_VECTOR, moved)).isOne();
+		assertThat(store.sync(LAYER_ID, TENANT, GisConstants.KIND_VECTOR, oldData)).isEqualTo(-1);
+		assertThat(query.bbox(layer, 29, 39, 31, 41, 10, false).get("engine")).isEqualTo("postgis");
+		assertThat(tiles.tile(layer, 1, 1, 0)).isNotEmpty();
+		assertThat(store.drift(10)).isEmpty();
 	}
 
 	private int rowCount() {

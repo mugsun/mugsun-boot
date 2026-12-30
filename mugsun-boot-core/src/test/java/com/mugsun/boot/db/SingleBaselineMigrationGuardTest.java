@@ -8,7 +8,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,6 +48,94 @@ class SingleBaselineMigrationGuardTest {
 
 	private static final Pattern MAIN_NAME = Pattern.compile("^V(\\d+)__[a-z0-9_]+\\.sql$");
 	private static final Pattern TRACK_NAME = Pattern.compile("^T(\\d+)__[a-z0-9_]+\\.sql$");
+	private static final Pattern MODULES_BLOCK = Pattern.compile("(?s)<modules>(.*?)</modules>");
+	private static final Pattern MODULE_ENTRY = Pattern.compile("<module>\\s*([^<\\s]+)\\s*</module>");
+
+	/** 独立锚点来自 v1.1.0 的 18 个主库迁移与 4 个埋点库迁移（按路径排序）；按当前模块配置自适应校验 */
+	private static final String MAIN_V110_ANCHOR =
+		"cd369d431143460ac43a67f6af835f58ee5660a873bffa0e49501e979debfe4a";
+	private static final String TRACK_V110_ANCHOR =
+		"66177f9c4ac24f6d7d151681f69e212d3c1beeb9cc12d1d669b0b9aa8c2f1bf5";
+
+	@Test
+	@DisplayName("v1.1.0 及以前的已发布迁移必须逐一登记，且摘要匹配（支持裁剪 track 模块后自适应校验）")
+	void releasedMigrationsAreCompleteAndUnchanged() throws Exception {
+		Path root = findRepoRoot();
+		Map<String, String> hashes = new HashMap<>();
+		for (String line : Files.readAllLines(root.resolve("db/RELEASED-0.2.sha256"))) {
+			if (line.isBlank() || line.stripLeading().startsWith("#")) {
+				continue;
+			}
+			String[] entry = line.trim().split("\\s+", 2);
+			assertThat(entry).hasSize(2);
+			assertThat(hashes.put(entry[1], entry[0])).as("重复登记 %s", entry[1]).isNull();
+		}
+		List<String> mainReleased = new ArrayList<>();
+		for (String dir : MAIN_DIRS) {
+			mainReleased.add(dir + "/" + MigrationBaseline.MAIN);
+			mainReleased.add(dir + "/V18__dba_perf_indexes.sql");
+			mainReleased.add(dir + "/V19__tenant_audit_chain.sql");
+		}
+		assertThat(hashes.keySet()).containsAll(mainReleased);
+		assertAnchor(root, hashes, mainReleased, MAIN_V110_ANCHOR, "v1.1.0 主库发布历史摘要");
+
+		if (hasTrackModule(root)) {
+			List<String> trackReleased = new ArrayList<>();
+			for (String dir : TRACK_DIRS) {
+				trackReleased.add(dir + "/" + MigrationBaseline.TRACK);
+				trackReleased.add(dir + "/T5__track_perf_indexes.sql");
+			}
+			assertThat(hashes.keySet()).containsAll(trackReleased);
+			assertAnchor(root, hashes, trackReleased, TRACK_V110_ANCHOR, "v1.1.0 埋点库发布历史摘要");
+		}
+	}
+
+	private static void assertAnchor(Path root, Map<String, String> hashes, List<String> files,
+									 String expectedAnchor, String label) throws Exception {
+		MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+		StringBuilder snapshot = new StringBuilder();
+		for (String path : files.stream().sorted().toList()) {
+			String digest = HexFormat.of().formatHex(sha256.digest(Files.readAllBytes(root.resolve(path))));
+			assertThat(hashes.get(path)).as(path).isEqualTo(digest);
+			snapshot.append(path).append(' ').append(digest).append('\n');
+		}
+		assertThat(HexFormat.of().formatHex(sha256.digest(snapshot.toString().getBytes(StandardCharsets.UTF_8))))
+			.as(label)
+			.isEqualTo(expectedAnchor);
+	}
+
+	@Test
+	@DisplayName("T6 两方言同步扩展汇总键，保留预留和清理进度列")
+	void replayMigrationCoversSummaryAndBlock() throws IOException {
+		Path root = findRepoRoot();
+		if (!hasTrackModule(root)) {
+			return;
+		}
+		for (String dir : TRACK_DIRS) {
+			String sql = Files.readString(root.resolve(dir).resolve("T6__track_replay_block.sql"))
+				.replaceAll("\\s+", " ");
+			String alter = dir.endsWith("-mysql") ? "MODIFY COLUMN storage_key " : "ALTER COLUMN storage_key TYPE ";
+			assertThat(sql).as(dir).contains("ALTER TABLE track_replay " + alter + "VARCHAR(512)",
+				"storage_key VARCHAR(512) NOT NULL", "cleaning SMALLINT NOT NULL DEFAULT 0",
+				"content_sha256 CHAR(64) NOT NULL", "block_state SMALLINT NOT NULL DEFAULT 0",
+				"reserved_at TIMESTAMP NOT NULL", "PRIMARY KEY (app_key, session_id, segment_id, block_seq)");
+		}
+	}
+
+	@Test
+	@DisplayName("裁剪掉 mugsun-boot-track 模块后，守卫原生识别 pom.xml <modules> 仅校验主库六方言")
+	void guardAdaptsNativelyWhenTrackModuleIsTrimmed(@TempDir Path tmp) throws IOException {
+		Files.writeString(tmp.resolve("pom.xml"),
+			"<project><modules><module>mugsun-boot-core</module><module>mugsun-boot-server</module></modules></project>",
+			StandardCharsets.UTF_8);
+		for (String rel : MAIN_DIRS) {
+			Path dir = tmp.resolve(rel);
+			Files.createDirectories(dir);
+			Files.writeString(dir.resolve(MigrationBaseline.MAIN), "SELECT 1;\n", StandardCharsets.UTF_8);
+		}
+		assertThat(hasTrackModule(tmp)).isFalse();
+		assertThat(verifyAll(tmp)).isEmpty();
+	}
 
 	@Test
 	@DisplayName("主库 6 方言与埋点库 2 方言保留原基线命名且增量版本文件集合严格同号一致")
@@ -99,8 +189,31 @@ class SingleBaselineMigrationGuardTest {
 	static List<String> verifyAll(Path root) throws IOException {
 		List<String> violations = new ArrayList<>();
 		checkDialectGroup(root, MAIN_DIRS, MigrationBaseline.MAIN, MAIN_NAME, violations);
-		checkDialectGroup(root, TRACK_DIRS, MigrationBaseline.TRACK, TRACK_NAME, violations);
+		if (hasTrackModule(root)) {
+			checkDialectGroup(root, TRACK_DIRS, MigrationBaseline.TRACK, TRACK_NAME, violations);
+		}
 		return violations;
+	}
+
+	/** 优先以根 pom.xml <modules> 声明为准（同时校验目录存在），未带 pom.xml 的临时夹具退回目录判定 */
+	static boolean hasTrackModule(Path root) throws IOException {
+		Path pom = root.resolve("pom.xml");
+		if (Files.isRegularFile(pom)) {
+			String xml = Files.readString(pom, StandardCharsets.UTF_8).replaceAll("(?s)<!--.*?-->", "");
+			Matcher block = MODULES_BLOCK.matcher(xml);
+			if (block.find()) {
+				Matcher entry = MODULE_ENTRY.matcher(block.group(1));
+				boolean declared = false;
+				while (entry.find()) {
+					if ("mugsun-boot-track".equals(entry.group(1))) {
+						declared = true;
+						break;
+					}
+				}
+				return declared && Files.isDirectory(root.resolve("mugsun-boot-track"));
+			}
+		}
+		return Files.isDirectory(root.resolve("mugsun-boot-track"));
 	}
 
 	private static void checkDialectGroup(Path root, List<String> dirs, String baselineFile,
@@ -163,8 +276,8 @@ class SingleBaselineMigrationGuardTest {
 	private static Path findRepoRoot() {
 		Path dir = Path.of("").toAbsolutePath().normalize();
 		while (dir != null) {
-			if (Files.isDirectory(dir.resolve("mugsun-boot-core"))
-				&& Files.isDirectory(dir.resolve("mugsun-boot-track"))) {
+			if (Files.isRegularFile(dir.resolve("pom.xml"))
+				&& Files.isDirectory(dir.resolve("mugsun-boot-core"))) {
 				return dir;
 			}
 			dir = dir.getParent();

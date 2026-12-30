@@ -14,7 +14,9 @@ public class TrackReplayBlock {
 	private String appKey;
 	/** 会话 ID（已过路径安全字符集校验） */
 	private String sessionId;
-	/** 块序号（会话内自 0 递增） */
+	/** 录制段标识，旧客户端未提供时为空串 */
+	private String segmentId = "";
+	/** 块序号（录制段内自 0 递增） */
 	private int seq;
 	/** 客户端原样 gzip 字节（rrweb 事件数组 JSON 的 gzip） */
 	private byte[] gzBytes;
@@ -51,6 +53,14 @@ public class TrackReplayBlock {
 
 	public void setSessionId(String sessionId) {
 		this.sessionId = sessionId;
+	}
+
+	public String getSegmentId() {
+		return segmentId;
+	}
+
+	public void setSegmentId(String segmentId) {
+		this.segmentId = segmentId;
 	}
 
 	public int getSeq() {

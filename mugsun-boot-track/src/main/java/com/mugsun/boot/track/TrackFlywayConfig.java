@@ -54,16 +54,19 @@ public class TrackFlywayConfig {
 	 */
 	@Bean
 	public TrackFlywayInitializer trackFlywayInitializer(Environment env) throws SQLException {
+		// 检查占位符和主库派生规则解析完的最终 URL，关闭 Flyway 也不能绕过写入契约。
+		String trackUrl = env.getRequiredProperty("mybatis-flex.datasource.track.url");
+		if (!trackUrl.startsWith(PG_URL_PREFIX)) {
+			throw new IllegalStateException(TrackWriteDialectGuard.UNSUPPORTED);
+		}
 		String primaryUrl = env.getRequiredProperty("mybatis-flex.datasource.primary.url");
 		String primaryUser = env.getRequiredProperty("mybatis-flex.datasource.primary.username");
 		String primaryPassword = env.getRequiredProperty("mybatis-flex.datasource.primary.password");
-		String trackUrl = env.getRequiredProperty("mybatis-flex.datasource.track.url");
 		// 账号缺省与 primary 一致（L1 同实例同账号；L2 可在 track 数据源上单独配置）
 		String trackUser = env.getProperty("mybatis-flex.datasource.track.username", primaryUser);
 		String trackPassword = env.getProperty("mybatis-flex.datasource.track.password", primaryPassword);
 		String trackDb = parseDbName(trackUrl);
 		String locations = TrackSchemaAdapter.flywayLocations(trackUrl);
-		boolean mysql = TrackSchemaAdapter.isMysqlUrl(trackUrl);
 
 		// 信创联调：主库金仓手工灌库后可关埋点 Flyway（分区等 PG 专属语法）；或 track 仍指本地 PG
 		if (!env.getProperty("mugsun.track.flyway-enabled", Boolean.class, true)) {
@@ -82,20 +85,7 @@ public class TrackFlywayConfig {
 		}
 
 		final String migrateUrl;
-		if (mysql) {
-			if (sameMysqlInstance(primaryUrl, trackUrl)) {
-				ensureMysqlDatabase(primaryUrl, primaryUser, primaryPassword, trackDb);
-				migrateUrl = replaceDbName(primaryUrl, trackDb);
-			} else {
-				log.info("埋点库（MySQL 非分区模式）按 track URL 独立 Flyway：{}", maskJdbcUrl(trackUrl));
-				try (Connection ignored = DriverManager.getConnection(trackUrl, trackUser, trackPassword)) {
-					log.info("埋点库 {} 已可连", trackDb);
-				} catch (SQLException connectFail) {
-					ensureMysqlDatabase(serverRootUrl(trackUrl), trackUser, trackPassword, trackDb);
-				}
-				migrateUrl = trackUrl;
-			}
-		} else if (samePgInstance(primaryUrl, trackUrl)) {
+		if (samePgInstance(primaryUrl, trackUrl)) {
 			// L1：主/埋点同 PG 实例 → 用 primary 建库，再替换库名迁移
 			ensureDatabase(primaryUrl, primaryUser, primaryPassword, trackDb);
 			migrateUrl = replaceDbName(primaryUrl, trackDb);
@@ -140,16 +130,6 @@ public class TrackFlywayConfig {
 			cfg.configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false"));
 		}
 		return cfg;
-	}
-
-	/** MySQL 建库（幂等 CREATE DATABASE IF NOT EXISTS，utf8mb4） */
-	private void ensureMysqlDatabase(String adminUrl, String user, String password, String trackDb) throws SQLException {
-		try (Connection conn = DriverManager.getConnection(adminUrl, user, password);
-			 Statement st = conn.createStatement()) {
-			st.execute("CREATE DATABASE IF NOT EXISTS `" + trackDb
-				+ "` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
-			log.info("已确认 MySQL 埋点库存在：{}", trackDb);
-		}
 	}
 
 	/** 检查并创建埋点 database：已存在直接返回；多节点并发建库时后建者吞 duplicate_database */

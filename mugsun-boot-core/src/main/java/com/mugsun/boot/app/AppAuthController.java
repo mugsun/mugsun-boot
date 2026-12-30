@@ -1,10 +1,13 @@
 package com.mugsun.boot.app;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.app.dto.AppLoginDTO;
 import com.mugsun.boot.app.dto.AppUserVO;
 import com.mugsun.boot.auth.AccountCancellationService;
 import com.mugsun.boot.auth.AuthLoginService;
+import com.mugsun.boot.auth.spi.AuthAccount;
+import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.captcha.CaptchaGate;
 import com.mugsun.boot.client.ClientService;
 import com.mugsun.boot.client.spi.ClientPolicy;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -45,6 +49,7 @@ public class AppAuthController {
 	private final SmsGateway smsService;
 	private final WechatMiniAppAuthService wechatMiniAppAuthService;
 	private final AccountCancellationService accountCancellationService;
+	private final AuthAccountPort authAccountPort;
 
 	public AppAuthController(AppSliderCaptchaService sliderCaptchaService, AuthLoginService authLoginService,
 							 ClientService clientService, GmCryptoConfig gmCryptoConfig,
@@ -52,7 +57,8 @@ public class AppAuthController {
 							 com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService,
 							 CaptchaGate captchaGate, SmsGateway smsService,
 							 WechatMiniAppAuthService wechatMiniAppAuthService,
-							 AccountCancellationService accountCancellationService) {
+							 AccountCancellationService accountCancellationService,
+							 AuthAccountPort authAccountPort) {
 		this.sliderCaptchaService = sliderCaptchaService;
 		this.authLoginService = authLoginService;
 		this.clientService = clientService;
@@ -63,6 +69,7 @@ public class AppAuthController {
 		this.smsService = smsService;
 		this.wechatMiniAppAuthService = wechatMiniAppAuthService;
 		this.accountCancellationService = accountCancellationService;
+		this.authAccountPort = authAccountPort;
 	}
 
 	@GetMapping("/sm2-public-key")
@@ -85,10 +92,22 @@ public class AppAuthController {
 			client, request));
 	}
 
-	/** App 专属发短信验证码：严格复用五层防轰炸护城河 + app-sms 场景隔离滑块 ticket */
+	/**
+	 * App 专属发短信验证码：支持 {@code purpose=login}（默认，公开 + 五层防轰炸 + app-sms 滑块 ticket）
+	 * 与 {@code purpose=cancel}（强制已登录，仅向当前账号绑定手机号发独立注销验证码）；非法 purpose 拒绝。
+	 */
 	@PostMapping("/sms-code")
 	public R<Map<String, Object>> smsCode(@RequestBody(required = false) Map<String, String> body,
 										  HttpServletRequest request) {
+		String rawPurpose = body == null ? null : body.get("purpose");
+		String purpose = (rawPurpose == null || rawPurpose.isBlank())
+			? SmsGateway.PURPOSE_LOGIN : rawPurpose.trim().toLowerCase(Locale.ROOT);
+		if (!SmsGateway.PURPOSE_LOGIN.equals(purpose) && !SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
+			throw new ServiceException("不支持的短信验证码用途");
+		}
+		if (SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
+			return sendCancelSmsCode(body, request);
+		}
 		String rawPhone = body == null ? null : body.get("phone");
 		String phone = SmsGateway.normalizePhone(rawPhone);
 		if (phone == null) {
@@ -123,6 +142,46 @@ public class AppAuthController {
 			resp.put("code", smsService.peekCode(phone));
 		}
 		return R.data(resp);
+	}
+
+	private R<Map<String, Object>> sendCancelSmsCode(Map<String, String> body, HttpServletRequest request) {
+		long userId = currentLoginId();
+		AuthAccount user = authAccountPort.findById(userId);
+		if (user == null) {
+			throw new ServiceException("账号不存在或已注销");
+		}
+		String boundPhone = SmsGateway.normalizePhone(user.phone());
+		if (boundPhone == null) {
+			throw new ServiceException("当前账号未绑定手机号，请改用密码确认注销");
+		}
+		String rawPhone = body == null ? null : body.get("phone");
+		if (rawPhone != null && !rawPhone.isBlank()) {
+			String supplied = SmsGateway.normalizePhone(rawPhone);
+			if (!boundPhone.equals(supplied)) {
+				throw new ServiceException("只能向当前账号绑定的手机号发送注销验证码");
+			}
+		}
+		captchaGate.hitSmsBurstIp(request);
+		captchaGate.checkSmsQuota(boundPhone, request);
+		captchaGate.hitSmsBurstPhone(boundPhone);
+		captchaGate.takeSmsQuota(boundPhone, request);
+		try {
+			smsService.sendCode(boundPhone, SmsGateway.PURPOSE_CANCEL);
+		} catch (RuntimeException e) {
+			captchaGate.smsSendFailed(boundPhone, request, e);
+			throw e;
+		}
+		Map<String, Object> resp = new HashMap<>();
+		resp.put("cooldownSec", SMS_COOLDOWN_SEC);
+		if (smsService.isShowCode()) {
+			resp.put("code", smsService.peekCode(boundPhone, SmsGateway.PURPOSE_CANCEL));
+		}
+		return R.data(resp);
+	}
+
+	protected long currentLoginId() {
+		StpUtil.checkLogin();
+		return StpUtil.getLoginIdAsLong();
 	}
 
 	/** App 专属短信验证码登录：走 APP_CLIENT_ID ClientPolicy、锁号、防枚举话术与 2FA 统一收口 */

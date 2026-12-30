@@ -45,6 +45,20 @@ class PendingObjectCleanerTest {
 	}
 
 	@Test
+	void retryFreshAvatarOnlyIfStillUnregistered() {
+		var cleaner = new PendingObjectCleaner(redis, fss, attachMapper, locks);
+		FileInfo avatar = obj().setPath("public/avatar/").setFilename("0123456789abcdef0123456789abcdef.png");
+		when(storage.delete(any())).thenReturn(false, true);
+		cleaner.deleteOrEnqueue(avatar, true);
+		assertThat(queue).hasSize(1);
+		assertThat(cleaner.drain()).isEqualTo(1);
+		when(attachMapper.selectCountByQuery(any())).thenReturn(1L);
+		cleaner.deleteOrEnqueue(avatar, true);
+		org.mockito.Mockito.verify(storage, org.mockito.Mockito.times(2)).delete(any());
+		assertThat(queue).isEmpty();
+	}
+
+	@Test
 	void failedDeleteIsQueuedAndRetriedUntilItSucceeds() {
 		when(storage.delete(any())).thenThrow(new RuntimeException("down"));
 		PendingObjectCleaner c = new PendingObjectCleaner(redis, fss, attachMapper, locks);

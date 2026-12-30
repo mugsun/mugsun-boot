@@ -12,6 +12,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.zip.GZIPInputStream;
@@ -35,6 +37,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -78,6 +81,45 @@ class TrackReplayServiceTest {
 		when(storageGuard.reserve(eq(TrackStorageGuard.Channel.REPLAY), anyString(), anyLong()))
 			.thenReturn(mock(TrackStorageGuard.Reservation.class));
 		when(consumer.offer(any(TrackReplayBlock.class))).thenReturn(true);
+	}
+
+	@Test
+	void segmentsReuseZeroWithoutCollidingWithLegacyOrAnotherSegment() throws Exception {
+		var seen = new HashSet<String>();
+		when(valueOps.setIfAbsent(anyString(), eq("1"), any(Duration.class)))
+			.thenAnswer(inv -> seen.add(inv.getArgument(0)));
+		var req = (ObjectNode) envelope("ak_replay_1", "sess_1", 0, false, b64("[]"));
+		assertThat(service.ingest(req, "ip")).containsEntry("duplicated", false);
+		req.put("segmentId", "tab-a");
+		assertThat(service.ingest(req, "ip")).containsEntry("duplicated", false);
+		assertThat(service.ingest(req, "ip")).containsEntry("duplicated", true);
+		req.remove("segmentId");
+		req.put("segment_id", "tab-b");
+		assertThat(service.ingest(req, "ip")).containsEntry("duplicated", false);
+		String prefix = TrackConstants.REPLAY_SEQ_KEY_PREFIX + "ak_replay_1:sess_1:";
+		assertThat(seen).containsExactlyInAnyOrder(prefix + "0", prefix + "tab-a:0", prefix + "tab-b:0");
+		var blocks = ArgumentCaptor.forClass(TrackReplayBlock.class);
+		verify(consumer, times(3)).offer(blocks.capture());
+		assertThat(blocks.getAllValues()).extracting(TrackReplayBlock::getSegmentId)
+			.containsExactly("", "tab-a", "tab-b");
+		for (TrackReplayBlock block : blocks.getAllValues()) {
+			block.setReceivedAtMs(0);
+		}
+		assertThat(blocks.getAllValues()).extracting(TrackReplayStorage::blockPath)
+			.containsExactly("replay/ak_replay_1/197001/sess_1/", "replay/ak_replay_1/197001/sess_1/tab-a/",
+				"replay/ak_replay_1/197001/sess_1/tab-b/");
+	}
+
+	@Test
+	void invalidOrAmbiguousSegmentNeverFallsBackToLegacy() throws Exception {
+		var req = (ObjectNode) envelope("ak_replay_1", "sess_1", 0, false, b64("[]"));
+		for (String value : new String[]{"", "../a", "a:b", "a".repeat(65)}) {
+			assertStatus(400, req.put("segmentId", value));
+		}
+		assertStatus(400, req.put("segmentId", 1));
+		assertStatus(400, req.putNull("segmentId"));
+		assertStatus(400, req.put("segmentId", "a").put("segment_id", "b"));
+		verify(consumer, never()).offer(any());
 	}
 
 	@Test

@@ -58,4 +58,31 @@ class SmsVerifyCodeTest {
 
 		verify(codeMapper).deleteById(9L);
 	}
+
+	@Test
+	void cancelCodeIsIsolatedInRedisAndCannotBeSatisfiedByLoginTable() {
+		StringRedisTemplate redis = mock(StringRedisTemplate.class);
+		@SuppressWarnings("unchecked")
+		org.springframework.data.redis.core.ValueOperations<String, String> ops =
+			mock(org.springframework.data.redis.core.ValueOperations.class);
+		when(redis.opsForValue()).thenReturn(ops);
+		SmsService isolated = new SmsService(codeMapper, mock(SysSmsMapper.class), redis);
+
+		// 登录表有码时，purpose=cancel 绝不放行
+		SysSmsCode loginRec = new SysSmsCode();
+		loginRec.setId(10L);
+		when(codeMapper.selectOneByQuery(any(QueryWrapper.class))).thenReturn(loginRec);
+		when(ops.get("mugsun:sms:code:cancel:" + PHONE)).thenReturn(null);
+		assertThat(isolated.verifyCode(PHONE, "123456", com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL)).isFalse();
+		verifyNoInteractions(codeMapper);
+
+		// 独立 cancel 键命中且原子删除成功才放行；二次重放返回 false
+		when(ops.get("mugsun:sms:code:cancel:" + PHONE)).thenReturn("654321");
+		when(redis.delete("mugsun:sms:code:cancel:" + PHONE)).thenReturn(true, false);
+		assertThat(isolated.verifyCode(PHONE, "000000", com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL)).isFalse();
+		assertThat(isolated.verifyCode(PHONE, "654321", com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL)).isTrue();
+		assertThat(isolated.verifyCode(PHONE, "654321", com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL)).isFalse();
+		// 非法用途一律拒绝
+		assertThat(isolated.verifyCode(PHONE, "654321", "other")).isFalse();
+	}
 }

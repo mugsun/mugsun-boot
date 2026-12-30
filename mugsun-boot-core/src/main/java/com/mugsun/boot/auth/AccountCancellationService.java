@@ -186,8 +186,9 @@ public class AccountCancellationService {
 			}
 		}
 		if (hasSms) {
-			if (user.phone() == null || user.phone().isBlank()
-				|| !smsService.verifyCode(user.phone(), smsCode.trim())) {
+			String boundPhone = SmsGateway.normalizePhone(user.phone());
+			if (boundPhone == null
+				|| !smsService.verifyCode(boundPhone, smsCode.trim(), SmsGateway.PURPOSE_CANCEL)) {
 				throw new ServiceException("短信验证码错误或已过期，请重新获取");
 			}
 		}

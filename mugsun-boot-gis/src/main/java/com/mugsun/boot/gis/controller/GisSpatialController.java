@@ -14,13 +14,17 @@ import com.mugsun.boot.gis.entity.GisLayer;
 import com.mugsun.boot.gis.mapper.GisLayerMapper;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
+import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,6 +41,11 @@ import java.util.concurrent.TimeUnit;
 @RequestMapping("/system/gis/spatial")
 @SaCheckLogin
 public class GisSpatialController {
+
+	/** 瓦片轻量投影列（剥离 data_json 大字段，热路径零 TOAST 读取） */
+	private static final String[] TILE_META_COLUMNS = {
+		"id", "tenant_id", "kind", "feature_count", "source_digest", "feature_digest", "status"
+	};
 
 	private final GisModuleService moduleService;
 	private final GisLayerMapper layerMapper;
@@ -166,18 +175,46 @@ public class GisSpatialController {
 		return R.data(queryService.buffer(require(layerId), meters, limit, java));
 	}
 
-	/** 矢量瓦片：application/vnd.mapbox-vector-tile，空瓦片回 0 字节 */
+	/** 矢量瓦片：application/vnd.mapbox-vector-tile，空瓦片回 0 字节；支持 ETag/304 与 ?v= 版本化长缓存 */
 	@GetMapping("/mvt/{layerId}/{z}/{x}/{y}")
 	@SaCheckPermission(value = { GisConstants.PERM_LAYER_LIST, GisConstants.PERM_WORKSPACE }, mode = SaMode.OR)
 	public ResponseEntity<byte[]> mvt(@PathVariable Long layerId,
-									  @PathVariable int z, @PathVariable int x, @PathVariable int y) {
+									  @PathVariable int z, @PathVariable int x, @PathVariable int y,
+									  @RequestParam(required = false) String v,
+									  @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
 		moduleService.requireEnabled();
-		byte[] pbf = tileService.tile(require(layerId), z, x, y);
+		GisVectorTileService.TileResult tile = tileService.tileResponse(requireForTile(layerId), z, x, y, ifNoneMatch);
+		String etag = "\"" + tile.digest() + "\"";
+		CacheControl cacheControl = (v != null && tile.digest().equals(v.trim()))
+			? CacheControl.maxAge(1, TimeUnit.HOURS).cachePrivate()
+			: CacheControl.noCache().cachePrivate();
+		if (tile.notModified()) {
+			return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+				.eTag(etag)
+				.cacheControl(cacheControl)
+				.build();
+		}
 		return ResponseEntity.ok()
 			.contentType(MediaType.parseMediaType(GisConstants.MVT_CONTENT_TYPE))
-			// 带 Authorization 的响应加 private，共享代理不得存储（防中间缓存串用户）
-			.cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePrivate())
-			.body(pbf);
+			.eTag(etag)
+			.cacheControl(cacheControl)
+			.body(tile.pbf());
+	}
+
+	/** 瓦片专用图层读取：热路径只读元数据投影；仅升级前尚无 feature_digest 的历史行回落加载正文用于惰性回填 */
+	private GisLayer requireForTile(Long id) {
+		GisLayer row = id == null ? null : layerMapper.selectOneByQuery(
+			QueryWrapper.create().select(TILE_META_COLUMNS).eq("id", id));
+		if (row == null) {
+			throw new ServiceException(GisConstants.MSG_LAYER_MISSING);
+		}
+		if (Integer.valueOf(GisConstants.STATUS_DISABLE).equals(row.getStatus())) {
+			throw new ServiceException("这个图层未启用。请到图层管理里启用后再使用");
+		}
+		if (row.getFeatureDigest() == null) {
+			return require(id);
+		}
+		return row;
 	}
 
 	/**

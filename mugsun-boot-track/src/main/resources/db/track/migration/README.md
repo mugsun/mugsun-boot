@@ -19,10 +19,14 @@
 
 | 迁移 | 内容 |
 | --- | --- |
-| `T1__baseline.sql` | 统一单基线。全新安装只执行这一个 SQL 文件（MySQL 8 等价单基线在 `../migration-mysql/T1__baseline.sql`） |
+| `T1__baseline.sql` | 统一单基线。新库首先执行，升级库不得重跑（MySQL 结构对照目录为 `../migration-mysql/`） |
 | `T4__track_event_timeline_index_partitions` | Java 迁移，在 `db.track.migration` 包里。给各个分区建时间线索引 |
+| `T5__track_perf_indexes.sql` | 已发布的性能索引 |
+| `T6__track_replay_block.sql` | 保存旧协议边界、扩展汇总键并创建分片表 |
 
-全新的埋点库迁移完，`flyway_schema_history` 里只有这两条记录。
+手工安装按 **T1 → T4 → T5 → T6** 执行。T4 是 PostgreSQL 的 Java 分区索引迁移，关闭 Flyway 时按 `T4__track_event_timeline_index_partitions` 的适用条件执行等价操作，`CONCURRENTLY` 必须在事务外。MySQL 仅作结构对照，按 T1 → T5 → T6 核对，不支持写入。升级只补未执行版本，先暂停旧消费者和清理任务，核验分片表、预留状态列和清理标记，并确认 `track_replay.storage_key`、`track_replay_block.storage_key` 均支持 512 字符后再启动新版。
+
+回放上线后，`block_state` 为 0 的预留暂不可见，1 表示已发布，2 表示回收中。清理任务每轮回收超过一天且未被上传事务锁定的预留。排查时应保留这些行及其对象坐标，避免手工清空登记。汇总行 `cleaning = 1` 后拒绝新块，逻辑删除后保留该标记，防止迟到重送重新开启回放。
 
 各逻辑段前标有 `-- section: <名称>`：
 

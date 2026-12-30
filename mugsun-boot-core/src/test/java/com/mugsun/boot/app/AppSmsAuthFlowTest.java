@@ -132,7 +132,7 @@ class AppSmsAuthFlowTest {
 		AppAuthController controller = new AppAuthController(
 			mockSlider, mock(AuthLoginService.class), mock(ClientService.class), mock(GmCryptoConfig.class),
 			mock(AppUserReader.class), mock(AuthTokenSessionService.class), captchaGate, smsService,
-			mock(WechatMiniAppAuthService.class), mock(AccountCancellationService.class));
+			mock(WechatMiniAppAuthService.class), mock(AccountCancellationService.class), mock(AuthAccountPort.class));
 
 		MockHttpServletRequest req = new MockHttpServletRequest("POST", "/app/auth/sms-code");
 		req.setRemoteAddr("10.1.2.3");
@@ -164,7 +164,7 @@ class AppSmsAuthFlowTest {
 		AppAuthController controller = new AppAuthController(
 			mockSlider, mock(AuthLoginService.class), mock(ClientService.class), mock(GmCryptoConfig.class),
 			mock(AppUserReader.class), mock(AuthTokenSessionService.class), captchaGate, smsService,
-			mock(WechatMiniAppAuthService.class), mock(AccountCancellationService.class));
+			mock(WechatMiniAppAuthService.class), mock(AccountCancellationService.class), mock(AuthAccountPort.class));
 
 		MockHttpServletRequest req = new MockHttpServletRequest("POST", "/app/auth/sms-code");
 		doThrow(new ServiceException("配额超限")).when(captchaGate).checkSmsQuota("13800138000", req);
@@ -182,6 +182,43 @@ class AppSmsAuthFlowTest {
 			.isInstanceOf(ServiceException.class).hasMessage("短信通道异常");
 		verify(mockSlider).consumeTicket(eq("tok-2"), eq(AppSliderCaptchaService.SCENE_SMS), anyString(), any());
 		verify(captchaGate).smsSendFailed(eq("13800138000"), eq(req), any(ServiceException.class));
+	}
+
+	@Test
+	@DisplayName("/app/auth/sms-code purpose=cancel 仅向当前登录账号绑定手机发独立注销验证码，拒绝他人手机号与非法 purpose")
+	void smsCodeCancelPurposeEnforcesSelfBoundPhoneAndRejectsInvalidPurpose() {
+		AppSliderCaptchaService mockSlider = mock(AppSliderCaptchaService.class);
+		CaptchaGate captchaGate = mock(CaptchaGate.class);
+		SmsGateway smsService = mock(SmsGateway.class);
+		AuthAccountPort accountPort = mock(AuthAccountPort.class);
+		when(captchaGate.isEnabled()).thenReturn(true);
+		when(smsService.isShowCode()).thenReturn(true);
+		when(smsService.peekCode("13800138000", SmsGateway.PURPOSE_CANCEL)).thenReturn("998877");
+		when(accountPort.findById(42L)).thenReturn(
+			new AuthAccount(42L, "alice", "Alice", "hash", "+86 13800138000", null, 1, "000000", 0));
+
+		AppAuthController controller = new AppAuthController(
+			mockSlider, mock(AuthLoginService.class), mock(ClientService.class), mock(GmCryptoConfig.class),
+			mock(AppUserReader.class), mock(AuthTokenSessionService.class), captchaGate, smsService,
+			mock(WechatMiniAppAuthService.class), mock(AccountCancellationService.class), accountPort) {
+			@Override
+			protected long currentLoginId() {
+				return 42L;
+			}
+		};
+
+		MockHttpServletRequest req = new MockHttpServletRequest("POST", "/app/auth/sms-code");
+		assertThatThrownBy(() -> controller.smsCode(Map.of("purpose", "reset", "phone", "13800138000"), req))
+			.isInstanceOf(ServiceException.class).hasMessage("不支持的短信验证码用途");
+		assertThatThrownBy(() -> controller.smsCode(Map.of("purpose", "cancel", "phone", "13900000000"), req))
+			.isInstanceOf(ServiceException.class).hasMessage("只能向当前账号绑定的手机号发送注销验证码");
+
+		R<Map<String, Object>> resp = controller.smsCode(Map.of("purpose", "cancel"), req);
+		assertThat(resp.isSuccess()).isTrue();
+		assertThat(resp.getData()).containsEntry("cooldownSec", 60).containsEntry("code", "998877");
+		verify(mockSlider, never()).consumeTicket(any(), any(), any(), any());
+		verify(smsService).sendCode("13800138000", SmsGateway.PURPOSE_CANCEL);
+		verify(smsService, never()).sendCode("13800138000");
 	}
 
 	@Test

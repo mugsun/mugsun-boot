@@ -13,6 +13,8 @@ import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
@@ -222,11 +224,18 @@ public class AiModelBizService {
 		}
 		body.setTenantId(db.getTenantId());
 		body.setBuiltinFlag(db.getBuiltinFlag());
-		// 默认标记沿用库里的值（与 builtinFlag 同口径）：保存接口不许改默认，只有设默认接口能改
-		body.setDefaultFlag(db.getDefaultFlag());
+		// 探活可能很慢，禁止把切换前的默认标记写回。转到另一类型时不能带走默认资格。
+		boolean sameType = java.util.Objects.equals(db.getModelType(), body.getModelType());
+		body.setDefaultFlag(sameType ? null : AiConstants.FLAG_NO);
 		boolean ok = llmClient.probe(body);
 		body.setActivateFlag(ok ? AiConstants.FLAG_YES : AiConstants.FLAG_NO);
-		modelMapper.update(body);
+		// 探活期间若已换类型，旧判断不能再用于写回。类型和默认资格须在同一条 SQL 内变更。
+		if (modelMapper.updateByQuery(body, defaultScope(db).eq("id", db.getId())) != 1) {
+			throw new ServiceException("模型已变更或被删除，请刷新后重试");
+		}
+		if (sameType) {
+			body.setDefaultFlag(require(db.getId()).getDefaultFlag());
+		}
 		mask(body);
 		return body;
 	}
@@ -258,6 +267,7 @@ public class AiModelBizService {
 		return rows;
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void setDefault(Long id) {
 		moduleService.requireEnabled();
 		if (id == null) {
@@ -267,16 +277,20 @@ public class AiModelBizService {
 		if (!Integer.valueOf(AiConstants.FLAG_YES).equals(m.getActivateFlag())) {
 			throw new ServiceException("这个模型还没激活。请先测试通过后再设为默认");
 		}
-		List<AiModel> same = modelMapper.selectListByQuery(
-			QueryWrapper.create().eq("model_type", m.getModelType()).eq("default_flag", AiConstants.FLAG_YES));
-		for (AiModel x : same) {
-			x.setDefaultFlag(AiConstants.FLAG_NO);
-			x.sanitizeForUpdate();
-			modelMapper.update(x);
+		// 清零覆盖整个候选范围，UPDATE 持有行锁至提交；即使尚无默认项，两次切换也争用同一组行。
+		AiModel patch = new AiModel();
+		patch.setDefaultFlag(AiConstants.FLAG_NO);
+		modelMapper.updateByQuery(patch, defaultScope(m));
+		patch.setDefaultFlag(AiConstants.FLAG_YES);
+		if (modelMapper.updateByQuery(patch, defaultScope(m).eq("id", id)
+				.eq("activate_flag", AiConstants.FLAG_YES)) != 1) {
+			throw new ServiceException(AiConstants.MSG_MODEL_MISSING);
 		}
-		m.setDefaultFlag(AiConstants.FLAG_YES);
-		m.sanitizeForUpdate();
-		modelMapper.update(m);
+	}
+
+	private static QueryWrapper defaultScope(AiModel model) {
+		QueryWrapper scope = QueryWrapper.create().eq("model_type", model.getModelType());
+		return model.getTenantId() == null ? scope.isNull("tenant_id") : scope.eq("tenant_id", model.getTenantId());
 	}
 
 	public Map<String, Object> test(Long id) {
@@ -286,12 +300,14 @@ public class AiModelBizService {
 		}
 		AiModel m = require(id);
 		boolean ok = llmClient.probe(m);
-		m.setActivateFlag(ok ? AiConstants.FLAG_YES : AiConstants.FLAG_NO);
-		m.sanitizeForUpdate();
-		modelMapper.update(m);
+		// 探活完成时只回写激活状态，避免覆盖期间的配置或默认项切换。
+		AiModel patch = new AiModel();
+		patch.setId(id);
+		patch.setActivateFlag(ok ? AiConstants.FLAG_YES : AiConstants.FLAG_NO);
+		modelMapper.update(patch);
 		Map<String, Object> resp = new java.util.HashMap<>();
 		resp.put("ok", ok);
-		resp.put("activateFlag", m.getActivateFlag());
+		resp.put("activateFlag", patch.getActivateFlag());
 		resp.put("message", ok
 			? "已连通。这个模型可以设为默认"
 			: "这次没有连上。请检查地址和密钥后再试");

@@ -50,7 +50,7 @@ public class TrackReplayQueryController {
 		return R.data(replayQueryService.page(appKey, hasError, pageNum, pageSize));
 	}
 
-	/** 回放详情：{replay: 同 page 记录结构, blocks: [{seq, key}]}（块键按 seq 推导，供调试；读取走 /data） */
+	/** 回放详情：{replay: 同 page 记录结构, blocks: [{segmentId?, seq, key}]}（读取 /data 时原样传回 segmentId 和 seq） */
 	@GetMapping("/detail")
 	@SaCheckPermission(TrackConstants.PERM_REPLAY_LIST)
 	public R<Map<String, Object>> detail(@RequestParam(required = false) String sessionId) {
@@ -76,8 +76,8 @@ public class TrackReplayQueryController {
 	@SaCheckPermission(TrackConstants.PERM_REPLAY_VIEW)
 	@OperationLog("查看会话回放")
 	public void data(@RequestParam(required = false) String sessionId, @RequestParam int seq,
-					 HttpServletResponse response) throws IOException {
-		byte[] json = replayQueryService.blockJson(sessionId, seq);
+					 @RequestParam(required = false) String segmentId, HttpServletResponse response) throws IOException {
+		byte[] json = replayQueryService.blockJson(sessionId, seq, segmentId);
 		response.setContentType("application/json;charset=UTF-8");
 		response.setContentLength(json.length);
 		response.getOutputStream().write(json);

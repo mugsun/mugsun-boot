@@ -11,12 +11,20 @@ import com.mugsun.boot.ai.mapper.AiDatasetTermMapper;
 import com.mugsun.boot.ai.mapper.AiTerminologyMapper;
 import com.mugsun.boot.ai.support.AiLlmClient;
 import com.mugsun.boot.ai.support.SqlReadOnlyChecker;
+import com.mugsun.boot.gen.DbDialects;
+import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.util.UpdateEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import javax.sql.DataSource;
 
 import java.util.*;
 import com.mugsun.boot.common.web.PageBounds;
@@ -33,11 +41,13 @@ public class AiDatasetBizService {
 	private final AiModelBizService modelBizService;
 	private final AiLlmClient llmClient;
 	private final ObjectMapper objectMapper;
+	private final JdbcTemplate jdbc;
 
 	public AiDatasetBizService(AiModuleService moduleService, AiDatasetMapper datasetMapper,
 							   AiDatasetTableMapper tableMapper, AiTerminologyMapper terminologyMapper,
 							   AiDatasetTermMapper termLinkMapper, AiDatasourceBizService datasourceBizService,
-							   AiModelBizService modelBizService, AiLlmClient llmClient, ObjectMapper objectMapper) {
+							   AiModelBizService modelBizService, AiLlmClient llmClient, ObjectMapper objectMapper,
+							   DataSource dataSource) {
 		this.moduleService = moduleService;
 		this.datasetMapper = datasetMapper;
 		this.tableMapper = tableMapper;
@@ -47,6 +57,7 @@ public class AiDatasetBizService {
 		this.modelBizService = modelBizService;
 		this.llmClient = llmClient;
 		this.objectMapper = objectMapper;
+		this.jdbc = new JdbcTemplate(dataSource);
 	}
 
 	public Page<AiDataset> page(long pageNum, long pageSize, String name) {
@@ -73,6 +84,7 @@ public class AiDatasetBizService {
 		return require(id);
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public AiDataset submit(AiDataset body) {
 		moduleService.requireEnabled();
 		if (body == null) {
@@ -104,7 +116,7 @@ public class AiDatasetBizService {
 			datasetMapper.insert(body);
 			return body;
 		}
-		AiDataset db = require(body.getId());
+		AiDataset db = lockDataset(body.getId());
 		db.setName(name);
 		db.setDescription(description.isEmpty() ? null : description);
 		if (body.getEnabled() != null) {
@@ -114,6 +126,7 @@ public class AiDatasetBizService {
 		return db;
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public List<AiDataset> remove(List<Long> ids) {
 		moduleService.requireEnabled();
 		if (ids == null || ids.isEmpty()) {
@@ -121,19 +134,22 @@ public class AiDatasetBizService {
 		}
 		AiIds.requireBatchLimit(ids);
 		List<AiDataset> rows = new ArrayList<>();
-		for (Long id : ids) {
-			rows.add(require(id));
+		for (Long id : ids.stream().distinct().sorted(Comparator.nullsFirst(Long::compareTo)).toList()) {
+			rows.add(lockDataset(id));
 		}
 		for (AiDataset row : rows) {
 			tableMapper.deleteByQuery(QueryWrapper.create().eq("dataset_id", row.getId()));
-			datasetMapper.deleteById(row.getId());
+			if (datasetMapper.deleteById(row.getId()) != 1) {
+				throw new ServiceException(AiConstants.MSG_DATASET_MISSING);
+			}
 		}
 		return rows;
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public AiDataset copy(Long id) {
 		moduleService.requireEnabled();
-		AiDataset source = require(id);
+		AiDataset source = lockDataset(id);
 		String name = source.getName() + "-副本";
 		if (name.length() > 64) {
 			throw new ServiceException("复制后的名称会超过 64 个字。请先把原问数名称改短再复制");
@@ -150,10 +166,13 @@ public class AiDatasetBizService {
 		copy.setMaxRows(source.getMaxRows());
 		copy.setTimeoutMs(source.getTimeoutMs());
 		copy.setIcon(source.getIcon());
-		datasetMapper.insert(copy);
-		for (AiDatasetTable table : tables(id)) {
+		if (datasetMapper.insert(copy) != 1) {
+			throw new ServiceException("问数复制失败，请刷新后重试");
+		}
+		for (AiDatasetTable table : checkedTables(id)) {
 			AiDatasetTable row = new AiDatasetTable();
 			row.sanitizeForInsert();
+			row.setTenantId(copy.getTenantId());
 			row.setDatasetId(copy.getId());
 			row.setDatasourceId(table.getDatasourceId());
 			row.setTableName(table.getTableName());
@@ -161,7 +180,9 @@ public class AiDatasetBizService {
 			row.setTableComment(table.getTableComment());
 			row.setFieldsJson(table.getFieldsJson());
 			row.setRelationsJson(table.getRelationsJson());
-			tableMapper.insert(row);
+			if (tableMapper.insert(row) != 1) {
+				throw new ServiceException("选表配置保存失败，请刷新后重试");
+			}
 		}
 		return copy;
 	}
@@ -178,9 +199,9 @@ public class AiDatasetBizService {
 		return data;
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void saveConfig(Long id, Long datasourceId, List<String> tableNames, String bizDesc) {
 		moduleService.requireEnabled();
-		AiDataset dataset = require(id);
 		if (datasourceId == null) {
 			throw new ServiceException("请先选择数据源。选好后才能保存表");
 		}
@@ -189,7 +210,7 @@ public class AiDatasetBizService {
 		if (description.length() > 200) {
 			throw new ServiceException("描述请控制在 200 个字以内");
 		}
-		List<String> names = new ArrayList<>();
+		Set<String> names = new LinkedHashSet<>();
 		if (tableNames != null) {
 			for (String raw : tableNames) {
 				if (raw == null || raw.isBlank()) {
@@ -199,17 +220,28 @@ public class AiDatasetBizService {
 				if (!tableName.matches("[A-Za-z_][A-Za-z0-9_]{0,63}")) {
 					throw new ServiceException("表名只能包含字母、数字和下划线。请重新选择");
 				}
-				if (!names.contains(tableName)) {
-					names.add(tableName);
-				}
+				names.add(tableName);
 			}
 		}
 		if (names.isEmpty()) {
 			throw new ServiceException("请至少选择一张表。没有表就没法问数");
 		}
-		dataset.setDescription(description.isEmpty() ? null : description);
-		datasetMapper.update(dataset);
-		tableMapper.deleteByQuery(QueryWrapper.create().eq("dataset_id", id));
+		AiDataset dataset = lockDataset(id);
+		// 只改描述，允许显式清空。
+		AiDataset patch = UpdateEntity.of(AiDataset.class, id);
+		patch.setDescription(description.isEmpty() ? null : description);
+		if (datasetMapper.update(patch) != 1) {
+			throw new ServiceException(AiConstants.MSG_DATASET_MISSING);
+		}
+		for (AiDatasetTable old : checkedTables(id)) {
+			// 交集原行不动，包括 ID、别名、注释、字段及关联。
+			if (datasourceId.equals(old.getDatasourceId()) && names.remove(old.getTableName())) {
+				continue;
+			}
+			if (tableMapper.deleteById(old.getId()) != 1) {
+				throw new ServiceException("表不存在，请刷新列表后重试");
+			}
+		}
 		for (String tableName : names) {
 			AiDatasetTable row = new AiDatasetTable();
 			row.sanitizeForInsert();
@@ -217,20 +249,23 @@ public class AiDatasetBizService {
 			row.setDatasetId(id);
 			row.setDatasourceId(datasourceId);
 			row.setTableName(tableName);
-			tableMapper.insert(row);
+			if (tableMapper.insert(row) != 1) {
+				throw new ServiceException("选表配置保存失败，请刷新后重试");
+			}
 		}
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public AiDatasetTable saveTable(Long id, Long datasetId, Long datasourceId, String tableName, String tableAlias,
 								   String tableComment, String fieldsJson, String relationsJson) {
 		moduleService.requireEnabled();
-		AiDataset dataset = require(datasetId);
 		String name = normalizeTableName(tableName);
 		String alias = limit(tableAlias, 64, "别名请控制在 64 个字以内");
 		String comment = limit(tableComment, 255, "说明请控制在 255 个字以内");
 		if (datasourceId != null) {
 			datasourceBizService.requireRaw(datasourceId);
 		}
+		AiDataset dataset = lockDataset(datasetId);
 		AiDatasetTable row;
 		if (id == null) {
 			row = new AiDatasetTable();
@@ -240,7 +275,23 @@ public class AiDatasetBizService {
 			if (row == null || !datasetId.equals(row.getDatasetId())) {
 				throw new ServiceException("表不存在，请刷新列表后重试");
 			}
+			// 选择性更新忽略 null，查重时也必须使用实际保留的数据源。
+			if (datasourceId == null) {
+				datasourceId = row.getDatasourceId();
+			}
 			row.sanitizeForUpdate();
+		}
+		QueryWrapper same = QueryWrapper.create().eq("dataset_id", datasetId).eq("table_name", name);
+		if (datasourceId == null) {
+			same.isNull("datasource_id");
+		} else {
+			same.eq("datasource_id", datasourceId);
+		}
+		if (id != null) {
+			same.ne("id", id);
+		}
+		if (tableMapper.selectCountByQuery(same) > 0) {
+			throw new ServiceException("该数据源的表已经在问数中，请编辑原配置");
 		}
 		row.setTenantId(dataset.getTenantId());
 		row.setDatasetId(datasetId);
@@ -250,12 +301,46 @@ public class AiDatasetBizService {
 		row.setTableComment(comment);
 		row.setFieldsJson(fieldsJson);
 		row.setRelationsJson(relationsJson);
-		if (id == null) {
-			tableMapper.insert(row);
-		} else {
-			tableMapper.update(row);
+		if ((id == null ? tableMapper.insert(row) : tableMapper.update(row)) != 1) {
+			throw new ServiceException("选表配置保存失败，请刷新后重试");
 		}
 		return row;
+	}
+
+	// 所有选表写入口按六方言统一锁同一父行（SQL Server 走 WITH (UPDLOCK, ROWLOCK)），
+	// 等待结束后在 READ_COMMITTED 下由 mapper 重读并复核租户归属与有效状态。
+	private AiDataset lockDataset(Long id) {
+		if (id == null) {
+			throw new ServiceException(AiConstants.MSG_DATASET_MISSING);
+		}
+		String tenant = TenantContext.current();
+		if (tenant != null) {
+			jdbc.query(RuntimeSql.lockRow(DbDialects.current(), "ai_dataset", "id",
+				"id = ? AND tenant_id = ? AND is_deleted = 0"), rs -> {}, id, tenant);
+		} else {
+			jdbc.query(RuntimeSql.lockRow(DbDialects.current(), "ai_dataset", "id",
+				"id = ? AND is_deleted = 0"), rs -> {}, id);
+		}
+		AiDataset dataset = datasetMapper.selectOneById(id);
+		if (dataset == null) {
+			throw new ServiceException(AiConstants.MSG_DATASET_MISSING);
+		}
+		return dataset;
+	}
+
+	private record TableKey(Long datasourceId, String name) {}
+
+	// 调用方已持有父行锁。历史重复项可能各自带有扩展信息，不能静默删掉其中一条。
+	private List<AiDatasetTable> checkedTables(Long datasetId) {
+		List<AiDatasetTable> rows = tableMapper.selectListByQuery(
+			QueryWrapper.create().eq("dataset_id", datasetId).orderBy("id", true));
+		Set<TableKey> seen = new HashSet<>();
+		for (AiDatasetTable row : rows) {
+			if (!seen.add(new TableKey(row.getDatasourceId(), row.getTableName()))) {
+				throw new ServiceException("存在重复选表，请先核对并合并配置");
+			}
+		}
+		return rows;
 	}
 
 	public List<AiDatasetTable> tables(Long datasetId) {

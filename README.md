@@ -271,18 +271,24 @@ python3 scripts/customize.py \
 
 ## 六大数据库方言与单基线迁移
 
-主库为六大主流及信创数据库分别维护同义单基线 `V1__baseline.sql`，全新部署仅执行单文件；已发布迁移受 `db/RELEASED-0.2.sha256` 哈希锁保护，CI 强制拒绝篡改。
+主库为六大主流及信创数据库分别维护同义单基线 `V1__baseline.sql`，新库先建基线，再依序执行后续版本；已发布迁移受 `db/RELEASED-0.2.sha256` 哈希锁保护，CI 强制拒绝篡改。
 
 | 数据库方言 | 迁移目录与基线 | 主库表数 | Maven Profile / 接入方式 |
 | --- | --- | ---: | --- |
-| **PostgreSQL 16**（默认） | `db/migration/V1__baseline.sql`（含 `V17` GiST Java 迁移） | 111 | 内置驱动（含 PostGIS + pgvector；埋点库 `T1__baseline.sql` 19 张表，含 2 张默认分区） |
-| **MySQL 8.4**（8.0+） | `db/migration-mysql/V1__baseline.sql` | 109 | `-Pmysql`（CI 90 用例真实 MySQL 8.4 冒烟验证；埋点库 17 张表） |
+| **PostgreSQL 16**（默认） | `db/migration/V1__baseline.sql`（另有 `V17` GiST Java 迁移） | 111 | 内置驱动（含 PostGIS + pgvector；埋点库 `T1__baseline.sql` 19 张表，含 2 张默认分区） |
+| **MySQL 8.4**（8.0+） | `db/migration-mysql/V1__baseline.sql` | 109 | `-Pmysql`（CI 90 用例真实 MySQL 8.4 冒烟验证；埋点写入需另接 PostgreSQL 或关闭 track） |
 | **达梦 DM8** | `db/migration-dm/V1__baseline.sql` | 109 | `-Pdameng`（`DmJdbcDriver18` + `db-migration-dameng-flyway`） |
 | **openGauss 6**（5.1 / 6.0） | `db/migration-og/V1__baseline.sql` | 109 | `DBCOMPATIBILITY 'PG'`，通过 `gsql` 灌库（详见适配指南） |
 | **Oracle 23**（19c+） | `db/migration-oracle/V1__baseline.sql` | 109 | `-Poracle`（`ojdbc11` + `flyway-database-oracle`） |
 | **SQL Server 2022** | `db/migration-sqlserver/V1__baseline.sql` | 109 | `-Psqlserver`（`mssql-jdbc` + `flyway-sqlserver`） |
 
 > **人大金仓 KingbaseES 9**：PG 语法兼容，使用 `-Pkingbase` 与 `db/migration/V1__baseline.sql`。国产信创部署细节见[信创国产库适配指南](./docs/信创国产库适配指南.md)，迁移版本纪律见[迁移脚本说明](./mugsun-boot-core/src/main/resources/db/migration/README.md)。
+**关闭 Flyway 时的手工顺序**（升级库只补未执行版本，每步核验成功再继续）
+
+- 主库在所选方言目录依次执行 `V1__baseline.sql` → `V17__gis_feature_wrap_index`（仅符合条件的 PostgreSQL + PostGIS，Java）→ `V18__dba_perf_indexes.sql` → `V19__tenant_audit_chain.sql` → `V20__gis_feature_digest.sql`。
+- 独立 PostgreSQL 埋点库按 [埋点迁移说明](./mugsun-boot-track/src/main/resources/db/track/migration/README.md) 执行 `T1` → `T4`（Java）→ `T5` → `T6`。Java 迁移按其条件逐条执行等价索引操作，`CONCURRENTLY` 在事务外执行。MySQL 埋点脚本仅供结构对照。
+- 上线前核对 V20 的 `feature_digest` 列、T6 分片表和两处 512 字符对象键，记录执行版本。缺项时先补齐脚本再启用写入。
+
 
 ---
 

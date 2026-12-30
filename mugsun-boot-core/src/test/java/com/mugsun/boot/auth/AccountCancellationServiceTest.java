@@ -150,10 +150,12 @@ class AccountCancellationServiceTest {
 		assertThatThrownBy(() -> createService(false).cancelCurrentUser("不再使用", "cipher-bad", null, ClientConstants.APP_CLIENT_ID, req))
 			.isInstanceOf(ServiceException.class).hasMessageContaining("原密码错误");
 
-		// 短信码错误被拒
-		when(smsService.verifyCode("13811112222", "000000")).thenReturn(false);
+		// 短信码错误或错用登录验证码均被拒（强制校验 PURPOSE_CANCEL）
+		when(smsService.verifyCode("13811112222", "000000", SmsGateway.PURPOSE_CANCEL)).thenReturn(false);
 		assertThatThrownBy(() -> createService(false).cancelCurrentUser("不再使用", null, "000000", ClientConstants.APP_CLIENT_ID, req))
 			.isInstanceOf(ServiceException.class).hasMessageContaining("短信验证码错误");
+		verify(smsService).verifyCode("13811112222", "000000", SmsGateway.PURPOSE_CANCEL);
+		verify(smsService, never()).verifyCode("13811112222", "000000");
 	}
 
 	@Test
@@ -161,7 +163,7 @@ class AccountCancellationServiceTest {
 	void fullCancellationAnonymizesUnbindsKicksAndAudits() {
 		AuthAccount user = new AuthAccount(88L, "alice", "Alice", "{bcrypt}real", "13811112222", "a@b.com", 1, "000000", 0);
 		when(accountPort.findById(88L)).thenReturn(user);
-		when(smsService.verifyCode("13811112222", "654321")).thenReturn(true);
+		when(smsService.verifyCode("13811112222", "654321", SmsGateway.PURPOSE_CANCEL)).thenReturn(true);
 		when(accountPort.cancelAccount(eq(88L), anyString(), eq("{bcrypt}random-irreversible-hash"))).thenReturn(true);
 
 		String longReason = "不再使用\n".repeat(60);

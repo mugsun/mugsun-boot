@@ -15,6 +15,7 @@ import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.mock.env.MockEnvironment;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -54,6 +55,43 @@ class TrackMysqlSchemaAdapterTest {
 		"(?im)^\\s*CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?`?([a-z0-9_]+)`?\\s*(.*)");
 	private static final Pattern ALTER_ADD_COL = Pattern.compile(
 		"(?im)^\\s*ALTER\\s+TABLE\\s+([a-z0-9_]+)\\s+ADD\\s+COLUMN\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([a-z0-9_]+)\\b");
+
+	@Test
+	void finalTrackUrlRejectsMysqlEvenWithoutFlyway() throws Exception {
+		var env = new MockEnvironment()
+			.withProperty("mybatis-flex.datasource.primary.url", "jdbc:mysql://db/main")
+			.withProperty("mybatis-flex.datasource.primary.username", "test")
+			.withProperty("mybatis-flex.datasource.primary.password", "")
+			.withProperty("mybatis-flex.datasource.track.url", "jdbc:mysql://db/mugsun_track");
+		var config = new TrackFlywayConfig();
+		for (String enabled : List.of("true", "false")) {
+			env.setProperty("mugsun.track.flyway-enabled", enabled);
+			assertThatThrownBy(() -> config.trackFlywayInitializer(env)).isInstanceOf(IllegalStateException.class)
+				.hasMessageContainingAll("MySQL", "PostgreSQL", "mugsun.track.enabled=false")
+				.hasMessageNotContaining("jdbc:");
+		}
+		env.setProperty("mybatis-flex.datasource.track.url", "jdbc:postgresql://pg/mugsun_track");
+		assertThat(config.trackFlywayInitializer(env).database()).isEqualTo("mugsun_track");
+	}
+
+	@Test
+	void verifyRoutedTrackConnectionBeforeConsumerStarts() throws Exception {
+		var primary = mock(DriverManagerDataSource.class);
+		var track = mock(DriverManagerDataSource.class);
+		when(primary.getUrl()).thenReturn("jdbc:mysql://db/main");
+		when(track.getUrl()).thenReturn("jdbc:postgresql://pg/track");
+		FlexDataSource flex = new FlexDataSource("primary", primary);
+		assertThatThrownBy(() -> new TrackWriteDialectGuard(flex)).isInstanceOf(IllegalStateException.class);
+		flex.addDataSource(TrackConstants.DS_KEY, track);
+		Connection mysql = mockConnection("jdbc:mysql://db/track", "MySQL");
+		Connection postgres = mockConnection("jdbc:postgresql://pg/track", "PostgreSQL");
+		when(track.getConnection()).thenReturn(mysql, postgres);
+		assertThatThrownBy(() -> new TrackWriteDialectGuard(flex)).hasMessageContaining("MySQL");
+		new TrackWriteDialectGuard(flex);
+		verify(mysql).close();
+		verify(postgres).close();
+		verify(primary, never()).getConnection();
+	}
 
 	@Test
 	void mysqlFamilyUrlsRouteToMysqlMigrationLocation() {

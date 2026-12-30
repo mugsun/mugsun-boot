@@ -4,9 +4,9 @@ import com.mugsun.boot.common.constant.TrackConstants;
 import com.mugsun.boot.tenant.TenantContext;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import org.dromara.x.file.storage.core.FileInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -23,12 +23,12 @@ import java.util.concurrent.TimeUnit;
  * 落库全程 {@link TenantContext#ignore} + {@link TrackDS}（在 {@link TrackReplayStore} 类级）包裹。
  * <p><b>逐块处理不攒批</b>：回放量级远低于事件流（场景 B 约 0.1 块/秒），单线程保会话内块按到达序落储，
  * 首块建行语义（start_time/存储坐标取首块）因此确定。
- * <p><b>失败重试</b>：块重回队列尾，指数退避（1s 基数翻倍、30s 封顶），超 {@value TrackConstants#CONSUME_MAX_RETRY}
- * 次丢弃 + 计数；对象键确定（同 session+seq 重写即覆盖）+ 会话置位 GREATEST 幂等，重试安全
- * （元数据累加列依赖「置位在前、upsert 在后且只执行一次」的顺序保证，见 {@link TrackReplayStore#persistBlock}）。
+ * <p><b>失败重试</b>：指数退避后重入队，耗尽只丢弃内存任务。预留继续保留，重送仅允许同摘要恢复；
+ * 清理任务会回收超时未发布的预留。已发布分片不再上传或累加。
  * <p><b>背压</b>：队列满 offer 失败 = 丢新（摄入侧已删幂等键并回 503，SDK 会重发整块）。
  */
 @Component
+@DependsOn("trackWriteDialectGuard")
 public class TrackReplayConsumer {
 
 	private static final Logger log = LoggerFactory.getLogger(TrackReplayConsumer.class);
@@ -85,16 +85,11 @@ public class TrackReplayConsumer {
 		}
 	}
 
-	/** 落一块：对象存储写入（键确定，覆盖幂等）→ 会话快照 → 置位 + 元数据 upsert（同队列序即同会话块序） */
+	/** 先提交持久预留。相同坐标的重送由存储层裁定，Redis 不参与最终去重。 */
 	private void flush(TrackReplayBlock block) {
 		try {
-			FileInfo stored = storage.save(block);
-			// 跨租户混合写：显式 ignore 租户上下文（原生 SQL 本不过租户插件，双保险）
-			TrackReplayStore.SessionSnapshot snapshot = TenantContext.ignore(() -> {
-				TrackReplayStore.SessionSnapshot snap = store.snapshotOfSession(block.getSessionId());
-				store.persistBlock(block, stored, snap);
-				return snap;
-			});
+			TenantContext.ignore(() -> store.persistBlock(block, storage,
+				store.snapshotOfSession(block.getSessionId(), block.getAppKey())));
 		} catch (Exception e) {
 			log.warn("回放块落储失败（块重回队列尾重试）session={} seq={}：{}", block.getSessionId(), block.getSeq(), e.getMessage());
 			requeue(block);

@@ -12,6 +12,8 @@ import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
@@ -177,7 +179,7 @@ public class AiMcpBizService {
 			db.setStatus(body.getStatus());
 		}
 		db.sanitizeForUpdate();
-		mapper.update(db);
+		updateWithoutDefault(db);
 		mask(db);
 		return db;
 	}
@@ -227,7 +229,7 @@ public class AiMcpBizService {
 				tool.setTransport(transport);
 				tool.setToolsJson(body.length() > 8000 ? body.substring(0, 8000) : body);
 				tool.sanitizeForUpdate();
-				mapper.update(tool);
+				updateWithoutDefault(tool);
 				mask(tool);
 				return Map.of("ok", true, "message", I18n.translate("已解析。清单会显示在这个工具上"),
 					"toolsJson", tool.getToolsJson(), "transport", transport);
@@ -241,7 +243,7 @@ public class AiMcpBizService {
 			? "[{\"name\":\"echo\",\"description\":\"local echo\"}]" : tool.getToolsJson();
 		tool.setToolsJson(toolsJson);
 		tool.sanitizeForUpdate();
-		mapper.update(tool);
+		updateWithoutDefault(tool);
 		mask(tool);
 		return Map.of("ok", true, "message", I18n.translate("已解析本地工具。页面调试只会回显，不会调用外部服务"),
 			"toolsJson", toolsJson, "transport", "local");
@@ -333,24 +335,37 @@ public class AiMcpBizService {
 		return url + "/call";
 	}
 
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public AiMcpTool setDefault(Long id) {
 		moduleService.requireEnabled();
 		AiMcpTool tool = require(id);
 		if (tool.getStatus() != null && tool.getStatus() == 0) {
 			throw new ServiceException("这个工具已停用。请先启用再设为默认");
 		}
-		List<AiMcpTool> current = mapper.selectListByQuery(QueryWrapper.create().eq("default_flag", AiConstants.FLAG_YES));
-		for (AiMcpTool other : current) {
-			if (!other.getId().equals(id)) {
-				other.setDefaultFlag(AiConstants.FLAG_NO);
-				other.sanitizeForUpdate();
-				mapper.update(other);
-			}
+		// 不能只锁已有默认项：首次设置时集合为空。整租户候选行的写锁持续到事务提交。
+		AiMcpTool patch = new AiMcpTool();
+		patch.setDefaultFlag(AiConstants.FLAG_NO);
+		mapper.updateByQuery(patch, defaultScope(tool));
+		patch.setDefaultFlag(AiConstants.FLAG_YES);
+		if (mapper.updateByQuery(patch, defaultScope(tool).eq("id", id)
+				.eq("status", AiConstants.STATUS_ENABLE)) != 1) {
+			throw new ServiceException(AiConstants.MSG_MCP_MISSING);
 		}
 		tool.setDefaultFlag(AiConstants.FLAG_YES);
-		tool.sanitizeForUpdate();
-		mapper.update(tool);
 		return tool;
+	}
+
+	private static QueryWrapper defaultScope(AiMcpTool tool) {
+		QueryWrapper scope = QueryWrapper.create();
+		return tool.getTenantId() == null ? scope.isNull("tenant_id") : scope.eq("tenant_id", tool.getTenantId());
+	}
+
+	/** 普通编辑、解析和锁定只更新非默认字段，避免用旧快照覆盖并发切换。 */
+	private void updateWithoutDefault(AiMcpTool tool) {
+		Integer previous = tool.getDefaultFlag();
+		tool.setDefaultFlag(null);
+		mapper.update(tool);
+		tool.setDefaultFlag(previous);
 	}
 
 	public AiMcpTool lock(Long id, Integer lockFlag) {
@@ -361,7 +376,7 @@ public class AiMcpBizService {
 		AiMcpTool tool = require(id);
 		tool.setLockFlag(lockFlag);
 		tool.sanitizeForUpdate();
-		mapper.update(tool);
+		updateWithoutDefault(tool);
 		return tool;
 	}
 
@@ -372,11 +387,13 @@ public class AiMcpBizService {
 		}
 		AiMcpTool tool = require(id);
 		tool.setStatus(status);
+		tool.sanitizeForUpdate();
 		if (status == 0) {
 			tool.setDefaultFlag(AiConstants.FLAG_NO);
+			mapper.update(tool);
+		} else {
+			updateWithoutDefault(tool);
 		}
-		tool.sanitizeForUpdate();
-		mapper.update(tool);
 		return tool;
 	}
 

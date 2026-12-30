@@ -4,6 +4,7 @@ import com.mugsun.boot.common.constant.OssConstants;
 import com.mugsun.boot.common.constant.TrackConstants;
 import org.dromara.x.file.storage.core.FileInfo;
 import org.dromara.x.file.storage.core.FileStorageService;
+import org.dromara.x.file.storage.spring.SpringFileStorageProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -11,14 +12,14 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 
 /**
  * 回放块对象存储通道（x-file-storage，私有桶语义照附件域 G41/G89 先例）：
  * 本体绝不进数据库事实表，gzip 字节原样落默认存储平台。
- * <p><b>对象键</b>：{@code replay/{app_key}/{yyyyMM}/{session_id}/{seq}.gz}——yyyyMM 取首块到达月（UTC），
- * 同会话所有块同目录；track_replay.storage_key 只存首块完整键（含平台 basePath 前缀），
- * 任意块键 = {@code dir(storage_key) + seq + ".gz"} 纯推导（约定 seq 自 0 连续递增，个别被拒/丢失的
- * seq 读取返回不存在由前端跳过）。
+ * <p><b>对象键</b>：新写入分片使用不可变随机后缀 {@code replay/{app_key}/{yyyyMM}/{session_id}/[segmentId/]{seq}-{uuid12}.gz}，
+ * 避免重试与延迟上传互相覆写；历史未登记存量块沿用 {@code {seq}.gz} 推导读取与清理。
+ * 分片登记表保留每块的实际坐标，跨月也按原路径读取和清理。
  * <p><b>登记纪律</b>：上传 attr 带 {@link OssConstants#ATTR_INTERNAL_OBJECT} 内部对象标记，
  * AttachFileRecorder 据此跳过 sys_attach 登记（回放块非附件，元数据自管于 track_replay）。
  * <p><b>平台坐标</b>：写入记录 platform + basePath 到元数据行，读取/删除按原坐标重建 FileInfo——
@@ -34,7 +35,10 @@ public class TrackReplayStorage {
 
 	private final FileStorageService fileStorageService;
 
-	public TrackReplayStorage(FileStorageService fileStorageService) {
+	private final SpringFileStorageProperties properties;
+
+	public TrackReplayStorage(FileStorageService fileStorageService, SpringFileStorageProperties properties) {
+		this.properties = properties;
 		this.fileStorageService = fileStorageService;
 	}
 
@@ -44,9 +48,19 @@ public class TrackReplayStorage {
 		return TrackConstants.REPLAY_PATH_PREFIX + appKey + "/" + month + "/" + sessionId + "/";
 	}
 
-	/** 块文件名（{seq}.gz） */
+	static String blockPath(TrackReplayBlock block) {
+		String directory = blockPath(block.getAppKey(), block.getReceivedAtMs(), block.getSessionId());
+		return block.getSegmentId().isEmpty() ? directory : directory + block.getSegmentId() + "/";
+	}
+
+	/** 历史块文件名（{seq}.gz） */
 	public static String blockFilename(int seq) {
 		return seq + TrackConstants.REPLAY_BLOCK_SUFFIX;
+	}
+
+	/** 不可变分片文件名（{seq}-{token}.gz）：预留时绑定一次性随机后缀，防并发或延迟上传互相覆写 */
+	public static String blockFilename(int seq, String token) {
+		return seq + "-" + token + TrackConstants.REPLAY_BLOCK_SUFFIX;
 	}
 
 	/** 完整对象键（含 basePath 前缀）：{@code basePath + path + filename}，与 FileInfo 落库口径一致 */
@@ -54,55 +68,108 @@ public class TrackReplayStorage {
 		return (basePath == null ? "" : basePath) + path + blockFilename(seq);
 	}
 
-	/** 由首块键推导任意块完整对象键（同会话同目录，仅替换文件名） */
+	/** 由首块键推导任意块完整对象键（历史未登记块专用：同会话同目录，仅替换文件名） */
 	public static String deriveKey(String firstBlockKey, int seq) {
 		return firstBlockKey.substring(0, firstBlockKey.lastIndexOf('/') + 1) + blockFilename(seq);
 	}
 
-	/**
-	 * 写入块（默认存储平台）：返回框架回执 FileInfo（platform/basePath/path/filename 均已填充）。
-	 * 键确定（同 session+seq 重写为同键覆盖），消费重试天然幂等。
-	 * 注意 x-file-storage 的 saveFilename 不自动拼扩展名（照 FileController 直传先例手工带后缀）。
-	 */
-	public FileInfo save(TrackReplayBlock block) {
-		String filename = blockFilename(block.getSeq());
-		return fileStorageService.of(block.getGzBytes())
-			.setPlatform(fileStorageService.getDefaultPlatform())
-			.setPath(blockPath(block.getAppKey(), block.getReceivedAtMs(), block.getSessionId()))
-			.setOriginalFilename(filename)
-			.setSaveFilename(filename)
+	/** FileStorage 接口没有统一的根路径方法。优先使用本地配置，其他适配器读取公开的 basePath 属性。 */
+	private String basePath(String platform) {
+		for (var config : properties.getLocalPlus()) {
+			if (platform.equals(config.getPlatform())) {
+				return java.util.Objects.toString(config.getBasePath(), "");
+			}
+		}
+		var adapter = org.springframework.beans.PropertyAccessorFactory.forBeanPropertyAccess(
+			fileStorageService.getFileStorage(platform));
+		if (!adapter.isReadableProperty("basePath")) {
+			throw new IllegalStateException("存储平台未提供可预留的回放根路径");
+		}
+		return java.util.Objects.toString(adapter.getPropertyValue("basePath"), "");
+	}
+
+	/** 先确定带不可变随机后缀的完整对象坐标，预留提交后才在事务外上传。 */
+	FileInfo plan(TrackReplayBlock block) {
+		String platform = fileStorageService.getDefaultPlatform();
+		String base = basePath(platform);
+		String token = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+		String key = (base == null ? "" : base) + blockPath(block) + blockFilename(block.getSeq(), token);
+		return toFileInfo(platform, base, key);
+	}
+
+	/** 重试复用预留的平台、原月份与不可变文件名，平台根目录变化时禁止写到未登记的位置。 */
+	void save(TrackReplayBlock block, FileInfo planned) {
+		String base = basePath(planned.getPlatform());
+		if (!planned.getBasePath().equals(base)) {
+			throw new IllegalStateException("回放预留对象根目录已变化");
+		}
+		FileInfo stored = fileStorageService.of(block.getGzBytes())
+			.setPlatform(planned.getPlatform())
+			.setPath(planned.getPath())
+			.setOriginalFilename(planned.getFilename())
+			.setSaveFilename(planned.getFilename())
 			.setContentType(TrackConstants.REPLAY_BLOCK_CONTENT_TYPE)
 			.putAttr(OssConstants.ATTR_INTERNAL_OBJECT, OssConstants.INTERNAL_OBJECT_TRACK_REPLAY)
 			.upload();
+		if (stored == null || !planned.getBasePath().equals(java.util.Objects.toString(stored.getBasePath(), ""))
+			|| !planned.getPlatform().equals(stored.getPlatform())
+			|| !planned.getFilename().equals(stored.getFilename()) || !planned.getPath().equals(stored.getPath())) {
+			throw new IllegalStateException("回放上传回执与预留坐标不符");
+		}
 	}
 
-	/** 读取块字节（按元数据行记录的平台坐标重建 FileInfo；对象不存在/平台下线抛异常由调用方转 404） */
+	/** 按分片表登记的精确对象键读取块字节 */
+	public byte[] load(String platform, String basePath, String exactKey) {
+		return fileStorageService.download(toFileInfo(platform, basePath, exactKey)).bytes();
+	}
+
+	/** 历史未登记块按首块目录与 seq 推导读取 */
 	public byte[] load(String platform, String basePath, String firstBlockKey, int seq) {
 		return fileStorageService.download(toFileInfo(platform, basePath, firstBlockKey, seq)).bytes();
 	}
 
-	/** 删除会话全部块（seq ∈ [0, lastSeq]）；返回删除失败数（失败对象留待下轮/人工，元数据不受阻） */
-	public int deleteAll(String platform, String basePath, String firstBlockKey, int lastSeq) {
-		int failed = 0;
-		for (int seq = 0; seq <= lastSeq; seq++) {
-			try {
-				if (!fileStorageService.delete(toFileInfo(platform, basePath, firstBlockKey, seq))) {
-					failed++;
-					log.warn("回放块删除返回 false：{}", deriveKey(firstBlockKey, seq));
-				}
-			} catch (Exception e) {
-				failed++;
-				log.warn("回放块删除异常 {}：{}", deriveKey(firstBlockKey, seq), e.getMessage());
-			}
-		}
-		return failed;
+	/** 按分片表登记的精确对象键删除；仅明确不存在才视为已删除 */
+	public boolean deleteBlock(String platform, String basePath, String exactKey) {
+		return deleteFile(toFileInfo(platform, basePath, exactKey));
 	}
 
-	/** 由存储坐标 + 首块键重建任意块 FileInfo（目录取首块键目录段，文件名按 seq 推导）。
-	 *  url 一并回填（对象键口径）：delete 链路按 url 级联销登记，recorder 据此识别内部对象静默跳过 */
-	private FileInfo toFileInfo(String platform, String basePath, String firstBlockKey, int seq) {
+	/** 历史未登记块按首块目录与 seq 推导删除；仅明确不存在才视为已删除 */
+	public boolean deleteBlock(String platform, String basePath, String key, int seq) {
+		return deleteFile(toFileInfo(platform, basePath, key, seq));
+	}
+
+	private boolean deleteFile(FileInfo file) {
+		try {
+			return fileStorageService.delete(file) || !fileStorageService.exists(file);
+		} catch (Exception e) {
+			for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+				if (cause instanceof java.nio.file.NoSuchFileException) {
+					return true;
+				}
+			}
+			log.warn("回放块删除失败，保留登记：{}", e.getClass().getSimpleName());
+			return false;
+		}
+	}
+
+	/** 由存储坐标 + 完整对象键精确重建 FileInfo（保留实际不可变文件名） */
+	static FileInfo toFileInfo(String platform, String basePath, String exactKey) {
 		String bp = basePath == null ? "" : basePath;
-		// path 段 = 完整键去掉 basePath 前缀与文件名（FileInfo 三段坐标与平台 save 时口径一致）
+		int slash = exactKey.lastIndexOf('/');
+		String path = exactKey.substring(bp.length(), slash + 1);
+		String filename = exactKey.substring(slash + 1);
+		FileInfo info = new FileInfo();
+		info.setPlatform(platform);
+		info.setBasePath(bp);
+		info.setPath(path);
+		info.setFilename(filename);
+		info.setUrl(bp + path + filename);
+		return info;
+	}
+
+	/** 历史未登记块：由存储坐标 + 首块键推导任意 seq 的 FileInfo */
+	static FileInfo toFileInfo(String platform, String basePath, String firstBlockKey, int seq) {
+		String bp = basePath == null ? "" : basePath;
 		String path = firstBlockKey.substring(bp.length(), firstBlockKey.lastIndexOf('/') + 1);
 		FileInfo info = new FileInfo();
 		info.setPlatform(platform);

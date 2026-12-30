@@ -2,7 +2,7 @@
 
 这个目录是主库迁移脚本的 openGauss-lite 5.1 版本，版本号和 [`../migration/`](../migration/README.md) 里的 PostgreSQL 脚本相同。
 
-目录里只有一个单基线 `V1__baseline.sql`，全新安装只执行这一个文件；各逻辑段前标有 `-- section: <名称>`。
+新库按同目录 V1 → V18 → V19 → V20 逐份执行，升级库只补尚未执行的脚本。V17 是 PostgreSQL 的 PostGIS Java 迁移，openGauss 跳过。上线前核验 V20 新列。独立 PostgreSQL 埋点库另按 T1 → T4（Java，事务外）→ T5 → T6 部署。
 
 各段最初由 `scripts/pg_to_opengauss.py` 按 5.1 的 SQL 参考从 PostgreSQL 脚本改写而来。
 
@@ -39,12 +39,16 @@ Invalid username/password, set role denied
 CREATE DATABASE mugsun DBCOMPATIBILITY 'PG';
 ```
 
-再执行基线。下面的例子里，容器的端口映射到了宿主机的 15432，端口和账号请按你的环境替换：
+再按顺序执行基线和增量。下面的例子里，容器的端口映射到了宿主机的 15432，端口和账号请按你的环境替换：
 
 ```bash
 OG=mugsun-boot-core/src/main/resources/db/migration-og
 
+set -e
 gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V1__baseline.sql -1 -v ON_ERROR_STOP=1
+gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V18__dba_perf_indexes.sql -1 -v ON_ERROR_STOP=1
+gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V19__tenant_audit_chain.sql -1 -v ON_ERROR_STOP=1
+gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V20__gis_feature_digest.sql -1 -v ON_ERROR_STOP=1
 ```
 
 `-1 -v ON_ERROR_STOP=1` 两个参数都要带。

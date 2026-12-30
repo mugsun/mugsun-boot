@@ -34,7 +34,7 @@ class NoticeReadServiceTest {
 	private final OrgDirectoryPort orgDirectory = mock(OrgDirectoryPort.class);
 
 	private final NoticeReadService service =
-		new NoticeReadService(noticeMapper, readMapper, scopeMapper, orgDirectory);
+		new NoticeReadService(noticeMapper, readMapper, scopeMapper, orgDirectory, mock(javax.sql.DataSource.class));
 
 	@Test
 	void aManagerFindsTitlesInAllNotices() {

@@ -18,6 +18,7 @@ import com.mugsun.core.tool.exception.ServiceException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -53,6 +54,7 @@ public class MessageService implements com.mugsun.boot.message.spi.MessageSendPo
 	}
 
 	/** 发送站内信：可选模板 + 占位替换 → 建消息主体 + 逐收件人未读记录 → 实时推送在线收件人 */
+	@Transactional(rollbackFor = Exception.class)
 	public void send(MessageSendDTO dto) {
 		// 收件人归属校验：仅允许发往本租户用户（防跨租户钓鱼投递 + 跨租户 WS 实时弹窗）
 		assertRecipientsInTenant(dto.getRecipientIds());
@@ -73,6 +75,7 @@ public class MessageService implements com.mugsun.boot.message.spi.MessageSendPo
 
 	/** 系统通知发送（统一调度站内信渠道用）：异步线程无登录会话，发送人置空；
 	 *  内容已经统一调度侧渲染完毕，此处直发不再二次渲染（防参数值含 ${} 字面量时误抽占位致投递失败） */
+	@Transactional(rollbackFor = Exception.class)
 	public void sendSystem(String title, String content, String msgType, List<Long> recipientIds) {
 		MessageSendDTO dto = new MessageSendDTO();
 		dto.setTitle(title);

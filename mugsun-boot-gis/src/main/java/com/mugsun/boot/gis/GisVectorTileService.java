@@ -56,8 +56,17 @@ bounds.merc, ?, ?, true) AS geom,
 		return support.available();
 	}
 
+	/** 瓦片结果：notModified=true 时命中 If-None-Match，未触发 ST_AsMVT 渲染 */
+	public record TileResult(byte[] pbf, String digest, boolean notModified) {
+	}
+
 	/** 返回 protobuf 字节；该瓦片没有要素时返回空数组（前端按空瓦片处理，不要当错误） */
 	public byte[] tile(GisLayer layer, int z, int x, int y) {
+		return tileResponse(layer, z, x, y, null).pbf();
+	}
+
+	/** 返回瓦片与当前副本摘要；命中 If-None-Match 时直接返回 304 语义结果，跳过 ST_AsMVT 渲染 */
+	public TileResult tileResponse(GisLayer layer, int z, int x, int y, String ifNoneMatch) {
 		if (!support.available()) {
 			throw new ServiceException(GisConstants.MSG_MVT_UNAVAILABLE);
 		}
@@ -71,7 +80,39 @@ bounds.merc, ?, ?, true) AS geom,
 		if (x < 0 || y < 0 || x >= max || y >= max) {
 			throw new ServiceException(GisConstants.MSG_MVT_ZXY);
 		}
-		ensureRows(layer);
+		GisFeatureStore.ReadyResult<byte[]> result = featureStore.readReadyWithDigest(
+			layer, digest -> etagMatches(ifNoneMatch, digest) ? null : render(layer, z, x, y));
+		if (result == null) {
+			throw new ServiceException(GisConstants.MSG_MVT_PENDING);
+		}
+		if (result.value() == null) {
+			return new TileResult(new byte[0], result.digest(), true);
+		}
+		return new TileResult(result.value(), result.digest(), false);
+	}
+
+	/** RFC 9110 If-None-Match 弱比较：支持通配符 *、强/弱实体标签及逗号分隔多标签 */
+	static boolean etagMatches(String ifNoneMatch, String digest) {
+		if (ifNoneMatch == null || ifNoneMatch.isBlank() || digest == null || digest.isBlank()) {
+			return false;
+		}
+		String expected = "\"" + digest + "\"";
+		for (String part : ifNoneMatch.split(",")) {
+			String token = part.trim();
+			if ("*".equals(token)) {
+				return true;
+			}
+			if (token.startsWith("W/") || token.startsWith("w/")) {
+				token = token.substring(2).trim();
+			}
+			if (expected.equals(token)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private byte[] render(GisLayer layer, int z, int x, int y) {
 		byte[] pbf = support.jdbc().queryForObject(SQL, byte[].class,
 			z, x, y,
 			GisConstants.MVT_EXTENT, GisConstants.MVT_BUFFER,
@@ -80,14 +121,5 @@ bounds.merc, ?, ?, true) AS geom,
 			layer.getId(),
 			GisConstants.MVT_LAYER_NAME, GisConstants.MVT_EXTENT);
 		return pbf == null ? new byte[0] : pbf;
-	}
-
-	/** 存量图层第一次被瓦片请求命中时按需回填要素行 */
-	private void ensureRows(GisLayer layer) {
-		if (featureStore.count(layer.getId()) == 0
-			&& layer.getFeatureCount() != null && layer.getFeatureCount() > 0) {
-			featureStore.backfillIfEmpty(
-				layer.getId(), layer.getTenantId(), layer.getKind(), layer.getDataJson());
-		}
 	}
 }

@@ -32,7 +32,7 @@ import java.util.zip.GZIPOutputStream;
  * → 会话超限封禁检查（命中 413）
  * → base64 解码 + 还原明文（gzip=true 有界解压；gzip=false 明文同界兜底，解压后 ≤{@value TrackConstants#REPLAY_BLOCK_MAX_BYTES} 字节，超 413）
  * → rrweb 事件数组解析（条数/时长/全量快照数，不信 event_count 上报值）
- * → 块幂等（SETNX session+seq，重复块 200 duplicated 丢弃）
+ * → 块幂等（SETNX appKey+session+段+seq，重复块 200 duplicated 丢弃）
  * → 会话累计体积 INCRBY（解压后口径，超 sys_param 上限 → 置封禁键 + 413，该会话后续块一律 413 丢弃）
  * → 当日存储配额（单应用 + 全平台，落盘 gzip 字节口径；超出 → 删幂等键 + 429）
  * → 入内存有界队列（满 → 退回配额 + 删幂等键 + 503，SDK 重发）。
@@ -51,6 +51,7 @@ public class TrackReplayService {
 	private static final DateTimeFormatter MINUTE_FORMAT = DateTimeFormatter.ofPattern(TrackConstants.RATE_LIMIT_MINUTE_PATTERN);
 	/** gzip 解压分块大小 */
 	private static final int GZIP_CHUNK_BYTES = 8192;
+	private static final int SEGMENT_ID_MAX_LEN = 64;
 
 	private final TrackAppService appService;
 	private final TrackReplayConsumer consumer;
@@ -73,7 +74,7 @@ public class TrackReplayService {
 	/**
 	 * 摄入一个回放块，返回 {accepted, duplicated}。
 	 *
-	 * @param root 请求 JSON（已解析、未净化原文）：{app_key, session_id, seq, event_count, gzip, payload:&lt;base64&gt;}
+	 * @param root 请求 JSON（已解析、未净化原文）：{app_key, session_id, segmentId?, seq, event_count, gzip, payload:&lt;base64&gt;}
 	 *             （gzip=true → payload=base64(gzip 块)；gzip=false → payload=base64(明文 JSON)，pagehide 收尾块协议）
 	 * @param ip   上报端 IP（限流维度）
 	 * @throws TrackCollectException 400 协议非法；413 单块/会话超限；429 限流；503 队列满（SDK 重发）
@@ -91,8 +92,24 @@ public class TrackReplayService {
 			throw new TrackCollectException(400, "会话标识无效。请用字母、数字、下划线或短横线，最长 {0} 位，再上传这段回放",
 				TrackConstants.SESSION_ID_MAX_LEN);
 		}
+		// 兼容现有蛇形协议和 segmentId。显式非法值不可回落到旧客户端的幂等空间。
+		JsonNode segment = root.get("segmentId");
+		JsonNode snake = root.get("segment_id");
+		if (segment == null) {
+			segment = snake;
+		}
+		String segmentId = "";
+		if (segment != null) {
+			if (!segment.isTextual() || (snake != null && !segment.equals(snake))
+				|| segment.asText().length() > SEGMENT_ID_MAX_LEN
+				|| !TrackConstants.REPLAY_PATH_SAFE.matcher(segment.asText()).matches()) {
+				throw new TrackCollectException(400, "录制段标识无效。请用字母、数字、下划线或短横线，最长 {0} 位",
+					SEGMENT_ID_MAX_LEN);
+			}
+			segmentId = segment.asText();
+		}
 		JsonNode seqNode = root.get("seq");
-		if (seqNode == null || !seqNode.isIntegralNumber()) {
+		if (seqNode == null || !seqNode.isIntegralNumber() || !seqNode.canConvertToLong()) {
 			throw new TrackCollectException(400, "回放序号不对。请从 0 开始用整数编号后再上传");
 		}
 		long seq = seqNode.asLong();
@@ -177,8 +194,9 @@ public class TrackReplayService {
 		}
 		long durationMs = eventCount == 0 || minTs == Long.MAX_VALUE ? 0 : Math.max(0, maxTs - minTs);
 
-		// 7) 块幂等：同 appKey+session+seq 重复块丢弃（按 appKey 隔离，防跨应用碰撞）
-		String seqKey = TrackConstants.REPLAY_SEQ_KEY_PREFIX + appKey + ":" + sessionId + ":" + seq;
+		// 旧端保持原键，录制段只隔离块，不拆分会话限额或封禁。
+		String seqKey = TrackConstants.REPLAY_SEQ_KEY_PREFIX + appKey + ":" + sessionId + ":"
+			+ (segmentId.isEmpty() ? "" : segmentId + ":") + seq;
 		if (!markOnce(seqKey)) {
 			metrics.replayDuplicated(1);
 			return Map.of("accepted", true, "duplicated", true);
@@ -212,6 +230,7 @@ public class TrackReplayService {
 		TrackReplayBlock block = new TrackReplayBlock();
 		block.setAppKey(appKey);
 		block.setSessionId(sessionId);
+		block.setSegmentId(segmentId);
 		block.setSeq((int) seq);
 		block.setGzBytes(storeBytes);
 		block.setDecompressedBytes(raw.length);

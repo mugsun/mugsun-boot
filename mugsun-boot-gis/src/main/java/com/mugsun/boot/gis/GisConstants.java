@@ -150,6 +150,7 @@ public final class GisConstants {
 	public static final String MSG_SPATIAL_GEOM = "请给出合法的 GeoJSON 几何（geometry 或 Feature）";
 	public static final String MSG_SPATIAL_KIND = "只有矢量 / 热力图层支持空间查询";
 	public static final String MSG_MVT_UNAVAILABLE = "当前数据库未启用 PostGIS，矢量瓦片不可用（请改用整层 GeoJSON 渲染）";
+	public static final String MSG_MVT_PENDING = "图层空间副本尚未就绪，矢量瓦片暂不可用。请使用整层 GeoJSON 渲染";
 	public static final String MSG_MVT_ZXY = "瓦片坐标越界";
 
 	/** 拓扑校验：硬错误一律拒收整批并指出第几个要素，避免脏几何进库后查询与分析全错 */

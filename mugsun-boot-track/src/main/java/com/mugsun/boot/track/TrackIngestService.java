@@ -31,7 +31,7 @@ import java.util.Map;
 
 /**
  * 摄入同步路径（目标 p95 &lt; 10ms，零 DB 写）：
- * appKey 校验（本地缓存）→ IP+appKey 分钟窗限流（Redis INCR）→ 批量上限截断
+ * appKey 校验（本地缓存）→ IP+appKey 分钟窗限流（Redis INCR）→ 批量超限整批拒收
  * → 事件级校验（事件名白名单/正则、事件定义停用拒收（G105，本地缓存判定）、props 截断、校时）→ 身份裁定（token 优先，客户端上报值不可信）
  * → Redis 幂等（SETNX 25h）→ tenant_id 服务端裁定 → 实时流 XADD + 在线 ZADD → 入内存有界队列。
  * <p><b>采样</b>：sample_rate 判定在 SDK 侧已做（会话级一致采样），服务端不重复采样——
@@ -67,22 +67,33 @@ public class TrackIngestService {
 		this.health = health;
 	}
 
+	/** 批量摄入同步回执：accepted 为成功入队条数，rejected 为幂等重复/停用/非法等终态跳过的条数 */
+	public record IngestReceipt(int accepted, int rejected) {
+	}
+
 	/**
 	 * 摄入一批事件，返回成功入队条数。
 	 *
 	 * @param root      批量请求 JSON（已解析、未净化原文）
 	 * @param ip        上报端 IP（限流维度 + 属地解析）
 	 * @param userAgent 上报端 UA（消费侧解析 browser/os/device）
-	 * @throws TrackCollectException 400 协议/应用非法；429 限流
+	 * @throws TrackCollectException 400 协议/应用非法；413 整批超限；429 限流；503 队列满
 	 */
 	public int ingest(JsonNode root, String ip, String userAgent) {
-		return ingest(root, ip, userAgent, null);
+		return ingestWithReceipt(root, ip, userAgent, null).accepted();
 	}
 
 	/**
 	 * @param pageOrigin 上报请求的 Origin（缺省 Referer）头：页面主机，用于把同站 referrer 排除出来源维度；可为 null
 	 */
 	public int ingest(JsonNode root, String ip, String userAgent, String pageOrigin) {
+		return ingestWithReceipt(root, ip, userAgent, pageOrigin).accepted();
+	}
+
+	/**
+	 * 摄入一批事件并返回完整回执（accepted / rejected）：正常批返回终态裁定计数，超批限抛 413，队满抛 503。
+	 */
+	public IngestReceipt ingestWithReceipt(JsonNode root, String ip, String userAgent, String pageOrigin) {
 		String pageHost = TrackReferrer.hostOf(pageOrigin);
 		// 1) appKey 校验：存在且 enabled=1（本地缓存 30s，多副本生效延迟见 TrackAppService javadoc）
 		String appKey = text(root, TrackConstants.FIELD_APP_KEY);
@@ -96,20 +107,18 @@ public class TrackIngestService {
 		// 2) IP+appKey 分钟窗限流（阈值 sys_param 热更；sys_param 平台全局无租户列，getValue 内部已 ignore）
 		assertRateLimit(appKey, ip);
 
-		// 3) 批量上限：条数超 batch-max 截断并计数（截断保留队首，后到先丢）
+		// 3) 批量上限：超出 batch-max 在占用事件幂等键和入队前整批拒收
 		JsonNode events = root.path(TrackConstants.FIELD_EVENTS);
 		if (!events.isArray()) {
 			throw new TrackCollectException(400, "事件列表不对。请把要上报的事件放进一个列表里再发", TrackRejectReason.SCHEMA_ERROR);
 		}
 		int size = events.size();
 		int batchMax = paramInt(TrackConstants.PARAM_BATCH_MAX, TrackConstants.DEFAULT_BATCH_MAX);
-		int acceptedTarget = Math.min(size, batchMax);
-		// 接入自检：本批各原因计数（批末一次 pipeline 写 Redis）
-		Map<TrackRejectReason, Long> issues = new java.util.EnumMap<>(TrackRejectReason.class);
 		if (size > batchMax) {
-			metrics.dropped("batch_truncated", size - batchMax);
-			issues.merge(TrackRejectReason.BATCH_TRUNCATED, (long) (size - batchMax), Long::sum);
+			metrics.dropped("batch_too_large", size);
+			throw TrackCollectException.batchTooLarge(batchMax);
 		}
+		Map<TrackRejectReason, Long> issues = new java.util.EnumMap<>(TrackRejectReason.class);
 
 		// 4) 身份裁定（请求级一次解析）：token 有效 → user_id := token 登录 id；客户端上报 user_id 一律忽略
 		long receivedAtMs = System.currentTimeMillis();
@@ -119,12 +128,14 @@ public class TrackIngestService {
 
 		// 5) 逐条校验/校时/幂等后入队
 		int accepted = 0;
+		int rejected = 0;
 		String platform = text(root.path(TrackConstants.FIELD_SDK), TrackConstants.FIELD_PLATFORM);
 		int queueFull = 0;
-		for (int i = 0; i < acceptedTarget; i++) {
+		for (int i = 0; i < size; i++) {
 			TrackIngestEvent event = processEvent(events.get(i), app, platform, tenantId, tokenUserId,
 				receivedAtMs, ip, userAgent, pageHost, issues);
 			if (event == null) {
+				rejected++;
 				continue;
 			}
 			if (consumer.offer(event)) {
@@ -140,16 +151,7 @@ public class TrackIngestService {
 				issues.merge(TrackRejectReason.QUEUE_FULL, 1L, Long::sum);
 			}
 		}
-		if (queueFull > 0) {
-			if (accepted > 0) {
-				metrics.received(accepted);
-				health.received(app.getAppKey());
-			}
-			if (!issues.isEmpty()) {
-				health.record(app.getAppKey(), issues, Map.of());
-			}
-			throw new TrackCollectException(503, "上报通道暂时繁忙，请稍后重试", TrackRejectReason.QUEUE_FULL);
-		}
+
 		if (accepted > 0) {
 			metrics.received(accepted);
 			health.received(app.getAppKey());
@@ -157,7 +159,10 @@ public class TrackIngestService {
 		if (!issues.isEmpty()) {
 			health.record(app.getAppKey(), issues, Map.of());
 		}
-		return accepted;
+		if (queueFull > 0) {
+			throw TrackCollectException.queueFull(accepted);
+		}
+		return new IngestReceipt(accepted, rejected);
 	}
 
 	/** IP+appKey 分钟窗限流：INCR 首置 EXPIRE 70s；超限抛 429 并计数；Redis 故障 fail-open（降级告警） */
