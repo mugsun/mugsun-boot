@@ -18,6 +18,28 @@
         <Class name="~com\.mugsun\.boot\.gis\.(GisFeatureStore|GisSpatialQueryService)|com\.mugsun\.boot\.track\..*"/>
         <Bug pattern="SQL_INJECTION_JDBC,SQL_INJECTION_SPRING_JDBC,SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE"/>
     </Match>
+    <!-- RuntimeSql 多方言静态参数化模板（表名经 BizTables 白名单校验、条件值全走 ? 占位符，精确方法级豁免） -->
+    <Match>
+        <Or>
+            <And>
+                <Class name="com.mugsun.boot.holiday.service.HolidayService"/>
+                <Method name="lockHoliday"/>
+            </And>
+            <And>
+                <Class name="com.mugsun.boot.serial.impl.DbSerialNumberGenerator"/>
+                <Method name="generate"/>
+            </And>
+            <And>
+                <Class name="com.mugsun.boot.system.service.NoticeReadService"/>
+                <Method name="~markRead|bumpViews"/>
+            </And>
+            <And>
+                <Class name="com.mugsun.boot.ai.service.AiDatasetBizService"/>
+                <Method name="lockDataset"/>
+            </And>
+        </Or>
+        <Bug pattern="SQL_INJECTION_SPRING_JDBC"/>
+    </Match>
 
     <!-- 弱口令拦截名单 / 脱敏占位常量 / 前缀常量（非真实硬编码凭据） -->
     <Match>

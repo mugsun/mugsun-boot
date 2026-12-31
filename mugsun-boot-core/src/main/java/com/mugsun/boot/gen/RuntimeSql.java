@@ -182,6 +182,14 @@ public final class RuntimeSql {
 			+ " where notice_id = ? and user_id = ? and is_deleted = 0";
 	}
 
+	/** 通知阅读量累加：首读 PV/UV 各 +1，再读仅 PV +1；参数 (notice_id) */
+	public static String bumpNoticeViews(boolean firstRead) {
+		String tbl = com.mugsun.boot.config.BizTables.of("sys_notice");
+		return firstRead
+			? "update " + tbl + " set view_pv = view_pv + 1, view_uv = view_uv + 1 where id = ? and is_deleted = 0"
+			: "update " + tbl + " set view_pv = view_pv + 1 where id = ? and is_deleted = 0";
+	}
+
 	/**
 	 * 跨六方言行锁查询：SQL Server 不支持 {@code FOR UPDATE}，改为 {@code WITH (UPDLOCK, ROWLOCK)}；
 	 * 其余五方言（PG/MySQL/达梦/openGauss/Oracle）使用 {@code FOR UPDATE}。

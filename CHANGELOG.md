@@ -26,6 +26,9 @@
   脚手架改写测试源码；`check-released-migrations.sh` 支持 `# release-tag:` 声明。
 
 ### 修复
+- 消除全 5 模块 SpotBugs 告警：`GisFeatureStore` 与 `TrackReplayStore` 摘要比对
+  改用常量时间 `MessageDigest.isEqual`，`NoticeReadService#bumpViews` 走
+  `RuntimeSql` 参数化模板并按精确方法级声明静态模板规则。
 - 同步只读演示端点清单 `docs/demo/readonly-endpoints.md`（纳入批量审批动作接口）。
 - 隔离 `TraceLogServiceTest` 的 MyBatis-Flex 方言提示，消除同 JVM 跨测试 PostgreSQL
   方言污染导致的 H2 语法错误。

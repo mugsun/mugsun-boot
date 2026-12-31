@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -159,7 +160,7 @@ public class TrackReplayStore {
 				return null;
 			}
 			Reservation row = rows.get(0);
-			if (!digest.equals(row.digest())) {
+			if (!sameDigest(digest, row.digest())) {
 				log.warn("回放分片内容与原登记不符，拒绝覆盖");
 				return null;
 			}
@@ -182,7 +183,7 @@ public class TrackReplayStore {
 				return;
 			}
 			Reservation row = rows.get(0);
-			if (!digest.equals(row.digest())) {
+			if (!sameDigest(digest, row.digest())) {
 				log.warn("回放分片内容与原登记不符，拒绝覆盖");
 				return;
 			}
@@ -198,6 +199,11 @@ public class TrackReplayStore {
 	}
 
 	private record Reservation(int state, String digest, String key, String platform, String base) {
+	}
+
+	private static boolean sameDigest(String a, String b) {
+		return a != null && b != null
+			&& MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
 	}
 
 	private static String contentDigest(byte[] bytes) {

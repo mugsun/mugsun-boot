@@ -105,7 +105,7 @@ public class NoticeReadService implements NoticeTitleFinder {
 		if (d.postgresFamily()) {
 			boolean first = Boolean.TRUE.equals(jdbc.queryForObject(RuntimeSql.upsertNoticeReadPg(),
 				Boolean.class, IdUtil.getSnowflakeNextId(), noticeId, userId));
-			bumpViews(noticeId, first ? "view_pv = view_pv + 1, view_uv = view_uv + 1" : "view_pv = view_pv + 1");
+			bumpViews(noticeId, first);
 			return;
 		}
 
@@ -123,12 +123,11 @@ public class NoticeReadService implements NoticeTitleFinder {
 				}
 			}
 		}
-		bumpViews(noticeId, firstRead ? "view_pv = view_pv + 1, view_uv = view_uv + 1" : "view_pv = view_pv + 1");
+		bumpViews(noticeId, firstRead);
 	}
 
-	private void bumpViews(Long noticeId, String counters) {
-		if (jdbc.update("update " + BizTables.of("sys_notice") + " set " + counters
-			+ " where id = ? and is_deleted = 0", noticeId) != 1) {
+	private void bumpViews(Long noticeId, boolean firstRead) {
+		if (jdbc.update(RuntimeSql.bumpNoticeViews(firstRead), noticeId) != 1) {
 			throw new ServiceException(NOT_FOUND);
 		}
 	}

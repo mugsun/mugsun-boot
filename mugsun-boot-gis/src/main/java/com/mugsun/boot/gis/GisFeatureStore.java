@@ -13,6 +13,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -107,6 +109,11 @@ public class GisFeatureStore {
 	}
 
 	/** 正文行锁同时串行化保存、回填和重建。过期请求拿到锁后不能清除新副本。 */
+	private static boolean sameDigest(String a, String b) {
+		return a != null && b != null
+			&& MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+	}
+
 	private int rebuild(Connection conn, Long layerId, String tenantId, String kind, String digest,
 						List<Object[]> rows, boolean backfill) throws SQLException {
 		int expected;
@@ -127,7 +134,7 @@ public class GisFeatureStore {
 				String previousSource = rs.getString(2);
 				String previousFeature = rs.getString(3);
 				if (backfill && previousFeature != null) {
-					return digest.equals(previousFeature) && digest.equals(previousSource)
+					return sameDigest(digest, previousFeature) && sameDigest(digest, previousSource)
 						&& countInTx(conn, layerId) == expected ? expected : -1;
 				}
 			}
