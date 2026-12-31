@@ -26,6 +26,8 @@
   脚手架改写测试源码；`check-released-migrations.sh` 支持 `# release-tag:` 声明。
 
 ### 修复
+- 隔离 `TraceLogServiceTest` 的 MyBatis-Flex 方言提示，消除同 JVM 跨测试 PostgreSQL
+  方言污染导致的 H2 语法错误。
 - 回放存储改用三段式 Claim-Check（短事务预留不可变 UUID 键 → 事务外无锁上传 →
   短事务行锁核验提交）并钳制 `duration_ms` 防 int32 溢出，清理改三段式并支持
   `SKIP LOCKED` 回收孤儿预留。

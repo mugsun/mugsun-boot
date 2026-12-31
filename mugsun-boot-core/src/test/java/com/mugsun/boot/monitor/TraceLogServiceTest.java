@@ -13,6 +13,8 @@ import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.tenant.TenantPackageModules;
 import com.mugsun.boot.tenant.TenantValidator;
 import com.mugsun.core.tool.exception.ServiceException;
+import com.mybatisflex.core.dialect.DbType;
+import com.mybatisflex.core.dialect.DialectFactory;
 import com.mybatisflex.core.query.QueryWrapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -165,7 +167,13 @@ class TraceLogServiceTest {
 				+ " select 61-x, timestamp '2026-01-01 12:00:00','t1','v1' from system_range(1,50)");
 			jdbc.update("insert into logs(id,tenant_id,trace_id) values (2,'t1','v1')");
 			when(api.selectListByQuery(any(QueryWrapper.class))).thenAnswer(call -> {
-				String sql = call.<QueryWrapper>getArgument(0).from("logs").toSQL();
+				DialectFactory.setHintDbType(DbType.MYSQL);
+				String sql;
+				try {
+					sql = call.<QueryWrapper>getArgument(0).from("logs").toSQL();
+				} finally {
+					DialectFactory.clearHintDbType();
+				}
 				return jdbc.query(sql, (rs, i) -> {
 					var row = apiRow(rs.getLong("id"));
 					row.setCreateTime(rs.getObject("create_time", LocalDateTime.class));
