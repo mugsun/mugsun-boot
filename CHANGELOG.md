@@ -17,6 +17,8 @@
   与 `NoStorageIoInTransactionGuardTest`（禁事务内直调对象存储 I/O）。
 
 ### 变更
+- `docker-compose.demo.yml` 向 `pc` 容器透传 `MUGSUN_DEMO_MODE`、
+  `MUGSUN_DEMO_USERNAME` 与 `MUGSUN_DEMO_PASSWORD` 运行时演示配置。
 - GIS 矢量瓦片端点支持 `ETag`、`If-None-Match` 304 零渲染短路与 `?v=`
   版本化私有缓存（`private, max-age=3600`），热路径零 `data_json` TOAST 读取
   与零 `COUNT(*)`。

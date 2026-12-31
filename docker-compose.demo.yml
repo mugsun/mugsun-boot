@@ -109,6 +109,9 @@ services:
     environment:
       MUGSUN_CSP_MODE: enforce
       MUGSUN_CSP_REPORT_URI: /api/csp-report
+      MUGSUN_DEMO_MODE: ${MUGSUN_DEMO_MODE:-false}
+      MUGSUN_DEMO_USERNAME: ${MUGSUN_DEMO_USERNAME:-}
+      MUGSUN_DEMO_PASSWORD: ${MUGSUN_DEMO_PASSWORD:-}
 
 networks:
   default:
