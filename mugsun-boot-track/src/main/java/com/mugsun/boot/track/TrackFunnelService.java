@@ -46,7 +46,8 @@ public class TrackFunnelService {
 
 	/** 身份归并 JOIN 片段（actor 精确口径；表别名固定 e/m，与 TrackAnalysisService 同片段） */
 	private static final String IDENTITY_JOIN = " LEFT JOIN track_identity m"
-		+ " ON m.app_key = e.app_key AND m.distinct_id = e.distinct_id AND m.is_deleted = 0";
+		+ " ON m.app_key = e.app_key AND m.distinct_id = e.distinct_id"
+		+ " AND m.tenant_id = e.tenant_id AND m.is_deleted = 0";
 
 	/** 行为主体口径标记（返回值 actor 字段；v1 仅 identity 归并一种口径） */
 	private static final String ACTOR_MODE_MERGED = "merged";
@@ -81,41 +82,8 @@ public class TrackFunnelService {
 											String zoneId) {
 		// 事件名已过 CUSTOM_EVENT_NAME 白名单（不含逗号），CSV 还原保序列表
 		List<String> stepList = List.of(steps.split(","));
-		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-		// 按租户时区切日：窗口从首日当地 0 点开始（原为滚动 days×24h）
-		OffsetDateTime from = TrackDayWindow.of(ZoneId.of(zoneId), now.toInstant(), days).fromOffset();
-
-		// ev CTE：窗口内 steps 事件全集（app_key + tenantFrag + received_at 窗 + event_name IN + identity LEFT JOIN）；
-		// 定序键 = (received_at, id) 接收时序（审计 67），不认客户端 ts，见类 javadoc
-		StringBuilder sql = new StringBuilder(
-			"WITH ev AS (SELECT coalesce(m.user_id::text, e.distinct_id) AS actor, e.event_name, e.received_at, e.id"
-				+ " FROM track_event e" + IDENTITY_JOIN
-				+ " WHERE e.app_key = ? AND e.received_at >= ? AND e.received_at <= ?");
-		List<Object> args = new ArrayList<>(List.of(appKey, from, now));
-		sql.append(tenantFrag("e", tenant, args));
-		sql.append(" AND e.event_name IN (").append("?, ".repeat(stepList.size() - 1)).append("?))");
-		args.addAll(stepList);
-
-		// s1 = 各 actor 首次触达 step1 的 (received_at, id)（同刻以 id 最小者为首触达）
-		sql.append(", s1 AS (SELECT actor, min(received_at) AS t1,"
-			+ " (array_agg(id ORDER BY received_at ASC, id ASC))[1] AS i1"
-			+ " FROM ev WHERE event_name = ? GROUP BY actor)");
-		args.add(stepList.get(0));
-		// sK = 在 sK-1 触达后窗口小时内首次触达 stepK 的 actor（有序非紧邻；（received_at,id) 字典序 ≥ 前步，窗口外/乱序不进层）
-		for (int k = 2; k <= stepList.size(); k++) {
-			sql.append(", s").append(k).append(" AS (SELECT ev.actor, min(ev.received_at) AS t").append(k)
-				.append(", (array_agg(ev.id ORDER BY ev.received_at ASC, ev.id ASC))[1] AS i").append(k)
-				.append(" FROM ev JOIN s").append(k - 1).append(" ON ev.actor = s").append(k - 1).append(".actor")
-				.append(" WHERE ev.event_name = ?")
-				.append(" AND ev.received_at >= s").append(k - 1).append(".t").append(k - 1)
-				.append(" AND ev.received_at <= s").append(k - 1).append(".t").append(k - 1)
-				.append(" + make_interval(hours => ?)")
-				.append(" AND (ev.received_at > s").append(k - 1).append(".t").append(k - 1)
-				.append(" OR ev.id >= s").append(k - 1).append(".i").append(k - 1).append(")")
-				.append(" GROUP BY ev.actor)");
-			args.add(stepList.get(k - 1));
-			args.add((int) windowHours);
-		}
+		List<Object> args = new ArrayList<>();
+		StringBuilder sql = sequence(appKey, stepList, days, windowHours, tenant, zoneId, false, args);
 		// 最终逐层计数（标量子查询单行返回；count(sK) 即第 K 步转化人数）
 		sql.append(" SELECT ");
 		for (int k = 1; k <= stepList.size(); k++) {
@@ -141,6 +109,96 @@ public class TrackFunnelService {
 		result.put("windowHours", windowHours);
 		result.put("actor", ACTOR_MODE_MERGED);
 		return result;
+	}
+
+	/** 第 k 步流失 = 到达 k-1 但未到达 k。首步没有上游人群。 */
+	public Map<String, Object> users(String appKey, String steps, int days, long windowHours,
+									 int stepIndex, String outcome, int limit) {
+		appKey = normalizeAppKey(appKey);
+		List<String> events = parseSteps(steps);
+		assertDays(days);
+		assertWindow(windowHours);
+		if (stepIndex < 0 || stepIndex >= events.size()) {
+			throw new ServiceException("步骤序号超出范围。请从漏斗中选择一步");
+		}
+		boolean dropped = "dropped".equals(outcome);
+		if (!dropped && !"converted".equals(outcome)) {
+			throw new ServiceException("请选择已转化或已流失的人群");
+		}
+		String tenant = currentTenant();
+		assertAppVisible(appKey, tenant);
+		limit = Math.clamp(limit, 1, 100);
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put("stepIndex", stepIndex);
+		result.put("stepEvent", events.get(stepIndex));
+		result.put("outcome", outcome);
+		if (dropped && stepIndex == 0) {
+			return TrackUserSample.page(result, limit, List.of());
+		}
+
+		List<Object> args = new ArrayList<>();
+		int target = stepIndex + 1;
+		int reached = dropped ? target - 1 : target;
+		StringBuilder sql = sequence(appKey, events.subList(0, target), days, windowHours, tenant,
+			timezones.zoneFor(tenant).getId(), true, args);
+		// 层号只由校验后的索引生成。先取有限个主体，再按事件复合主键取设备、会话。
+		sql.append(", sample AS (SELECT a.actor, a.t").append(reached).append(" AS at_time, a.i")
+			.append(reached).append(" AS event_id, count(*) OVER () AS total FROM s").append(reached).append(" a");
+		if (dropped) {
+			sql.append(" WHERE NOT EXISTS (SELECT 1 FROM s").append(target).append(" b WHERE b.actor = a.actor)");
+		}
+		sql.append("""
+			 ORDER BY at_time DESC, event_id DESC LIMIT ?)
+			 SELECT s.total, e.distinct_id AS "distinctId", e.user_id::text AS "userId",
+			        floor(extract(epoch FROM e.received_at) * 1000)::bigint AS "lastEventTime",
+			        e.session_id AS "lastSessionId", ?::int AS "reachedStep"
+			 FROM sample s JOIN ev e ON e.id = s.event_id AND e.received_at = s.at_time AND e.actor = s.actor
+			 ORDER BY s.at_time DESC, s.event_id DESC
+			""");
+		args.add(limit);
+		args.add(reached - 1);
+		return TrackUserSample.page(result, limit, jdbc.queryForList(sql.toString(), args.toArray()));
+	}
+
+	private StringBuilder sequence(String appKey, List<String> stepList, int days, long windowHours,
+								   String tenant, String zoneId, boolean sample, List<Object> args) {
+		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+		// 按租户时区切日：窗口从首日当地 0 点开始（原为滚动 days×24h）
+		OffsetDateTime from = TrackDayWindow.of(ZoneId.of(zoneId), now.toInstant(), days).fromOffset();
+
+		// ev CTE：窗口内 steps 事件全集（app_key + tenantFrag + received_at 窗 + event_name IN + identity LEFT JOIN）；
+		// 定序键 = (received_at, id) 接收时序（审计 67），不认客户端 ts，见类 javadoc
+		StringBuilder sql = new StringBuilder(
+			"WITH ev AS (SELECT coalesce(m.user_id::text, e.distinct_id) AS actor, e.event_name, e.received_at, e.id"
+				+ (sample ? ", e.distinct_id, m.user_id, e.session_id" : "")
+				+ " FROM track_event e" + IDENTITY_JOIN
+				+ " WHERE e.app_key = ? AND e.received_at >= ? AND e.received_at <= ?");
+		args.addAll(List.of(appKey, from, now));
+		sql.append(tenantFrag("e", tenant, args));
+		sql.append(" AND e.event_name IN (").append("?, ".repeat(stepList.size() - 1)).append("?))");
+		args.addAll(stepList);
+
+		// s1 = 各 actor 首次触达 step1 的 (received_at, id)（同刻以 id 最小者为首触达）
+		sql.append(", s1 AS (SELECT actor, min(received_at) AS t1,"
+			+ " (array_agg(id ORDER BY received_at ASC, id ASC))[1] AS i1"
+			+ " FROM ev WHERE event_name = ? GROUP BY actor)");
+		args.add(stepList.get(0));
+		// sK = 在 sK-1 触达后窗口小时内首次触达 stepK 的 actor（有序非紧邻；（received_at,id) 字典序 ≥ 前步，窗口外/乱序不进层）
+		for (int k = 2; k <= stepList.size(); k++) {
+			sql.append(", s").append(k).append(" AS (SELECT ev.actor, min(ev.received_at) AS t").append(k)
+				.append(", (array_agg(ev.id ORDER BY ev.received_at ASC, ev.id ASC))[1] AS i").append(k)
+				.append(" FROM ev JOIN s").append(k - 1).append(" ON ev.actor = s").append(k - 1).append(".actor")
+				.append(" WHERE ev.event_name = ?")
+				.append(" AND ev.received_at >= s").append(k - 1).append(".t").append(k - 1)
+				.append(" AND ev.received_at <= s").append(k - 1).append(".t").append(k - 1)
+				.append(" + make_interval(hours => ?)")
+				.append(" AND (ev.received_at > s").append(k - 1).append(".t").append(k - 1)
+				.append(" OR ev.id >= s").append(k - 1).append(".i").append(k - 1).append(")")
+				.append(" GROUP BY ev.actor)");
+			args.add(stepList.get(k - 1));
+			args.add((int) windowHours);
+		}
+		return sql;
 	}
 
 	// ==================== 内部工具 ====================
@@ -223,7 +281,7 @@ public class TrackFunnelService {
 		}
 	}
 
-	private String assertAppKey(String appKey) {
+	private String normalizeAppKey(String appKey) {
 		if (appKey == null || appKey.isBlank()) {
 			throw new ServiceException("请先选择应用。漏斗是按应用分开的");
 		}
@@ -233,6 +291,11 @@ public class TrackFunnelService {
 		}
 		// 原始 SQL 不看租户：完全没有这个应用才说明「不存在」。
 		// 别的租户有同名应用时仍返回标识，再由本租户校验说明无权访问。
+		return key;
+	}
+
+	private String assertAppKey(String appKey) {
+		String key = normalizeAppKey(appKey);
 		Long found = jdbc.queryForObject(
 			"SELECT count(*) FROM track_app WHERE app_key = ? AND is_deleted = 0", Long.class, key);
 		if (found == null || found == 0) {

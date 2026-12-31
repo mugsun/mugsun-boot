@@ -22,11 +22,14 @@ import com.mugsun.boot.system.excel.SysUserExportExcel;
 import com.mugsun.boot.system.mapper.SysUserMapper;
 import com.mugsun.boot.system.mapper.SysUserRoleMapper;
 import com.mugsun.boot.system.service.UserSelectOptions;
+import com.mugsun.boot.system.service.EffectivePermissionService;
+import com.mugsun.boot.system.payload.EffectivePermissions;
 import com.mugsun.boot.system.payload.StatusParam;
 import com.mugsun.boot.system.payload.UserGrantParam;
 import com.mugsun.boot.system.payload.UserImportResult;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.api.R;
+import com.mugsun.core.tool.exception.ServiceException;
 import com.mugsun.core.excel.ExcelUtil;
 import com.mugsun.core.web.jackson.MugsunView;
 import com.mugsun.core.web.jackson.Views;
@@ -77,6 +80,12 @@ public class SysUserController {
 	private final com.mugsun.boot.system.service.UserDataScopeGuard dataScopeGuard;
 	private BlindIndexService blindIndexService;
 	private com.mugsun.boot.system.service.LocalPermissionLookupPort permissionCache;
+	private EffectivePermissionService effectivePermissionService;
+
+	@org.springframework.beans.factory.annotation.Autowired
+	void setEffectivePermissionService(EffectivePermissionService effectivePermissionService) {
+		this.effectivePermissionService = effectivePermissionService;
+	}
 
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	void setBlindIndexService(BlindIndexService blindIndexService) {
@@ -301,6 +310,24 @@ public class SysUserController {
 			.stream().map(SysUserRole::getRoleId).toList());
 		enrichOrg(List.of(user));
 		return R.data(user);
+	}
+
+	/** 与 detail 一样用 QueryWrapper 注入操作者的数据范围。查看全部时须先选定租户。 */
+	@GetMapping("/{userId}/effective-permissions")
+	@SaCheckPermission("sys:user:list")
+	@DataScope
+	@ReadOnly
+	public R<EffectivePermissions> effectivePermissions(@PathVariable Long userId) {
+		String tenant = TenantContext.current();
+		if (tenant == null || tenant.isBlank()) {
+			throw new ServiceException("当前会话缺少租户上下文，请重新登录");
+		}
+		SysUser user = userId == null ? null : userMapper.selectOneByQuery(QueryWrapper.create()
+			.select("id", "tenant_id", "username", "nickname", "dept_id").eq("id", userId).eq("tenant_id", tenant));
+		if (user == null || !tenant.equals(user.getTenantId())) {
+			throw new ServiceException("用户不存在，或属于其他租户，请刷新列表后重试");
+		}
+		return R.data(effectivePermissionService.resolve(user));
 	}
 
 	/** 部门/岗位归属校验：存在且属当前租户（防挂到他租户组织越权取数） */

@@ -17,6 +17,15 @@ public interface WorkbenchLogPort {
 	 */
 	List<Map<String, Object>> activity7d(String tenantId);
 
+	/** 按窗口查询连续自然日，旧版端口仍可提供默认周趋势。 */
+	default List<Map<String, Object>> activity(String tenantId, int days) {
+		return days == 7 ? activity7d(tenantId) : List.of();
+	}
+
+	static int normalizeDays(int days) {
+		return days == 14 || days == 30 ? days : 7;
+	}
+
 	/**
 	 * 当前登录用户的上次成功登录记录（按 id 倒序取最新 2 条：&ge;2 条取第 2 条，否则取第 1 条；无记录返回 null）。
 	 * 包含 {@code loginTime}（{@code yyyy-MM-dd HH:mm:ss}）、{@code ip}、{@code loginLocation}、{@code browser}、{@code os}。

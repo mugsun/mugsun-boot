@@ -167,7 +167,11 @@ public class AiChannelBizService {
 	}
 
 	public Map<String, Object> debug(Long id) {
-		return send(id, "debug ping", Map.of());
+		moduleService.requireEnabled();
+		AiChannelBind bind = require(id);
+		long started = System.nanoTime();
+		Map<String, Object> data = send(bind, "debug ping", Map.of(), true);
+		return AiConnectivity.complete(data, started, bind.getChannelCode(), id.toString());
 	}
 
 	/**
@@ -177,8 +181,10 @@ public class AiChannelBizService {
 	 */
 	public Map<String, Object> send(Long id, String content, Map<String, Object> vars) {
 		moduleService.requireEnabled();
-		AiChannelBind bind = require(id);
-		String text = content == null ? "" : content;
+		return send(require(id), content == null ? "" : content, vars, false);
+	}
+
+	private Map<String, Object> send(AiChannelBind bind, String text, Map<String, Object> vars, boolean debug) {
 		if (bind.getStatus() != null && bind.getStatus() == 0) {
 			return result(false, I18n.translate("这个渠道已停用，没有发送。请先启用"), bind, text);
 		}
@@ -195,7 +201,11 @@ public class AiChannelBizService {
 		}
 		try {
 			url = outbound.guard(url);
-		} catch (ServiceException e) {
+		} catch (RuntimeException e) {
+			// 调试时地址解析异常也只给出本地提示。保留工作流发送原有异常语义。
+			if (!debug && !(e instanceof ServiceException)) {
+				throw e;
+			}
 			return result(false, I18n.translate("Webhook 地址不允许访问内网或元数据地址。请换成公网地址，或让管理员加入出站白名单"),
 				bind, text);
 		}
@@ -224,7 +234,7 @@ public class AiChannelBizService {
 		}
 		return platform == null
 			? webhookResult(bind, text, reply)
-			: robotResult(bind, text, platform, url, reply);
+			: robotResult(bind, text, platform, url, reply, debug);
 	}
 
 	/** 发给对方的消息体：企微、钉钉是 msgtype + text.content，飞书是 msg_type + content.text，Webhook 沿用自己的三个字段。 */
@@ -248,12 +258,13 @@ public class AiChannelBizService {
 	}
 
 	/** platform 是已经按语言翻好的平台名 */
-	private static Map<String, Object> robotResult(AiChannelBind bind, String text, String platform, String url, Reply reply) {
+	private static Map<String, Object> robotResult(AiChannelBind bind, String text, String platform, String url, Reply reply, boolean debug) {
 		int status = reply.status();
 		boolean accepted = status >= 200 && status < 300;
 		Verdict verdict = readVerdict(bind.getChannelCode(), reply.body());
 		if (verdict.code() != null && verdict.code() != 0) {
-			String said = scrub(verdict.message(), url);
+			// 调试回包只允许平台名和数字错误码，避免上游原话携带任意凭据。
+			String said = debug ? "" : scrub(verdict.message(), url);
 			String refused = said.isEmpty()
 				? I18n.get("{0}没有收下这条消息（错误码 {1}）", platform, verdict.code())
 				: I18n.get("{0}没有收下这条消息：{1}（错误码 {2}）", platform, said, verdict.code());

@@ -90,6 +90,28 @@ class LocalWorkbenchLogPortTest {
 	}
 
 	@Test
+	void windowStartAndZeroFillFollowRequestedNaturalDays() {
+		LocalDate today = LocalDate.of(2026, 1, 4);
+		try (MockedStatic<DbDialects> dialects = mockStatic(DbDialects.class);
+			 MockedStatic<Db> db = mockStatic(Db.class)) {
+			dialects.when(DbDialects::current).thenReturn(SqlDialect.POSTGRES);
+			for (int days : List.of(14, 30, 7)) {
+				LocalDate start = today.minusDays(days - 1L);
+				Row row = new Row();
+				row.set("d", start);
+				row.set("c", 8L);
+				db.when(() -> Db.selectListBySql(anyString(), org.mockito.ArgumentMatchers.eq("t1"),
+					org.mockito.ArgumentMatchers.eq(start.atStartOfDay()))).thenReturn(List.of(row));
+				var rows = port.activity("t1", days == 7 ? -1 : days, today);
+				assertThat(rows).hasSize(days);
+				assertThat(rows.getFirst()).containsEntry("date", start.toString())
+					.containsEntry("loginCount", 8L).containsEntry("operCount", 8L);
+				assertThat(rows.getLast()).containsEntry("date", today.toString()).containsEntry("operCount", 0L);
+			}
+		}
+	}
+
+	@Test
 	void activity7dGracefullyDegradesWhenOneLogTableThrows() {
 		LocalDate today = LocalDate.of(2026, 12, 27);
 		Row operRow = new Row();

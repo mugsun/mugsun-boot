@@ -226,8 +226,10 @@ class TrackFunnelServiceTest {
 		service.funnel("ak_demo", "$pageview,checkout", 7, 24L);
 
 		ArgumentCaptor<String> sqlCap = ArgumentCaptor.forClass(String.class);
-		verify(jdbc).queryForList(sqlCap.capture(), any(Object[].class));
-		assertThat(sqlCap.getValue()).doesNotContain("tenant_id");
+		var args = ArgumentCaptor.forClass(Object[].class);
+		verify(jdbc).queryForList(sqlCap.capture(), args.capture());
+		assertThat(sqlCap.getValue()).contains("m.tenant_id = e.tenant_id").doesNotContain("AND e.tenant_id = ?");
+		assertThat(args.getValue()).hasSize(8).doesNotContain("100001", TenantContext.ALL, TenantContext.IGNORE);
 	}
 
 	@Test

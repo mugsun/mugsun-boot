@@ -28,8 +28,10 @@ import com.mybatisflex.core.query.QueryWrapper;
 import com.mybatisflex.core.row.Db;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.bind.WebDataBinder;
 import org.springframework.web.bind.annotation.*;
 
+import java.beans.PropertyEditorSupport;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,7 +39,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 首页工作台：概览统计 + 图表数据聚合（经 {@link SystemAnalyticsPort}）+ 近 7 日趋势与个人动态（经 {@link WorkbenchLogPort}）+
+ * 首页工作台：概览统计 + 图表数据聚合（经 {@link SystemAnalyticsPort}）+ 活跃趋势与个人动态（经 {@link WorkbenchLogPort}）+
  * 待办（经 {@link AppTodoReader}）+ 未读通知（经 {@link NoticeReadService}）+ 每用户快捷入口持久化，零跨库 SQL，支持独立物理分库。
  */
 @RestController
@@ -49,7 +51,6 @@ public class WorkbenchController {
 	private static final String NOTICE_MANAGE = "sys:notice:manage";
 	private static final int DEPT_USER_TOP_LIMIT = 8;
 	private static final int RECENT_OPS_LIMIT = 6;
-	private static final int ACTIVITY_DAYS = 7;
 	private static final Logger log = LoggerFactory.getLogger(WorkbenchController.class);
 
 	private final SysWorkbenchShortcutMapper shortcutMapper;
@@ -75,18 +76,40 @@ public class WorkbenchController {
 		this.tenantValidator = tenantValidator;
 	}
 
-	/** 概览：统计卡计数 + 图表聚合数据 + 近 7 日活跃趋势 + 个人登录/操作动态（按当前租户隔离；超管「查看全部」视图才给全平台口径） */
-	@GetMapping("/overview")
+	/** 保留既有无参 Java 调用。 */
 	@ReadOnly
 	public R<Map<String, Object>> overview() {
+		return overview(7);
+	}
+
+	/** 非数字和溢出值也按默认窗口处理，避免在 MVC 参数转换阶段返回 400。 */
+	@InitBinder("days")
+	void bindDays(WebDataBinder binder) {
+		binder.registerCustomEditor(int.class, new PropertyEditorSupport() {
+			@Override
+			public void setAsText(String text) {
+				try {
+					setValue(Integer.parseInt(text.trim()));
+				} catch (NumberFormatException ignored) {
+					setValue(7);
+				}
+			}
+		});
+	}
+
+	/** 概览按当前租户隔离，超管「查看全部」视图才给全平台口径。 */
+	@GetMapping("/overview")
+	@ReadOnly
+	public R<Map<String, Object>> overview(@RequestParam(defaultValue = "7") int days) {
+		days = WorkbenchLogPort.normalizeDays(days);
 		boolean isSuperAdmin = com.mugsun.boot.tenant.TenantContext.isPlatformSuperAdmin();
 		String tenant = com.mugsun.boot.tenant.TenantContext.current();
 		if (tenant == null && !isSuperAdmin) {
 			throw new ServiceException("当前会话缺少租户上下文，请重新登录");
 		}
 		OverviewCounts counts = analyticsPort.overviewCounts(tenant);
-		List<Map<String, Object>> activity7d = safeActivity7d(tenant);
-		Map<String, Object> todayBucket = activity7d.get(activity7d.size() - 1);
+		List<Map<String, Object>> activity = safeActivity(tenant, days);
+		Map<String, Object> todayBucket = activity.getLast();
 
 		UserProfile currentProfile = safeCurrentProfile();
 		String effectiveTenantId = tenant != null ? tenant
@@ -97,8 +120,13 @@ public class WorkbenchController {
 		data.put("userCount", counts.userCount());
 		data.put("deptCount", counts.deptCount());
 		data.put("roleCount", counts.roleCount());
-		data.put("todoCount", todoCount());
-		data.put("noticeUnread", noticeUnread());
+		long pending = todoCount();
+		long unread = noticeUnread();
+		data.put("todoCount", pending);
+		data.put("pendingTodoCount", pending);
+		data.put("noticeUnread", unread);
+		data.put("unreadNoticeCount", unread);
+		data.put("activityDays", days);
 		data.put("todayLoginCount", toLong(todayBucket.get("loginCount")));
 		data.put("todayOperCount", toLong(todayBucket.get("operCount")));
 		data.put("currentTenantId", effectiveTenantId);
@@ -112,7 +140,7 @@ public class WorkbenchController {
 			charts.put("tenantUser", analyticsPort.queryDataset("tenant_user", null, Map.of("labelTenant", "true")));
 		}
 		charts.put("deptUser", safeDeptUser(tenant));
-		charts.put("activity7d", activity7d);
+		charts.put("activity7d", activity);
 		data.put("charts", charts);
 		data.put("myLastLogin", safeMyLastLogin(currentProfile));
 		data.put("myRecentOps", safeMyRecentOps(tenant));
@@ -186,7 +214,7 @@ public class WorkbenchController {
 	/** 我的待办数：委托 AppTodoReader（微服务版跨服务调审批流服务；未部署时优雅降级为 0） */
 	private long todoCount() {
 		try {
-			return appTodoReader.listOf(StpUtil.getLoginIdAsLong()).size();
+			return appTodoReader.countOf(StpUtil.getLoginIdAsLong());
 		} catch (RuntimeException e) {
 			log.warn("工作台查询待办数失败（已降级为 0）：{}", e.getMessage());
 			return 0L;
@@ -199,17 +227,18 @@ public class WorkbenchController {
 		return noticeReadService.unreadCount(viewer);
 	}
 
-	/** 近 7 天登录与操作活跃趋势（异常或空结果降级为 7 个零值自然日，确保前端曲线与今日统计不断裂） */
-	private List<Map<String, Object>> safeActivity7d(String tenant) {
+	/** 日趋势不可用时按原窗口补零，确保今日统计不会取到其他日期。 */
+	private List<Map<String, Object>> safeActivity(String tenant, int days) {
 		try {
-			List<Map<String, Object>> rows = workbenchLogPort.activity7d(tenant);
-			if (rows != null && !rows.isEmpty()) {
+			List<Map<String, Object>> rows = days == 7
+				? workbenchLogPort.activity7d(tenant) : workbenchLogPort.activity(tenant, days);
+			if (rows != null && rows.size() == days) {
 				return rows;
 			}
 		} catch (RuntimeException e) {
-			log.warn("工作台查询近 7 日活跃趋势失败（已降级为全零）：{}", e.getMessage());
+			log.warn("工作台查询近 {} 日活跃趋势失败（已降级为全零）：{}", days, e.getMessage());
 		}
-		return zeroActivity7d(LocalDate.now());
+		return zeroActivity(LocalDate.now(), days);
 	}
 
 	/** 部门人员分布 Top 8（复用 SystemAnalyticsPort.dept_user，异常优雅降级为空列表） */
@@ -277,10 +306,10 @@ public class WorkbenchController {
 		}
 	}
 
-	private static List<Map<String, Object>> zeroActivity7d(LocalDate today) {
-		LocalDate start = today.minusDays(ACTIVITY_DAYS - 1L);
-		List<Map<String, Object>> list = new ArrayList<>(ACTIVITY_DAYS);
-		for (int i = 0; i < ACTIVITY_DAYS; i++) {
+	private static List<Map<String, Object>> zeroActivity(LocalDate today, int days) {
+		LocalDate start = today.minusDays(days - 1L);
+		List<Map<String, Object>> list = new ArrayList<>(days);
+		for (int i = 0; i < days; i++) {
 			Map<String, Object> item = new LinkedHashMap<>();
 			item.put("date", start.plusDays(i).toString());
 			item.put("loginCount", 0L);

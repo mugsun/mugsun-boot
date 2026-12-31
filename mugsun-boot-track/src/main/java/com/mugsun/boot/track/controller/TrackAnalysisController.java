@@ -198,17 +198,34 @@ public class TrackAnalysisController {
 		return R.data(funnelService.funnel(appKey, steps, days, windowHours));
 	}
 
+	@GetMapping("/funnel/users")
+	@SaCheckPermission(TrackConstants.PERM_FUNNEL_LIST)
+	public R<Map<String, Object>> funnelUsers(@RequestParam String appKey, @RequestParam String steps,
+			@RequestParam(defaultValue = "7") int days, @RequestParam(defaultValue = "24") long windowHours,
+			@RequestParam(defaultValue = "0") int stepIndex, @RequestParam(defaultValue = "converted") String outcome,
+			@RequestParam(defaultValue = "50") int limit) {
+		return R.data(funnelService.users(appKey, steps, days, windowHours, stepIndex, outcome, limit));
+	}
+
 	/**
 	 * 留存分析（G103，§20.1 新客留存口径）：{rows:[{cohortDate("yyyy-MM-dd"), cohortSize,
 	 * retained:{offset数字字符串: 人数}}...按 cohortDate 升序], days}。
-	 * cohort = 窗口内新客（首活跃日 ∈ [todayUtc-(days-1), todayUtc] 且 > 回看窗首日，30 天回看截断排除）；
-	 * 活跃 = 当天任意事件；日切 UTC 墙钟；days 默认 7 上限 30。
+	 * cohort = 窗口内新客（首活跃日 ∈ [todayLocal-(days-1), todayLocal] 且 > 回看窗首日，30 天回看截断排除）；
+	 * 活跃 = 当天任意事件；按租户时区切日；days 默认 7 上限 30。
 	 */
 	@GetMapping("/retention")
 	@SaCheckPermission(TrackConstants.PERM_RETENTION_LIST)
 	public R<Map<String, Object>> retention(@RequestParam(required = false) String appKey,
 											@RequestParam(required = false) Integer days) {
 		return R.data(retentionService.retention(appKey, days));
+	}
+
+	@GetMapping("/retention/users")
+	@SaCheckPermission(TrackConstants.PERM_RETENTION_LIST)
+	public R<Map<String, Object>> retentionUsers(@RequestParam String appKey, @RequestParam(defaultValue = "7") int days,
+			@RequestParam String cohortDate, @RequestParam(defaultValue = "1") int dayOffset,
+			@RequestParam(defaultValue = "retained") String outcome, @RequestParam(defaultValue = "50") int limit) {
+		return R.data(retentionService.users(appKey, days, cohortDate, dayOffset, outcome, limit));
 	}
 
 	/**

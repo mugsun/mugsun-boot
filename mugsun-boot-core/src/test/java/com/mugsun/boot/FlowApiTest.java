@@ -82,6 +82,17 @@ class FlowApiTest extends AbstractIntegrationTest {
 		assertThat(matched).as("发起后应出现在我的待办").isNotNull();
 		taskId = matched.path("taskId").asLong();
 		assertThat(taskId).isPositive();
+
+		JsonNode single = readBody(get("/system/flow/task-buttons?taskId=" + taskId, adminToken));
+		JsonNode batch = readBody(post("/system/flow/task/batch-actions",
+			Map.of("taskIds", java.util.List.of(taskId, taskId, -1L)), adminToken));
+		assertThat(batch.path("code").asInt()).isEqualTo(200);
+		assertThat(batch.path("data").size()).isEqualTo(1);
+		assertThat(single.path("data").size()).isPositive();
+		assertThat(batch.path("data").path(String.valueOf(taskId))).isEqualTo(single.path("data"));
+		JsonNode overview = readBody(get("/system/workbench/overview", adminToken)).path("data");
+		assertThat(overview.path("pendingTodoCount").asLong()).isPositive();
+		assertThat(overview.path("activityDays").asInt()).isEqualTo(7);
 	}
 
 	@Test
@@ -90,6 +101,14 @@ class FlowApiTest extends AbstractIntegrationTest {
 		JsonNode handle = readBody(post("/system/flow/task/handle/" + taskId,
 			Map.of("message", "集成测试通过"), adminToken));
 		assertThat(handle.path("code").asInt()).as("办理：" + handle.path("msg").asText()).isEqualTo(200);
+
+		JsonNode done = readBody(post("/system/flow/task/batch-actions",
+			Map.of("taskIds", java.util.List.of(taskId)), adminToken));
+		assertThat(done.path("code").asInt()).isEqualTo(200);
+		assertThat(done.path("data").isEmpty()).isTrue();
+		JsonNode single = readBody(get("/system/flow/task-buttons?taskId=" + taskId, adminToken));
+		assertThat(single.path("code").asInt()).isEqualTo(200);
+		assertThat(single.path("data").isEmpty()).isTrue();
 
 		JsonNode history = readBody(get("/system/flow/history?instanceId=" + instanceId, adminToken));
 		assertThat(history.path("code").asInt()).isEqualTo(200);

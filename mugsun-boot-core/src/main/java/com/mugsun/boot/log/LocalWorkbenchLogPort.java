@@ -33,7 +33,6 @@ public class LocalWorkbenchLogPort implements WorkbenchLogPort {
 
 	private static final Logger log = LoggerFactory.getLogger(LocalWorkbenchLogPort.class);
 	private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-	private static final int ACTIVITY_DAYS = 7;
 	private static final int LOGIN_SUCCESS_STATUS = 1;
 	private static final int MAX_RECENT_OPS_LIMIT = 50;
 
@@ -47,12 +46,22 @@ public class LocalWorkbenchLogPort implements WorkbenchLogPort {
 
 	@Override
 	public List<Map<String, Object>> activity7d(String tenantId) {
-		return activity7d(tenantId, LocalDate.now());
+		return activity(tenantId, 7);
 	}
 
 	List<Map<String, Object>> activity7d(String tenantId, LocalDate today) {
+		return activity(tenantId, 7, today);
+	}
+
+	@Override
+	public List<Map<String, Object>> activity(String tenantId, int days) {
+		return activity(tenantId, days, LocalDate.now());
+	}
+
+	List<Map<String, Object>> activity(String tenantId, int requestedDays, LocalDate today) {
+		int days = WorkbenchLogPort.normalizeDays(requestedDays);
 		String scopedTenant = normalizeTenant(tenantId);
-		LocalDate startDay = today.minusDays(ACTIVITY_DAYS - 1L);
+		LocalDate startDay = today.minusDays(days - 1L);
 		LocalDateTime since = startDay.atStartOfDay();
 		SqlDialect dialect = DbDialects.current();
 		List<Row> loginRows = queryDailyCounts(
@@ -61,7 +70,7 @@ public class LocalWorkbenchLogPort implements WorkbenchLogPort {
 		List<Row> operRows = queryDailyCounts(
 			operActivitySql(dialect, BizTables.of("sys_oper_log"), scopedTenant != null),
 			scopedTenant, since, "sys_oper_log");
-		return mergeActivity7d(today, loginRows, operRows);
+		return mergeActivity(today, days, loginRows, operRows);
 	}
 
 	@Override
@@ -150,11 +159,15 @@ public class LocalWorkbenchLogPort implements WorkbenchLogPort {
 	}
 
 	static List<Map<String, Object>> mergeActivity7d(LocalDate today, List<Row> loginRows, List<Row> operRows) {
+		return mergeActivity(today, 7, loginRows, operRows);
+	}
+
+	private static List<Map<String, Object>> mergeActivity(LocalDate today, int days, List<Row> loginRows, List<Row> operRows) {
 		Map<String, Long> loginCounts = toDayCountMap(loginRows);
 		Map<String, Long> operCounts = toDayCountMap(operRows);
-		LocalDate startDay = today.minusDays(ACTIVITY_DAYS - 1L);
-		List<Map<String, Object>> result = new ArrayList<>(ACTIVITY_DAYS);
-		for (int i = 0; i < ACTIVITY_DAYS; i++) {
+		LocalDate startDay = today.minusDays(days - 1L);
+		List<Map<String, Object>> result = new ArrayList<>(days);
+		for (int i = 0; i < days; i++) {
 			String day = startDay.plusDays(i).toString();
 			Map<String, Object> item = new LinkedHashMap<>();
 			item.put("date", day);
@@ -171,7 +184,7 @@ public class LocalWorkbenchLogPort implements WorkbenchLogPort {
 				? Db.selectListBySql(sql, since)
 				: Db.selectListBySql(sql, tenantId, since);
 		} catch (RuntimeException e) {
-			log.warn("工作台查询 {} 近 7 日趋势失败（已按 0 降级）：{}", label, e.getMessage());
+			log.warn("工作台查询 {} 活跃趋势失败（已按 0 降级）：{}", label, e.getMessage());
 			return List.of();
 		}
 	}

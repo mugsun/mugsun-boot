@@ -11,6 +11,8 @@ import com.mugsun.boot.security.spi.PermissionLookupPort;
 import com.mugsun.boot.system.spi.FormSchemaSnapshot;
 import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import com.mugsun.boot.system.spi.SystemAnalyticsPort;
+import com.mugsun.boot.system.spi.UserProfile;
+import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
@@ -29,13 +31,17 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * 工作流办理服务：审批动作**一律走 warm-flow 引擎 API**（非裸 SQL），承载权限/状态守卫。
@@ -53,6 +59,14 @@ public class FlowService {
 
 	/** 审批流无分页列表查询硬上限，防止百万实例下无界拉取打爆 JVM 堆 */
 	static final int LIST_HARD_LIMIT = 500;
+	private static final int MAX_ACTION_TASKS = 100;
+	private static final int CREATOR_BATCH_SIZE = 1000;
+	private static final String ACTIVE_TASK = "(t.del_flag = '0' or t.del_flag is null)"
+		+ " and (i.del_flag = '0' or i.del_flag is null)";
+	private static final String ACTIVE_HANDLER = "u.associated = t.id and u.type in ('1','2','3')"
+		+ " and (u.del_flag = '0' or u.del_flag is null)";
+	private static final List<String> TASK_ACTIONS = List.of("pass", "reject", "rejectNode", "transfer",
+		"depute", "addSignature", "reductionSignature", "copy", "terminate");
 
 	/**
 	 * 发起占位的锁名前缀。Redis 里的键是 mugsun.lock.key-prefix 加它，默认 mugsun:flow:start:。
@@ -135,27 +149,59 @@ public class FlowService {
 	 * 微服务版里审批流是单独的服务，别的服务替已经登录的用户来取待办时，带过来的只有用户编号和租户。
 	 */
 	public List<Row> todoOf(long userId) {
+		List<Row> result = new ArrayList<>();
+		todoQueries(userId).forEach(query -> {
+			result.addAll(Db.selectListBySql(
+				"select t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_code as \"nodeCode\", "
+					+ "t.node_name as \"nodeName\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
+					+ "d.flow_name as \"flowName\", t.create_time as \"createTime\" "
+					+ query.sql() + " order by t.id desc" + DbDialects.current().limit(LIST_HARD_LIMIT),
+				query.args().toArray()));
+			result.sort(Comparator.comparing((Row row) -> row.getLong("taskId")).reversed());
+			if (result.size() > LIST_HARD_LIMIT) {
+				result.subList(LIST_HARD_LIMIT, result.size()).clear();
+			}
+		});
+		return result;
+	}
+
+	/** 每个任务只属于一个发起人，批次互斥。同一任务命中多个办理人时 EXISTS 只计一次。 */
+	public long todoCountOf(long userId) {
+		return todoQueries(userId).mapToLong(query ->
+			firstRow("select count(*) as \"n\" " + query.sql(), query.args().toArray()).getLong("n")).sum();
+	}
+
+	private record TodoQuery(String sql, List<Object> args) {
+	}
+
+	private Stream<TodoQuery> todoQueries(long userId) {
 		List<String> flags = userFlags(userId);
-		String in = flags.stream().map(f -> "?").collect(Collectors.joining(","));
-		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
-		if (tc.empty()) {
-			return List.of();
+		// 显式使用大小写敏感比较，避免默认排序规则把旧流程的不同角色码归为同一人。
+		String handler = switch (DbDialects.current()) {
+			case MYSQL -> "cast(u.processed_by as binary)";
+			case SQLSERVER -> "u.processed_by collate Latin1_General_100_BIN2";
+			default -> "u.processed_by";
+		};
+		String sql = "from flow_task t join flow_instance i on i.id = t.instance_id "
+			+ "join flow_definition d on d.id = t.definition_id where " + ACTIVE_TASK
+			+ " and exists (select 1 from flow_user u where " + ACTIVE_HANDLER
+			+ " and " + handler + " in (" + placeholders(flags.size()) + "))";
+		String tenant = TenantContext.current();
+		if (tenant == null || tenant.isBlank()) {
+			return Stream.of(new TodoQuery(sql, new ArrayList<>(flags)));
 		}
-		List<Object> args = new ArrayList<>(flags);
-		args.addAll(tc.params());
-		return Db.selectListBySql(
-			"select t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_code as \"nodeCode\", "
-				+ "t.node_name as \"nodeName\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
-				+ "d.flow_name as \"flowName\", t.create_time as \"createTime\" "
-				+ "from flow_task t "
-				+ "join flow_user u on u.associated = t.id and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null) "
-				+ "join flow_instance i on i.id = t.instance_id "
-				+ "join flow_definition d on d.id = t.definition_id "
-				+ "where (t.del_flag = '0' or t.del_flag is null) and u.processed_by in (" + in + ") "
-				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
-				+ "order by t.id desc"
-				+ DbDialects.current().limit(LIST_HARD_LIMIT),
-			args.toArray());
+		List<Long> creators = orgDirectory.findUserIdsByTenant(tenant).stream().distinct().toList();
+		return IntStream.range(0, Math.ceilDiv(creators.size(), CREATOR_BATCH_SIZE)).mapToObj(batch -> {
+			int start = batch * CREATOR_BATCH_SIZE;
+			List<Long> ids = creators.subList(start, Math.min(start + CREATOR_BATCH_SIZE, creators.size()));
+			List<Object> args = new ArrayList<>(flags);
+			ids.forEach(id -> args.add(id.toString()));
+			return new TodoQuery(sql + " and i.create_by in (" + placeholders(ids.size()) + ")", args);
+		});
+	}
+
+	private static String placeholders(int count) {
+		return String.join(",", java.util.Collections.nCopies(count, "?"));
 	}
 
 	/** 我的抄送：应用层 flow_user type='C'（associated = 实例 id）；实例按发起人租户隔离 */
@@ -541,31 +587,57 @@ public class FlowService {
 
 	/** 通用审批弹窗按钮：当前用户对该任务可用的动作（buttonList 驱动前端按钮显隐） */
 	public List<String> taskButtons(Long taskId) {
-		Task task = FlowEngine.taskService().getById(taskId);
-		if (task == null) {
-			return List.of();
+		return taskId == null ? List.of() : batchActions(List.of(taskId)).getOrDefault(taskId.toString(), List.of());
+	}
+
+	/** 一次查询任务与办理人，目录服务仅核验候选发起人，避免跨库关联。 */
+	public Map<String, List<String>> batchActions(List<Long> taskIds) {
+		if (taskIds == null || taskIds.isEmpty()) {
+			return Map.of();
 		}
-		// 跨租户任务不发放动作（实例按发起人租户隔离）
-		Instance ins = FlowEngine.insService().getById(task.getInstanceId());
-		if (ins == null) {
-			return List.of();
+		// 先限原始条数，避免重复值或空值绕过批量上限。
+		if (taskIds.size() > MAX_ACTION_TASKS) {
+			throw new ServiceException("一次最多查询 100 条待办的可用动作");
+		}
+		List<Long> ids = taskIds.stream().filter(Objects::nonNull).distinct().toList();
+		String tenant = TenantContext.current();
+		if (ids.isEmpty() || (tenant == null && !TenantContext.isPlatformSuperAdmin())) {
+			return Map.of();
+		}
+		Set<String> flags = new HashSet<>(userFlags());
+		List<Row> rows = Db.selectListBySql("select t.id as \"taskId\", i.create_by as \"createBy\", "
+			+ "u.processed_by as \"processedBy\" from flow_task t join flow_instance i on i.id = t.instance_id "
+			+ "join flow_user u on " + ACTIVE_HANDLER + " where " + ACTIVE_TASK
+			+ " and t.id in (" + placeholders(ids.size()) + ")", ids.toArray());
+		Map<Long, Long> candidates = new LinkedHashMap<>();
+		for (Row row : rows) {
+			if (flags.contains(row.getString("processedBy"))) {
+				candidates.put(row.getLong("taskId"), creatorId(row.getString("createBy")));
+			}
+		}
+		Set<Long> creators = candidates.values().stream().filter(Objects::nonNull).collect(Collectors.toSet());
+		Map<Long, UserProfile> profiles = tenant == null || creators.isEmpty()
+			? Map.of() : orgDirectory.findUsersByIds(creators);
+		Map<String, List<String>> result = new LinkedHashMap<>();
+		for (Long id : ids) {
+			Long creator = candidates.get(id);
+			UserProfile profile = creator == null ? null : profiles.get(creator);
+			if (tenant == null ? candidates.containsKey(id) : profile != null && tenant.equals(profile.tenantId())) {
+				result.put(id.toString(), TASK_ACTIONS);
+			}
+		}
+		return result;
+	}
+
+	private static Long creatorId(String value) {
+		if (value == null || !value.matches("[0-9]+")) {
+			return null;
 		}
 		try {
-			assertInstanceTenant(ins);
-		} catch (ServiceException e) {
-			return List.of();
+			return Long.valueOf(value);
+		} catch (NumberFormatException ignored) {
+			return null;
 		}
-		List<String> flags = userFlags();
-		List<String> handlers = Db.selectListBySql(
-			"select u.processed_by as \"v\" from flow_user u "
-				+ "where u.associated = ? and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null)", taskId)
-			.stream().map(r -> r.getString("v")).collect(Collectors.toList());
-		boolean assignee = handlers.stream().anyMatch(flags::contains);
-		if (!assignee) {
-			return List.of();
-		}
-		return List.of("pass", "reject", "rejectNode", "transfer", "depute",
-			"addSignature", "reductionSignature", "copy", "terminate");
 	}
 
 	private Set<String> codeSet(String sql, Object arg) {

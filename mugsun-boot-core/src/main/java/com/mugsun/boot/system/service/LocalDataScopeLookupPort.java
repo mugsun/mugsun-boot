@@ -63,13 +63,28 @@ public class LocalDataScopeLookupPort implements DataScopeLookupPort {
 		if (TenantContext.isPlatformSuperAdmin()
 			&& StpUtil.isLogin()
 			&& String.valueOf(userId).equals(StpUtil.getLoginIdAsString())) {
-			return new UserDataScope(userId, null, Set.of(DataScopeConstants.ALL), List.of(), List.of(), List.of());
+			return allScope(userId);
 		}
 		SysUser user = userMapper.selectOneById(userId);
-		Long deptId = user == null ? null : user.getDeptId();
 		List<Long> roleIds = userRoleMapper.selectListByQuery(QueryWrapper.create().eq("user_id", userId))
 			.stream().map(SysUserRole::getRoleId).toList();
 		List<SysRole> roles = roleIds.isEmpty() ? List.of() : roleMapper.selectListByIds(roleIds);
+		return resolveScopes(userId, user == null ? null : user.getDeptId(), roleIds, roles);
+	}
+
+	/** 透视复用已按目标租户核验过的角色，既不读取操作者身份，也不切换线程权限上下文。 */
+	public UserDataScope resolveTargetScope(SysUser user, boolean platformSuperAdmin, List<SysRole> roles) {
+		if (platformSuperAdmin) {
+			return allScope(user.getId());
+		}
+		return resolveScopes(user.getId(), user.getDeptId(), roles.stream().map(SysRole::getId).toList(), roles);
+	}
+
+	private static UserDataScope allScope(Long userId) {
+		return new UserDataScope(userId, null, Set.of(DataScopeConstants.ALL), List.of(), List.of(), List.of());
+	}
+
+	private UserDataScope resolveScopes(Long userId, Long deptId, List<Long> roleIds, List<SysRole> roles) {
 		Set<Integer> scopes = roles.stream().map(SysRole::getDataScope).filter(Objects::nonNull)
 			.collect(Collectors.toCollection(LinkedHashSet::new));
 		List<String> customSqls = roles.stream()

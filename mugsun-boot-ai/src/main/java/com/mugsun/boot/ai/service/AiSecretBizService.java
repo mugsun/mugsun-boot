@@ -96,6 +96,8 @@ public class AiSecretBizService {
 			mapper.update(db);
 			Map<String, Object> resp = new HashMap<>();
 			resp.put("id", db.getId());
+			resp.put("apiKeyMask", keyMask(db.getSecretPrefix()));
+			resp.put("createdOnce", false);
 			return resp;
 		}
 		String plain = generateSecretKey();
@@ -113,6 +115,8 @@ public class AiSecretBizService {
 		resp.put("secretKey", plain);
 		resp.put("apiKey", plain);
 		resp.put("secretPrefix", body.getSecretPrefix());
+		resp.put("apiKeyMask", keyMask(body.getSecretPrefix()));
+		resp.put("createdOnce", true);
 		resp.put("message", AiConstants.MSG_SECRET_ONCE);
 		return resp;
 	}
@@ -264,10 +268,13 @@ public class AiSecretBizService {
 		return s;
 	}
 
+	private static String keyMask(String prefix) {
+		return prefix == null || prefix.isBlank() ? "***" : prefix + "******";
+	}
+
 	private void mask(AiSecret s) {
 		if (s != null) {
-			String prefix = s.getSecretPrefix();
-			s.setApiKeyMask(prefix == null || prefix.isBlank() ? "***" : prefix + "******");
+			s.setApiKeyMask(keyMask(s.getSecretPrefix()));
 			s.setSecretKey(null);
 		}
 	}

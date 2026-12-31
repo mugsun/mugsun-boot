@@ -2,10 +2,10 @@ package com.mugsun.boot.workbench;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.app.AppTodoReader;
-import com.mugsun.boot.app.dto.AppTodoItemVO;
 import com.mugsun.boot.log.spi.WorkbenchLogPort;
 import com.mugsun.boot.support.TestJson;
 import com.mugsun.boot.system.service.NoticeReadService;
+import com.mugsun.boot.system.service.NoticeViewer;
 import com.mugsun.boot.system.spi.OrgDirectoryPort;
 import com.mugsun.boot.system.spi.OverviewCounts;
 import com.mugsun.boot.system.spi.SystemAnalyticsPort;
@@ -18,6 +18,7 @@ import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -37,6 +38,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * {@link WorkbenchController} 单元测试：校验概览接口后向兼容字段、全部新增字段、租户隔离、
@@ -45,7 +48,7 @@ import static org.mockito.Mockito.when;
 class WorkbenchControllerTest {
 
 	private final SysWorkbenchShortcutMapper shortcutMapper = mock(SysWorkbenchShortcutMapper.class);
-	private final ObjectMapper objectMapper = TestJson.prodObjectMapper();
+	private final ObjectMapper objectMapper = TestJson.prodJsonMapper();
 	private final SystemAnalyticsPort analyticsPort = mock(SystemAnalyticsPort.class);
 	private final AppTodoReader appTodoReader = mock(AppTodoReader.class);
 	private final NoticeReadService noticeReadService = mock(NoticeReadService.class);
@@ -81,9 +84,7 @@ class WorkbenchControllerTest {
 		when(analyticsPort.queryDataset("user_status", null, Map.of())).thenReturn(userStatus);
 		when(analyticsPort.queryDataset("tenant_user", null, Map.of("labelTenant", "true"))).thenReturn(tenantUser);
 		when(analyticsPort.queryDataset("dept_user", null, Map.of("limit", "8"))).thenReturn(deptUser);
-		when(appTodoReader.listOf(1L)).thenReturn(List.of(
-			new AppTodoItemVO(1L, 10L, "请假申请", "请假流程", "审批", "2026-12-27 09:00:00"),
-			new AppTodoItemVO(2L, 11L, "报销申请", "报销流程", "复核", "2026-12-27 10:00:00")));
+		when(appTodoReader.countOf(1L)).thenReturn(2L);
 		when(noticeReadService.unreadCount(any())).thenReturn(5L);
 		when(workbenchLogPort.activity7d(null)).thenReturn(activity);
 		when(orgDirectoryPort.findUserById(1L)).thenReturn(
@@ -111,6 +112,9 @@ class WorkbenchControllerTest {
 				.containsEntry("roleCount", 3L)
 				.containsEntry("todoCount", 2L)
 				.containsEntry("noticeUnread", 5L)
+				.containsEntry("pendingTodoCount", 2L)
+				.containsEntry("unreadNoticeCount", 5L)
+				.containsEntry("activityDays", 7)
 				// 新增字段：直接复用 activity7d 最后一天，零额外查询
 				.containsEntry("todayLoginCount", 4L)
 				.containsEntry("todayOperCount", 19L)
@@ -148,7 +152,7 @@ class WorkbenchControllerTest {
 		when(analyticsPort.overviewCounts("100001")).thenReturn(new OverviewCounts(5L, 2L, 1L));
 		when(analyticsPort.queryDataset("user_status", "100001", Map.of())).thenReturn(List.of());
 		when(analyticsPort.queryDataset("dept_user", "100001", Map.of("limit", "8"))).thenReturn(List.of());
-		when(appTodoReader.listOf(99L)).thenReturn(List.of());
+		when(appTodoReader.countOf(99L)).thenReturn(0L);
 		when(noticeReadService.unreadCount(any())).thenReturn(0L);
 		when(workbenchLogPort.activity7d("100001")).thenReturn(activity);
 		when(orgDirectoryPort.findUserById(99L)).thenReturn(
@@ -207,7 +211,7 @@ class WorkbenchControllerTest {
 		when(analyticsPort.queryDataset("user_status", "100001", Map.of())).thenReturn(List.of());
 		when(analyticsPort.queryDataset("dept_user", "100001", Map.of("limit", "8")))
 			.thenThrow(new RuntimeException("dept query down"));
-		when(appTodoReader.listOf(7L)).thenThrow(new RuntimeException("flow down"));
+		when(appTodoReader.countOf(7L)).thenThrow(new RuntimeException("flow down"));
 		when(noticeReadService.unreadCount(any())).thenReturn(1L);
 		when(workbenchLogPort.activity7d("100001")).thenThrow(new RuntimeException("log down"));
 		when(orgDirectoryPort.findUserById(7L)).thenThrow(new RuntimeException("org down"));
@@ -246,7 +250,7 @@ class WorkbenchControllerTest {
 		when(analyticsPort.overviewCounts("100001")).thenReturn(new OverviewCounts(50L, 10L, 2L));
 		when(analyticsPort.queryDataset("user_status", "100001", Map.of())).thenReturn(List.of());
 		when(analyticsPort.queryDataset("dept_user", "100001", Map.of("limit", "8"))).thenReturn(tenDepts);
-		when(appTodoReader.listOf(1L)).thenReturn(List.of());
+		when(appTodoReader.countOf(1L)).thenReturn(0L);
 		when(noticeReadService.unreadCount(any())).thenReturn(0L);
 		when(workbenchLogPort.activity7d("100001")).thenReturn(sampleActivity7d(LocalDate.of(2026, 12, 27), 0L, 0L));
 		when(orgDirectoryPort.findUserById(1L)).thenReturn(null);
@@ -263,6 +267,56 @@ class WorkbenchControllerTest {
 			List<Map<String, Object>> deptUser = (List<Map<String, Object>>) charts.get("deptUser");
 			assertThat(deptUser).hasSize(8);
 			assertThat(deptUser.get(7)).containsEntry("name", "部门8");
+		}
+	}
+
+	@Test
+	void longWindowsUseExactPersonalCountsAndKeepOldKeys() {
+		when(analyticsPort.overviewCounts("t1")).thenReturn(new OverviewCounts(1L, 1L, 1L));
+		when(appTodoReader.countOf(9L)).thenReturn(701L);
+		when(noticeReadService.unreadCount(new NoticeViewer(9L, false))).thenReturn(87L);
+		List<Map<String, Object>> trend = new ArrayList<>();
+		for (int i = 0; i < 14; i++) {
+			trend.add(Map.of("date", LocalDate.now().minusDays(13 - i).toString(), "operCount", i, "loginCount", i + 1));
+		}
+		when(workbenchLogPort.activity("t1", 14)).thenReturn(trend);
+		when(workbenchLogPort.activity("t1", 30)).thenThrow(new IllegalStateException());
+		try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::getLoginIdAsLong).thenReturn(9L);
+			var data = TenantContext.execute("t1", () -> controller.overview(14).getData());
+			assertThat(data).containsEntry("pendingTodoCount", 701L).containsEntry("todoCount", 701L)
+				.containsEntry("unreadNoticeCount", 87L).containsEntry("noticeUnread", 87L)
+				.containsEntry("activityDays", 14).containsEntry("todayLoginCount", 14L).containsEntry("todayOperCount", 13L);
+			verify(appTodoReader).countOf(9L);
+			verify(appTodoReader, never()).listOf(9L);
+			verify(noticeReadService).unreadCount(new NoticeViewer(9L, false));
+			var fallback = TenantContext.execute("t1", () -> controller.overview(30).getData());
+			assertThat(fallback).containsEntry("activityDays", 30).containsEntry("todayLoginCount", 0L);
+			assertThat(objectMapper.valueToTree(fallback).path("charts").path("activity7d")).hasSize(30);
+			verify(workbenchLogPort).activity("t1", 30);
+		}
+	}
+
+	@Test
+	void mvcAcceptsMissingOrMalformedWindowAndWhitelistsDays() throws Exception {
+		var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		when(analyticsPort.overviewCounts("t1")).thenReturn(new OverviewCounts(1L, 1L, 1L));
+		try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::getLoginIdAsLong).thenReturn(9L);
+			TenantContext.set("t1");
+			for (String raw : List.of("", "abc", "-1", "0", "15", "999999999999", "7", "14", "30")) {
+				var request = get("/system/workbench/overview");
+				if (!raw.isEmpty()) {
+					request.param("days", raw);
+				}
+				var response = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse();
+				JsonNode data = objectMapper.readTree(response.getContentAsByteArray()).path("data");
+				int expected = raw.equals("14") ? 14 : raw.equals("30") ? 30 : 7;
+				assertThat(data.path("activityDays").asInt()).as(raw).isEqualTo(expected);
+				assertThat(data.path("charts").path("activity7d")).hasSize(expected);
+			}
+		} finally {
+			TenantContext.clear();
 		}
 	}
 

@@ -33,6 +33,11 @@ public class AppTodoService implements AppTodoReader {
 		return flowService.todoOf(userId).stream().map(AppTodoService::toItem).toList();
 	}
 
+	@Override
+	public long countOf(long userId) {
+		return flowService.todoCountOf(userId);
+	}
+
 	public AppTodoDetailVO detail(Long taskId) {
 		AppTodoItemVO item = list().stream()
 			.filter(t -> t.taskId() == taskId)

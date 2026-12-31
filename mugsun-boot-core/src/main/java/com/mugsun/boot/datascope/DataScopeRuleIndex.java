@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 
 /**
  * 已启用的数据权限规则快照。查询期只读这份内存，不在拼 SQL 时查库。
@@ -36,22 +38,26 @@ public final class DataScopeRuleIndex {
 		return List.copyOf(hits.values());
 	}
 
+	/** 纯索引构建，保留最严规则的原记录，避免透视重建或修改运行时索引。 */
+	public static <T> Map<String, T> strictest(List<T> enabled, Function<T, String> tableName,
+											 ToIntFunction<T> scopeType) {
+		Map<String, T> result = new LinkedHashMap<>();
+		if (enabled != null) {
+			for (T rule : enabled) {
+				if (rule != null && tableName.apply(rule) != null) {
+					result.merge(tableName.apply(rule).toLowerCase(), rule, (prev, next) ->
+						rank(scopeType.applyAsInt(next)) > rank(scopeType.applyAsInt(prev)) ? next : prev);
+				}
+			}
+		}
+		return result;
+	}
+
 	/** 用当前启用规则重建受控表。同一张表保留更严的范围。 */
 	public static void replace(List<Hit> enabled) {
 		synchronized (LOCK) {
-			Map<String, Hit> next = new LinkedHashMap<>();
-			if (enabled != null) {
-				for (Hit hit : enabled) {
-					if (hit == null || hit.table() == null) {
-						continue;
-					}
-					String table = hit.table().toLowerCase();
-					Hit prev = next.get(table);
-					if (prev == null || rank(hit.scopeType()) > rank(prev.scopeType())) {
-						next.put(table, new Hit(table, hit.deptColumn(), hit.userColumn(), hit.scopeType()));
-					}
-				}
-			}
+			Map<String, Hit> next = strictest(enabled, Hit::table, Hit::scopeType);
+			next.replaceAll((table, hit) -> new Hit(table, hit.deptColumn(), hit.userColumn(), hit.scopeType()));
 			for (String old : Set.copyOf(managed)) {
 				if (!next.containsKey(old) && !"sys_user".equals(old)) {
 					DataScopeTables.unregister(old);

@@ -33,6 +33,21 @@ public class ModuleMenuFilter {
 		this.aiModuleStatus = aiModuleStatus;
 	}
 
+	/** 按钮可沿父链找到页面路径。环和断链没有可信的授权来源。 */
+	public static List<SysMenu> ancestry(SysMenu menu, Map<Long, SysMenu> byId) {
+		List<SysMenu> chain = new ArrayList<>();
+		Set<Long> seen = new HashSet<>();
+		while (menu != null && seen.add(menu.getId())) {
+			chain.add(menu);
+			Long parent = menu.getParentId();
+			if (parent == null || parent == 0L) {
+				return chain;
+			}
+			menu = byId.get(parent);
+		}
+		return List.of();
+	}
+
 	/** 当前不可见的模块路由根（如 {@code /gis}） */
 	public List<String> disabledRoots() {
 		List<String> roots = new ArrayList<>(3);

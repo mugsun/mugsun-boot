@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,7 +44,8 @@ public class TrackRetentionService {
 
 	/** 身份归并 JOIN 片段（actor 精确口径；表别名固定 e/m，与 TrackAnalysisService 同片段） */
 	private static final String IDENTITY_JOIN = " LEFT JOIN track_identity m"
-		+ " ON m.app_key = e.app_key AND m.distinct_id = e.distinct_id AND m.is_deleted = 0";
+		+ " ON m.app_key = e.app_key AND m.distinct_id = e.distinct_id"
+		+ " AND m.tenant_id = e.tenant_id AND m.is_deleted = 0";
 
 	private final JdbcTemplate jdbc;
 	private final ObjectProvider<TrackRetentionService> self;
@@ -74,28 +76,10 @@ public class TrackRetentionService {
 	@Cached(name = "track:ana:retention:", key = "#appKey + ':' + #days + ':' + #tenant + ':' + #zoneId",
 		expire = TrackConstants.ANALYSIS_CACHE_SECONDS, cacheType = CacheType.LOCAL)
 	public Map<String, Object> cachedRetention(String appKey, int days, String tenant, String zoneId) {
-		// 按租户时区切日：活跃日 = received_at 在当地的日期，「今天」从当地 0 点开始
-		ZoneId zone = ZoneId.of(zoneId);
 		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-		LocalDate todayLocal = now.atZoneSameInstant(zone).toLocalDate();
-		LocalDate cohortStart = todayLocal.minusDays(days - 1L);
-		LocalDate lookbackStart = cohortStart.minusDays(TrackConstants.RETENTION_LOOKBACK_DAYS);
-		OffsetDateTime evFrom = lookbackStart.atStartOfDay(zone).toOffsetDateTime();
-
-		StringBuilder sql = new StringBuilder(
-			"WITH ev AS (SELECT DISTINCT coalesce(m.user_id::text, e.distinct_id) AS actor,"
-				+ " (e.received_at AT TIME ZONE ?)::date AS day"
-				+ " FROM track_event e" + IDENTITY_JOIN
-				+ " WHERE e.app_key = ? AND e.received_at >= ? AND e.received_at <= ?");
-		List<Object> args = new ArrayList<>(List.of(zoneId, appKey, evFrom, now));
-		sql.append(tenantFrag("e", tenant, args));
-		sql.append("), first AS (SELECT actor, min(day) AS first_day FROM ev GROUP BY actor)");
-		// cohort：首活跃日 ∈ cohort 窗 且 > 回看窗首日（首日截断无法判定新老，保守排除——宁漏不假新客）
-		sql.append(", cohort AS (SELECT actor, first_day FROM first"
-			+ " WHERE first_day >= ? AND first_day <= ? AND first_day > ?)");
-		args.add(cohortStart);
-		args.add(todayLocal);
-		args.add(lookbackStart);
+		LocalDate todayLocal = now.atZoneSameInstant(ZoneId.of(zoneId)).toLocalDate();
+		List<Object> args = new ArrayList<>();
+		StringBuilder sql = cohorts(appKey, days, tenant, zoneId, now, todayLocal, false, args);
 		sql.append(", cs AS (SELECT first_day, count(*) AS cohort_size FROM cohort GROUP BY first_day)");
 		// retained：cohort  actor 在 [first_day, first_day+days-1] 内的活跃日（D+0 恒存在 = cohort_size）
 		sql.append(", retained AS (SELECT c.first_day, (ev.day - c.first_day) AS day_offset, count(*) AS n"
@@ -141,6 +125,105 @@ public class TrackRetentionService {
 
 	// ==================== 内部工具 ====================
 
+	/** 仅对已进入观察期的日期划分留存/流失。D+0 为首次活跃，未来日期不计流失。 */
+	public Map<String, Object> users(String appKey, int days, String cohortDate, int dayOffset,
+									 String outcome, int limit) {
+		appKey = normalizeAppKey(appKey);
+		if (days < 1 || days > TrackConstants.RETENTION_DAYS_MAX) {
+			throw new ServiceException("留存统计天数请填写 1 到 30 之间的整数");
+		}
+		if (dayOffset < 0 || dayOffset > days) {
+			throw new ServiceException("回访天数不能小于 0 或超过统计天数");
+		}
+		boolean retained = "retained".equals(outcome);
+		if (!retained && !"churned".equals(outcome)) {
+			throw new ServiceException("请选择留存或流失的人群");
+		}
+		LocalDate date;
+		try {
+			date = LocalDate.parse(cohortDate == null ? "" : cohortDate);
+		} catch (DateTimeParseException e) {
+			throw new ServiceException("新客日期请按年、月、日填写，例如 2026-01-01");
+		}
+		if (date.getYear() < 1 || date.getYear() > 9999 || !date.toString().equals(cohortDate)) {
+			throw new ServiceException("新客日期请按年、月、日填写，例如 2026-01-01");
+		}
+		String tenant = currentTenant();
+		assertAppVisible(appKey, tenant);
+		limit = Math.clamp(limit, 1, 100);
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put("cohortDate", date.toString());
+		result.put("dayOffset", dayOffset);
+		result.put("outcome", outcome);
+		ZoneId zone = timezones.zoneFor(tenant);
+		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+		LocalDate today = now.atZoneSameInstant(zone).toLocalDate();
+		if (date.isBefore(today.minusDays(days - 1L)) || date.isAfter(today)) {
+			result.put("cohortSize", 0L);
+			return TrackUserSample.page(result, limit, List.of());
+		}
+
+		List<Object> args = new ArrayList<>();
+		StringBuilder sql = cohorts(appKey, days, tenant, zone.getId(), now, today, true, args);
+		// 先按主体统计，再限制样本量。目标日首条事件（流失则取新客首条）用 id 打破同刻并列。
+		sql.append("""
+			, activity AS (
+			    SELECT c.actor, min(e.received_at) AS first_at,
+			           min(e.received_at) FILTER (WHERE e.day = ?) AS return_at
+			    FROM cohort c JOIN ev e ON e.actor = c.actor WHERE c.first_day = ? GROUP BY c.actor
+			), sample AS (
+			    SELECT a.*, count(*) OVER () AS total FROM activity a
+			    WHERE ? AND (a.return_at IS NOT NULL) = ?
+			    ORDER BY coalesce(a.return_at, a.first_at) DESC, a.actor LIMIT ?
+			), picked AS (
+			    SELECT DISTINCT ON (s.actor) s.*, e.distinct_id, e.user_id, e.session_id
+			    FROM sample s JOIN ev e ON e.actor = s.actor AND e.received_at = coalesce(s.return_at, s.first_at)
+			    ORDER BY s.actor, e.id
+			)
+			SELECT c.n AS "cohortSize", coalesce(p.total, 0) AS total,
+			       p.distinct_id AS "distinctId", p.user_id::text AS "userId",
+			       floor(extract(epoch FROM p.first_at) * 1000)::bigint AS "firstTime",
+			       floor(extract(epoch FROM p.return_at) * 1000)::bigint AS "returnTime",
+			       p.session_id AS "lastSessionId", (p.return_at IS NOT NULL) AS retained
+			FROM (SELECT count(*) AS n FROM activity) c LEFT JOIN picked p ON true
+			ORDER BY coalesce(p.return_at, p.first_at) DESC, p.actor
+			""");
+		LocalDate target = date.plusDays(dayOffset);
+		args.add(target);
+		args.add(date);
+		args.add(!target.isAfter(today));
+		args.add(retained);
+		args.add(limit);
+		List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
+		result.put("cohortSize", rows.isEmpty() ? 0L : rows.getFirst().get("cohortSize"));
+		return TrackUserSample.page(result, limit, rows);
+	}
+
+	private StringBuilder cohorts(String appKey, int days, String tenant, String zoneId, OffsetDateTime now,
+								  LocalDate todayLocal, boolean sample, List<Object> args) {
+		ZoneId zone = ZoneId.of(zoneId);
+		LocalDate cohortStart = todayLocal.minusDays(days - 1L);
+		LocalDate lookbackStart = cohortStart.minusDays(TrackConstants.RETENTION_LOOKBACK_DAYS);
+		OffsetDateTime evFrom = lookbackStart.atStartOfDay(zone).toOffsetDateTime();
+
+		StringBuilder sql = new StringBuilder(
+			"WITH ev AS (SELECT " + (sample ? "e.id, e.received_at, e.distinct_id, m.user_id, e.session_id, " : "DISTINCT ")
+				+ "coalesce(m.user_id::text, e.distinct_id) AS actor,"
+				+ " (e.received_at AT TIME ZONE ?)::date AS day"
+				+ " FROM track_event e" + IDENTITY_JOIN
+				+ " WHERE e.app_key = ? AND e.received_at >= ? AND e.received_at <= ?");
+		args.addAll(List.of(zoneId, appKey, evFrom, now));
+		sql.append(tenantFrag("e", tenant, args));
+		sql.append("), first AS (SELECT actor, min(day) AS first_day FROM ev GROUP BY actor)");
+		// cohort：首活跃日 ∈ cohort 窗 且 > 回看窗首日（首日截断无法判定新老，保守排除——宁漏不假新客）
+		sql.append(", cohort AS (SELECT actor, first_day FROM first"
+			+ " WHERE first_day >= ? AND first_day <= ? AND first_day > ?)");
+		args.add(cohortStart);
+		args.add(todayLocal);
+		args.add(lookbackStart);
+		return sql;
+	}
+
 	/** days 钳制：缺省/非法 7 天，上限 {@value TrackConstants#RETENTION_DAYS_MAX}（照 clampDays 模式） */
 	private int clampDays(Integer days) {
 		if (days == null || days < 1) {
@@ -174,7 +257,7 @@ public class TrackRetentionService {
 		}
 	}
 
-	private String assertAppKey(String appKey) {
+	private String normalizeAppKey(String appKey) {
 		if (appKey == null || appKey.isBlank()) {
 			throw new ServiceException("请先选择应用。留存是按应用分开的");
 		}
@@ -184,6 +267,11 @@ public class TrackRetentionService {
 		}
 		// 原始 SQL 不看租户：完全没有这个应用才说明「不存在」。
 		// 别的租户有同名应用时仍返回标识，再由本租户校验说明无权访问。
+		return key;
+	}
+
+	private String assertAppKey(String appKey) {
+		String key = normalizeAppKey(appKey);
 		Long found = jdbc.queryForObject(
 			"SELECT count(*) FROM track_app WHERE app_key = ? AND is_deleted = 0", Long.class, key);
 		if (found == null || found == 0) {

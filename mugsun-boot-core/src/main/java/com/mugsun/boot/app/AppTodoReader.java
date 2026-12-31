@@ -18,4 +18,9 @@ public interface AppTodoReader {
 	 * <p>实现不看登录态，调用方要传当前登录用户自己的编号，不能拿前端传来的编号来取。
 	 */
 	List<AppTodoItemVO> listOf(long userId);
+
+	/** 精确待办数。返回截断列表的实现须覆盖此方法，直接查询总数。 */
+	default long countOf(long userId) {
+		return listOf(userId).size();
+	}
 }

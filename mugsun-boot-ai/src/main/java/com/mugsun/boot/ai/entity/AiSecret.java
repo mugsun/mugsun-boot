@@ -2,6 +2,7 @@ package com.mugsun.boot.ai.entity;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import com.mugsun.boot.ai.support.AiDateTimeDeserializer;
 import com.mugsun.boot.common.crypto.Sm4TypeHandler;
@@ -40,6 +41,7 @@ public class AiSecret extends BaseEntity {
 		this.tenantId = tenantId;
 	}
 
+	@JsonIgnore
 	public String getSecretKey() {
 		return secretKey;
 	}

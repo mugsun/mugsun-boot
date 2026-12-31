@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -77,15 +78,18 @@ public class DataScopeEngine {
 	 */
 	private static DataScopeContext.Ctx narrow(DataScopeContext.Ctx ctx, String tableName) {
 		DataScopeRuleIndex.Hit hit = DataScopeRuleIndex.find(tableName);
-		if (hit == null || hit.scopeType() == DataScopeConstants.ALL) {
+		Set<Integer> narrowed = narrow(ctx.scopes(), hit == null ? DataScopeConstants.ALL : hit.scopeType());
+		if (narrowed.equals(ctx.scopes())) {
 			return ctx;
 		}
-		int ceiling = DataScopeRuleIndex.rank(hit.scopeType());
-		boolean wider = ctx.scopes().stream().anyMatch(scope -> DataScopeRuleIndex.rank(scope) < ceiling);
-		if (!wider) {
-			return ctx;
-		}
-		return new DataScopeContext.Ctx(ctx.userId(), ctx.deptId(), java.util.Set.of(hit.scopeType()),
+		return new DataScopeContext.Ctx(ctx.userId(), ctx.deptId(), narrowed,
 			ctx.customDeptIds(), ctx.subtreeDeptIds(), ctx.customSqls());
+	}
+
+	/** 与权限透视共用，空集仍拒绝访问，不能借表规则取得新权限。 */
+	public static Set<Integer> narrow(Set<Integer> scopes, int configuredScope) {
+		int ceiling = DataScopeRuleIndex.rank(configuredScope);
+		return scopes.stream().anyMatch(scope -> DataScopeRuleIndex.rank(scope) < ceiling)
+			? Set.of(configuredScope) : scopes;
 	}
 }

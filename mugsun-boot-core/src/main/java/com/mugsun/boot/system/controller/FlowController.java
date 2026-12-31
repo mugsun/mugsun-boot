@@ -442,6 +442,15 @@ public class FlowController {
 		return R.data(flowService.taskButtons(taskId));
 	}
 
+	public record BatchActionsRequest(List<Long> taskIds) {
+	}
+
+	/** 与 task-buttons 同样按办理人授权，未获授权与已办结的任务均不回显。 */
+	@PostMapping("/task/batch-actions")
+	public R<Map<String, List<String>>> batchActions(@RequestBody BatchActionsRequest request) {
+		return R.data(flowService.batchActions(request.taskIds()));
+	}
+
 	/**
 	 * 转办、委派、加签、减签、抄送的选人列表（value=用户 id / label=昵称（用户名），keyword 按用户名或昵称搜）。
 	 * 只给这条待办的办理人，不要求用户管理的权限码：只有审批菜单的普通员工也要能把待办转给同事。

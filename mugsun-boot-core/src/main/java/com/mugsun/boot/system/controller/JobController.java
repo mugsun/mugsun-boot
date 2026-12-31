@@ -23,6 +23,10 @@ import tech.powerjob.common.response.JobInfoDTO;
 import tech.powerjob.common.response.ResultDTO;
 import tech.powerjob.worker.core.processor.sdk.BasicProcessor;
 
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -38,6 +42,8 @@ import java.util.TreeMap;
 public class JobController {
 
 	private static final Logger log = LoggerFactory.getLogger(JobController.class);
+	private static final DateTimeFormatter FIRE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+	private static final String INVALID_CRON = "CRON 表达式格式无效，请按「秒 分 时 日 月 周」格式填写（示例：0 0 2 * * ?）";
 
 	/** PowerJob OpenAPI 地址/凭据外置（默认本地联调值，生产经环境变量覆盖） */
 	@org.springframework.beans.factory.annotation.Value("${powerjob.openapi.address:${powerjob.worker.server-address:127.0.0.1:7700}}")
@@ -96,6 +102,44 @@ public class JobController {
 				throw new ServiceException("定时任务服务连接失败，请确认调度服务已启动，或前往「任务服务」页面配置有效服务地址");
 			}
 			throw new ServiceException("任务服务连接失败，请前往「任务服务」页面确认服务地址可用后重试");
+		}
+	}
+
+	public record CronPreview(boolean valid, String expression, List<String> nextFireTimes, String error) {
+		private static CronPreview invalid(String expression, String error) {
+			return new CronPreview(false, expression, List.of(), I18n.translate(error));
+		}
+	}
+
+	/** 与保存接口使用相同的 Spring CRON 语法，按服务端本地时间计算，不调用调度服务。 */
+	@GetMapping("/cron-preview")
+	@SaCheckPermission("sys:job:list")
+	public R<CronPreview> cronPreview(@RequestParam(required = false, defaultValue = "") String expression,
+									  @RequestParam(defaultValue = "5") int count) {
+		String cron = expression == null ? "" : expression.strip();
+		if (cron.isEmpty()) {
+			return R.data(CronPreview.invalid(cron, "请填写 CRON 表达式。按「秒 分 时 日 月 周」写，例如 0 0 2 * * ?"));
+		}
+		// 限制解析开销，避免极端步长或日期偏移进入计算。
+		if (cron.length() > 256 || cron.matches("(?s).*\\d{9,}.*")) {
+			return R.data(CronPreview.invalid(cron, INVALID_CRON));
+		}
+		try {
+			CronExpression schedule = CronExpression.parse(cron);
+			LocalDateTime cursor = LocalDateTime.now();
+			int limit = Math.clamp(count, 1, 10);
+			List<String> times = new ArrayList<>(limit);
+			for (int i = 0; i < limit; i++) {
+				LocalDateTime next = schedule.next(cursor);
+				if (next == null || !next.isAfter(cursor)) {
+					return R.data(CronPreview.invalid(cron, "此 CRON 表达式没有可预览的未来触发时间，请检查日期"));
+				}
+				times.add(FIRE_TIME.format(next));
+				cursor = next;
+			}
+			return R.data(new CronPreview(true, cron, times, ""));
+		} catch (IllegalArgumentException | DateTimeException | ArithmeticException ex) {
+			return R.data(CronPreview.invalid(cron, INVALID_CRON));
 		}
 	}
 
@@ -158,7 +202,7 @@ public class JobController {
 			throw new ServiceException("请填写 CRON 表达式。按「秒 分 时 日 月 周」写，例如 0 0 2 * * ?");
 		}
 		if ("CRON".equals(rawType) && !CronExpression.isValidExpression(cron)) {
-			throw new ServiceException("CRON 表达式格式无效，请按「秒 分 时 日 月 周」格式填写（示例：0 0 2 * * ?）");
+			throw new ServiceException(INVALID_CRON);
 		}
 		String processorInfo = assertProcessorRegistered(param.processorInfo());
 		SaveJobInfoRequest req = new SaveJobInfoRequest();

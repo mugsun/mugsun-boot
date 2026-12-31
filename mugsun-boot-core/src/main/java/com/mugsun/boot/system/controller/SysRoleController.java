@@ -411,7 +411,7 @@ public class SysRoleController {
 		}
 		grantable.removeAll(moduleMenuFilter.hiddenMenuIds(all));
 		Set<String> packageKeys = currentPackageKeys();
-		if (packageKeys != null && !packageKeys.isEmpty()) {
+		if (packageKeys != null) {
 			grantable.removeIf(id -> outsidePackage(byId.get(id), byId, packageKeys));
 		}
 		return grantable;
@@ -434,33 +434,11 @@ public class SysRoleController {
 
 	/** 菜单（含无 path 的按钮）是否落在套餐外：与 TenantGuard 同口径。 */
 	private static boolean outsidePackage(SysMenu menu, Map<Long, SysMenu> byId, Set<String> packageKeys) {
-		if (menu == null) {
-			return true;
-		}
-		String path = resolveProbePath(menu, byId);
-		if (path == null || path.isBlank()) {
-			return false;
-		}
-		Set<String> required = TenantPackageModules.gatedRouteNames(path);
-		if (required == null) {
-			return false;
-		}
-		return Collections.disjoint(required, packageKeys);
+		List<SysMenu> chain = ModuleMenuFilter.ancestry(menu, byId);
+		return chain.isEmpty() || chain.stream()
+			.map(m -> TenantPackageModules.gatedMenuRouteNames(m.getPath()))
+			.filter(Objects::nonNull)
+			.anyMatch(required -> Collections.disjoint(required, packageKeys));
 	}
 
-	/** 按钮无 path：沿父链取最近的 path，供套餐判定。 */
-	private static String resolveProbePath(SysMenu menu, Map<Long, SysMenu> byId) {
-		SysMenu cur = menu;
-		for (int i = 0; i < 64 && cur != null; i++) {
-			if (cur.getPath() != null && !cur.getPath().isBlank()) {
-				return cur.getPath();
-			}
-			Long parentId = cur.getParentId();
-			if (parentId == null || parentId == 0L) {
-				return null;
-			}
-			cur = byId.get(parentId);
-		}
-		return null;
-	}
 }

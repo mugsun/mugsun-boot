@@ -115,11 +115,15 @@ public class TenantValidator {
 
 	/** 校验已加载租户快照的套餐是否授权访问 {@code path}（停用/不存在或空菜单集均 fail-closed）。 */
 	public String validatePackage(TenantSnapshot tenant, String path) {
-		if (tenant == null || tenant.packageId() == null) {
-			return null;
-		}
-		Set<String> required = TenantPackageModules.gatedRouteNames(path);
-		if (required == null) {
+		return validateRoutes(tenant, TenantPackageModules.gatedRouteNames(path));
+	}
+
+	public String validateMenuPackage(TenantSnapshot tenant, String path) {
+		return validateRoutes(tenant, TenantPackageModules.gatedMenuRouteNames(path));
+	}
+
+	private String validateRoutes(TenantSnapshot tenant, Set<String> required) {
+		if (tenant == null || tenant.packageId() == null || required == null) {
 			return null;
 		}
 		Set<String> allowed = loadPackageKeys(tenant.packageId());

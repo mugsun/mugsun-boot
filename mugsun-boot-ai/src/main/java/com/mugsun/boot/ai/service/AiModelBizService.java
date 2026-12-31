@@ -299,18 +299,27 @@ public class AiModelBizService {
 			throw new ServiceException("请先在列表里选择要测试的模型");
 		}
 		AiModel m = require(id);
-		boolean ok = llmClient.probe(m);
+		long started = System.nanoTime();
+		boolean ok;
+		try {
+			ok = llmClient.probe(m);
+		} catch (RuntimeException ignored) {
+			// 异常可能含请求头或完整 URL，统一使用本地失败提示。
+			ok = false;
+		}
+		Map<String, Object> resp = new java.util.HashMap<>();
+		resp.put("ok", ok);
+		resp.put("message", ok ? I18n.translate("已连通。这个模型可以设为默认")
+			: I18n.translate("这次没有连上。请检查地址和密钥后再试"));
+		AiConnectivity.complete(resp, started, m.getProvider(),
+			m.getModelName() == null || m.getModelName().isBlank() ? m.getModelCode() : m.getModelName());
+
 		// 探活完成时只回写激活状态，避免覆盖期间的配置或默认项切换。
 		AiModel patch = new AiModel();
 		patch.setId(id);
 		patch.setActivateFlag(ok ? AiConstants.FLAG_YES : AiConstants.FLAG_NO);
 		modelMapper.update(patch);
-		Map<String, Object> resp = new java.util.HashMap<>();
-		resp.put("ok", ok);
 		resp.put("activateFlag", patch.getActivateFlag());
-		resp.put("message", ok
-			? "已连通。这个模型可以设为默认"
-			: "这次没有连上。请检查地址和密钥后再试");
 		return resp;
 	}
 

@@ -60,6 +60,7 @@ public final class TenantPackageModules {
 		GATED.put("/system/api-key-log", Set.of("ApiKey"));
 		GATED.put("/system/api-log", Set.of("ApiLog"));
 		GATED.put("/system/error-log", Set.of("ErrorLog"));
+		GATED.put("/system/log", Set.of("ApiLog", "ErrorLog"));
 		GATED.put("/system/usual-log", Set.of("UsualLog"));
 		GATED.put("/system/file", Set.of("Attach"));
 		GATED.put("/system/customer", Set.of("Customer"));
@@ -219,6 +220,48 @@ public final class TenantPackageModules {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * 菜单按前端页面精确授权。模块目录可以由任一子页面带出，但同模块的兄弟页面不能互相授权。
+	 * 路由名只从 GATED 取，兼容旧版 /system/track-* 和多段的 /ai/app/design 等路径。
+	 */
+	public static Set<String> gatedMenuRouteNames(String path) {
+		if (path == null || path.isBlank() || "/system/message".equals(path)) {
+			return null;
+		}
+		String route = switch (path) {
+			case "/system/log" -> "/system/oper-log";
+			case "/system/attach" -> "/system/file";
+			case "/system/form-designer" -> "/system/form";
+			case "/system/help-doc" -> "/system/help";
+			case "/system/message-send" -> "/system/message";
+			case "/system/flow-graph" -> "/system/flow-def";
+			case "/system/gen-modeling" -> "/system/gen";
+			case "/open-platform/api-key", "/system/api-key" -> "/system/api-key-log";
+			case "/open-platform/oauth-client" -> "/system/oauth-client";
+			case "/saas/customer" -> "/system/customer";
+			default -> path;
+		};
+		String page = route.startsWith("/system/") ? route.substring("/system".length()) : route;
+		for (String root : List.of("/flow", "/track", "/ai", "/gis")) {
+			if (!matchesPrefix(page, root) && !page.startsWith(root + "-")) {
+				continue;
+			}
+			Set<String> names = GATED.get("/system" + root);
+			if (page.equals(root) || page.endsWith("-group")) {
+				return names;
+			}
+			String key = page.replace("/", "").replace("-", "");
+			for (String name : names) {
+				if (name.equalsIgnoreCase(key)) {
+					return Set.of(name);
+				}
+			}
+			// 未登记的模块内页面不能借任一兄弟页面过关。
+			return Set.of();
+		}
+		return gatedRouteNames(route);
 	}
 
 	private static boolean isExempt(String path) {
