@@ -93,6 +93,56 @@ class TenantPackageModulesTest {
 
 		// 未注册公共路径不受套餐限制
 		assertThat(TenantPackageModules.gatedRouteNames("/system/unknown-public/list")).isNull();
+		// 链路日志聚合端点由 ApiLog / ErrorLog 任一授权
+		assertThat(TenantPackageModules.gatedRouteNames("/system/log/trace/tr1"))
+			.containsExactlyInAnyOrder("ApiLog", "ErrorLog");
+	}
+
+	@Test
+	void gatedMenuRouteNamesMapsAliasesRootsSubpagesAndFailsClosedOnUnknownModulePages() {
+		// 空路径与个人站内信收件箱不收套餐限制
+		assertThat(TenantPackageModules.gatedMenuRouteNames(null)).isNull();
+		assertThat(TenantPackageModules.gatedMenuRouteNames("")).isNull();
+		assertThat(TenantPackageModules.gatedMenuRouteNames("   ")).isNull();
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/message")).isNull();
+
+		// 菜单别名精确映射
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/log")).containsExactly("OperLog");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/attach")).containsExactly("Attach");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/form-designer")).containsExactly("FormDesigner");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/help-doc")).containsExactly("HelpDoc");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/message-send")).containsExactly("MessageSend");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/flow-graph")).containsExactly("FlowDef");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/gen-modeling")).containsExactly("Gen");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/open-platform/api-key")).containsExactly("ApiKey");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/api-key")).containsExactly("ApiKey");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/open-platform/oauth-client"))
+			.containsExactly("OauthClient");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/saas/customer")).containsExactly("Customer");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/user")).containsExactly("User");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/unknown-public")).isNull();
+
+		// 多页模块根路径与 -group 分组目录：由该模块任一子页面带出
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/ai")).contains("Ai", "AiApp", "AiAppDesign");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/gis")).contains("Gis", "GisWorkspace");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/flow-group"))
+			.containsExactlyInAnyOrder("FlowDef", "FlowTodo", "FlowCenter", "FlowRunning");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/track-group")).contains("Track", "TrackOverview");
+
+		// 子页面精确匹配自身路由名，不借兄弟页面授权
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/ai/app/design")).containsExactly("AiAppDesign");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/track-overview"))
+			.containsExactly("TrackOverview");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/gis/workspace")).containsExactly("GisWorkspace");
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/flow-todo")).containsExactly("FlowTodo");
+
+		// 模块内未登记子页面失败关闭（返回空集合而非 null 或兄弟路由名）
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/ai/unregistered-page")).isEmpty();
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/flow-unregistered")).isEmpty();
+
+		// 段边界防误匹配：/system/air 或 /system/tracking 不应归入 /ai 或 /track
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/air")).isNull();
+		assertThat(TenantPackageModules.gatedMenuRouteNames("/system/tracking")).isNull();
 	}
 
 	@Test

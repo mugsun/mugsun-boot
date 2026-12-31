@@ -26,6 +26,7 @@
   脚手架改写测试源码；`check-released-migrations.sh` 支持 `# release-tag:` 声明。
 
 ### 修复
+- 补齐 `TenantPackageModules.gatedMenuRouteNames` 边界测试，恢复 PITest 100% 变异覆盖。
 - 消除全 5 模块 SpotBugs 告警：`GisFeatureStore` 与 `TrackReplayStore` 摘要比对
   改用常量时间 `MessageDigest.isEqual`，`NoticeReadService#bumpViews` 走
   `RuntimeSql` 参数化模板并按精确方法级声明静态模板规则。
