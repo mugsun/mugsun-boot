@@ -26,6 +26,7 @@
   脚手架改写测试源码；`check-released-migrations.sh` 支持 `# release-tag:` 声明。
 
 ### 修复
+- 同步只读演示端点清单 `docs/demo/readonly-endpoints.md`（纳入批量审批动作接口）。
 - 隔离 `TraceLogServiceTest` 的 MyBatis-Flex 方言提示，消除同 JVM 跨测试 PostgreSQL
   方言污染导致的 H2 语法错误。
 - 回放存储改用三段式 Claim-Check（短事务预留不可变 UUID 键 → 事务外无锁上传 →

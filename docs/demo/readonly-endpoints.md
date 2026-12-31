@@ -185,6 +185,7 @@ GET/HEAD/OPTIONS 全部放行（`/open/**`、`/oauth2/**`、`/v1/**`、`/system/
 | POST | `/system/flow/running/terminate` | FlowController#terminateRunning | 拒绝 |
 | POST | `/system/flow/start-by/{flowCode}/{businessId}` | FlowController#startBy | 拒绝 |
 | POST | `/system/flow/start/{businessId}` | FlowController#start | 拒绝 |
+| POST | `/system/flow/task/batch-actions` | FlowController#batchActions | 拒绝 |
 | POST | `/system/flow/task/copy/{taskId}` | FlowController#copy | 拒绝 |
 | POST | `/system/flow/task/handle/{taskId}` | FlowController#handle | 拒绝 |
 | POST | `/system/flow/task/operation/{taskId}` | FlowController#operation | 拒绝 |
