@@ -208,7 +208,8 @@ class RedisSerialNumberGeneratorTest {
 
 	@ParameterizedTest
 	@CsvSource({"ORDER-[yyyy][mm][dd]-[nnnn],20240229,20240301",
-		"ORDER-[yy][mm][dd]-[nnnn],240229,240301"})
+		"ORDER-[yy][mm][dd]-[nnnn],240229,240301",
+		"ORDER-[yyyy][MM][dd]-[nnnn],20240229,20240301"})
 	void dailyYearFormatsUseBusinessZoneAndRestartAtOne(String pattern, String february, String march) {
 		var rule = rule("DAY", pattern);
 		var generator = replica();

@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -171,7 +172,12 @@ class CliAndGenerationTests(unittest.TestCase):
             for removed in ("mugsun-boot-core", "mugsun-boot-gis", "mugsun-boot-track", "acme-erp-gis", "acme-erp-track"):
                 self.assertFalse((out_dir / removed).exists(), f"{removed} 不应存在")
 
-            # 3) 根 POM：重写项目坐标，严格保留上游 com.mugsun:mugsun-bom:1.1.0 与 Spring Boot Parent
+            # 3) 根 POM：重写项目坐标，严格保留上游 com.mugsun:mugsun-bom 与 Spring Boot Parent
+            source_root_pom = (REPO_ROOT / "pom.xml").read_text(encoding="utf-8")
+            mugsun_ver_match = re.search(r"<mugsun\.version>([^<]+)</mugsun\.version>", source_root_pom)
+            self.assertIsNotNone(mugsun_ver_match, "源根 POM 缺少 <mugsun.version>")
+            expected_mugsun_version = mugsun_ver_match.group(1)
+
             root_pom = (out_dir / "pom.xml").read_text(encoding="utf-8")
             self.assertIn("<groupId>org.springframework.boot</groupId>", root_pom)
             self.assertIn("<groupId>com.acme.erp</groupId>", root_pom)
@@ -186,7 +192,7 @@ class CliAndGenerationTests(unittest.TestCase):
                 root_pom,
                 r"<groupId>com\.mugsun</groupId>\s*<artifactId>mugsun-bom</artifactId>\s*<version>\$\{mugsun\.version\}</version>",
             )
-            self.assertIn("<mugsun.version>1.1.0</mugsun.version>", root_pom)
+            self.assertIn(f"<mugsun.version>{expected_mugsun_version}</mugsun.version>", root_pom)
             self.assertIn("<exclude>com.mugsun:mugsun-starter-xss</exclude>", root_pom)
 
             # 4) core POM：完整保留上游 com.mugsun:mugsun-starter-* 依赖

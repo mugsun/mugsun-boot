@@ -30,6 +30,10 @@
                 <Method name="generate"/>
             </And>
             <And>
+                <Class name="com.mugsun.boot.serial.SerialSegmentAllocator"/>
+                <Method name="allocate"/>
+            </And>
+            <And>
                 <Class name="com.mugsun.boot.system.service.NoticeReadService"/>
                 <Method name="~markRead|bumpViews"/>
             </And>

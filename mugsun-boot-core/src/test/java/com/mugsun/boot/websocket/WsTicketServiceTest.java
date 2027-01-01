@@ -113,8 +113,14 @@ class WsTicketServiceTest {
 		store.put("mugsun:ws:ticket:missing-uid", "{\"tenantId\":\"000000\"}");
 		assertThat(service.consume("missing-uid")).isNull();
 
+		store.put("mugsun:ws:ticket:missing-uid-with-epoch", "{\"tenantId\":\"000000\",\"epoch\":1}");
+		assertThat(service.consume("missing-uid-with-epoch")).isNull();
+
 		store.put("mugsun:ws:ticket:bad-uid", "{\"userId\":\"not-a-number\"}");
 		assertThat(service.consume("bad-uid")).isNull();
+
+		store.put("mugsun:ws:ticket:bad-uid-with-epoch", "{\"userId\":\"not-a-number\",\"epoch\":1}");
+		assertThat(service.consume("bad-uid-with-epoch")).isNull();
 	}
 
 	@Test

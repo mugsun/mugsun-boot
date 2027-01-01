@@ -13,6 +13,9 @@ import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Arrays;
 import java.util.List;
@@ -34,17 +37,19 @@ public class NotifyService {
 	private final SysNotifyRecordMapper recordMapper;
 	private final NotifyTemplateRenderer renderer;
 	private final NotifyDispatcher dispatcher;
+	private final PlatformTransactionManager transactionManager;
 
 	public NotifyService(SysNotifyTemplateMapper templateMapper, SysNotifyRecordMapper recordMapper,
-						 NotifyTemplateRenderer renderer, NotifyDispatcher dispatcher) {
+						 NotifyTemplateRenderer renderer, NotifyDispatcher dispatcher,
+						 PlatformTransactionManager transactionManager) {
 		this.templateMapper = templateMapper;
 		this.recordMapper = recordMapper;
 		this.renderer = renderer;
 		this.dispatcher = dispatcher;
+		this.transactionManager = transactionManager;
 	}
 
 	/** 见 {@link com.mugsun.boot.notify.api.NotifySendApi#send} 契约 */
-	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public void send(String templateCode, List<NotifyReceiver> receivers, Map<String, String> params, String... channels) {
 		if (demoMode) {
 			// 只读演示模式：不发任何短信/邮件/通知
@@ -54,6 +59,17 @@ public class NotifyService {
 		if (receivers == null || receivers.isEmpty()) {
 			throw new ServiceException("通知接收人不能为空");
 		}
+		// 若由外层事务的 afterCommit 回调触发（如建用户后的欢迎通知），外层连接尚未归还且同步已不可再挂接，
+		// 必须以 REQUIRES_NEW 独立提交落库，确保新事务提交后才唤醒异步 fan-out；常规业务事务内则沿用 REQUIRED 随业务同提交/同回滚。
+		TransactionTemplate tx = new TransactionTemplate(transactionManager);
+		tx.setPropagationBehavior(AfterCommit.isCurrentSynchronizationCommitting()
+			? TransactionDefinition.PROPAGATION_REQUIRES_NEW
+			: TransactionDefinition.PROPAGATION_REQUIRED);
+		tx.executeWithoutResult(status -> persistAndSchedule(templateCode, receivers, params, channels));
+	}
+
+	private void persistAndSchedule(String templateCode, List<NotifyReceiver> receivers,
+									Map<String, String> params, String... channels) {
 		SysNotifyTemplate template = templateMapper.selectOneByQuery(
 			QueryWrapper.create().eq("code", templateCode).eq("status", 1));
 		if (template == null) {
@@ -86,7 +102,7 @@ public class NotifyService {
 				recordMapper.insertSelective(record);
 			}
 		}
-		// 提交后异步 fan-out：业务事务回滚则不投递（流水随事务一致）；无事务时立即触发（@Async 仍异步）
+		// 提交后异步 fan-out：业务事务回滚则不投递（流水随事务一致）；REQUIRES_NEW 场景亦等新事务提交后再投递
 		AfterCommit.execute(() -> dispatcher.dispatchAsync(batchId, tenantId));
 	}
 

@@ -7,6 +7,7 @@ import com.mugsun.boot.tenant.TenantContext;
 import java.util.Map;
 
 import com.mugsun.boot.common.constant.NotifyConstants;
+import com.mugsun.boot.common.tx.AfterCommit;
 import com.mugsun.boot.common.tx.JdbcTransactionFixture;
 import com.mugsun.boot.notify.channel.MessageChannel;
 import com.mugsun.boot.notify.channel.NotifyMessage;
@@ -123,7 +124,7 @@ class NotifyLeaseTest {
 		template.setSubject("v1");
 		template.setContent("v1");
 		when(templates.selectOneByQuery(any())).thenReturn(template);
-		var service = db.transactional(new NotifyService(templates, mapper, new NotifyTemplateRenderer(), dispatcher));
+		var service = new NotifyService(templates, mapper, new NotifyTemplateRenderer(), dispatcher, db.manager);
 		var receivers = List.of(NotifyReceiver.of(7L, "v1", null, "13812345678"));
 		TenantContext.execute("s1", () -> {
 			db.tx.executeWithoutResult(tx -> {
@@ -138,6 +139,38 @@ class NotifyLeaseTest {
 			});
 			verify(channel).send(any());
 		});
+	}
+
+	@Test
+	void sendInsideOuterAfterCommitCommitsInNewTransactionBeforeDispatch() throws Exception {
+		var templates = mock(SysNotifyTemplateMapper.class);
+		var template = new SysNotifyTemplate();
+		template.setSubject("welcome");
+		template.setContent("hello");
+		when(templates.selectOneByQuery(any())).thenReturn(template);
+		var observedVisible = new java.util.concurrent.atomic.AtomicInteger(-1);
+		var asyncCheckingDispatcher = new NotifyDispatcher(mapper, params, List.of(channel)) {
+			@Override
+			public void dispatchAsync(Long batchId, String tenantId) {
+				// 独立线程/独立连接读取，模拟 @Async 虚拟线程在另一数据库连接查询 INIT 流水
+				try (var pool = Executors.newSingleThreadExecutor()) {
+					int visible = pool.submit(() -> db.jdbc.queryForObject(
+						"select count(*) from sys_notify_record where batch_id = ? and status = 'INIT'",
+						Integer.class, batchId)).get(5, TimeUnit.SECONDS);
+					observedVisible.set(visible);
+				} catch (Exception e) {
+					throw new RuntimeException(e);
+				}
+				super.dispatchAsync(batchId, tenantId);
+			}
+		};
+		var service = new NotifyService(templates, mapper, new NotifyTemplateRenderer(),
+			asyncCheckingDispatcher, db.manager);
+		var receivers = List.of(NotifyReceiver.of(9L, "u9", null, "13812345678"));
+		TenantContext.execute("s1", () -> db.tx.executeWithoutResult(tx ->
+			AfterCommit.execute(() -> service.send("welcome", receivers, Map.of(), "sms"))));
+		assertThat(observedVisible.get()).isEqualTo(1);
+		verify(channel).send(any());
 	}
 
 	@Test

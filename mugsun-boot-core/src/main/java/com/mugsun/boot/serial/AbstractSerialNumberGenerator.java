@@ -64,7 +64,8 @@ public abstract class AbstractSerialNumberGenerator implements SerialNumberGener
 			base = base.replace("[yyyy]", pad(date.getYear(), 4)).replace("[yy]", pad(date.getYear() % 100, 2));
 		}
 		if (info.haveMonth()) {
-			base = base.replaceAll(SerialRuleType.MONTH.getRegex(), pad(date.getMonthValue(), 2));
+			String month = pad(date.getMonthValue(), 2);
+			base = base.replace("[mm]", month).replace("[MM]", month);
 		}
 		if (info.haveDay()) {
 			base = base.replaceAll(SerialRuleType.DAY.getRegex(), pad(date.getDayOfMonth(), 2));

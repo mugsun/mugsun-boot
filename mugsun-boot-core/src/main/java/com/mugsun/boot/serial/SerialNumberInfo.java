@@ -48,7 +48,7 @@ public record SerialNumberInfo(String code, SerialRuleType ruleType, long initNu
 			throw new ServiceException("步长随机上限请填写 1 到 100 的整数。填 1 表示每次加 1");
 		}
 		boolean year = format.contains("[yyyy]") || format.contains("[yy]");
-		boolean month = format.contains("[mm]");
+		boolean month = format.contains("[mm]") || format.contains("[MM]");
 		boolean day = format.contains("[dd]");
 		if (type == SerialRuleType.DAY && !(year && month && day)) {
 			throw new ServiceException("按日重置时，格式里要包含年份（[yyyy]或[yy]）、月份[mm]和日期[dd]");

@@ -78,6 +78,9 @@ class LoginPublicPathsTest {
 		assertThat(LoginPublicPaths.isPublic("", true)).isFalse();
 		assertThat(LoginPublicPaths.stripTrailingSlash("/")).isEqualTo("/");
 		assertThat(LoginPublicPaths.stripTrailingSlash("/ping/")).isEqualTo("/ping");
+		// 含路径穿越或非法编码导致归一化返回 null 的路径一律不放行
+		assertThat(LoginPublicPaths.isPublic("/ping/../admin")).isFalse();
+		assertThat(LoginPublicPaths.isPublic("/ping/%zz")).isFalse();
 	}
 
 	@ParameterizedTest

@@ -67,6 +67,15 @@ class TenantPackageModulesTest {
 	}
 
 	@Test
+	void classifiedPathsCoverAllBucketsAndRejectUnknownModules() {
+		assertThat(TenantPackageModules.isClassified("/system/gen")).isTrue();
+		assertThat(TenantPackageModules.isClassified("/system/menu/submit")).isTrue();
+		assertThat(TenantPackageModules.isClassified("/system/region/submit")).isTrue();
+		assertThat(TenantPackageModules.isClassified("/system/user/page")).isTrue();
+		assertThat(TenantPackageModules.isClassified("/system/unknown-public/list")).isFalse();
+	}
+
+	@Test
 	void aiTrackOnlineFormGisAndSegmentBoundaryArePackageGated() {
 		assertThat(TenantPackageModules.isPlatformOnly("/system/online-form/page")).isFalse();
 		assertThat(TenantPackageModules.gatedRouteNames("/system/online-form/page")).contains("OnlineForm");
