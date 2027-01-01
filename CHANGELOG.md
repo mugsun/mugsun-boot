@@ -28,6 +28,8 @@
   脚手架改写测试源码；`check-released-migrations.sh` 支持 `# release-tag:` 声明。
 
 ### 修复
+- 修复达梦和 openGauss 转换部分唯一索引时丢失唯一约束或阻止软删后复用键的问题，
+  并补齐 Oracle 迁移守卫对 NOT NULL 后空串默认值的检查。
 - 补齐 `TenantPackageModules.gatedMenuRouteNames` 边界测试，恢复 PITest 100% 变异覆盖。
 - 消除全 5 模块 SpotBugs 告警：`GisFeatureStore` 与 `TrackReplayStore` 摘要比对
   改用常量时间 `MessageDigest.isEqual`，`NoticeReadService#bumpViews` 走

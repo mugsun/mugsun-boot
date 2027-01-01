@@ -4,6 +4,8 @@ import com.mugsun.boot.common.crypto.Sm4Util;
 import com.mugsun.boot.security.KdfBoundedPasswordEncoder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -26,6 +28,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 零 {@code DEFAULT '' NOT NULL} 与零 {@code MODIFY ... NOT NULL}（防 ORA-01400/ORA-01442）。
  */
 class ColumnCapacityGuardTest {
+
+	private static final Pattern ORACLE_EMPTY_DEFAULT_NOT_NULL = Pattern.compile(
+		"\\b(?:DEFAULT\\s+''\\s+NOT\\s+NULL\\b|NOT\\s+NULL\\s+DEFAULT\\s+''(?!'))", Pattern.CASE_INSENSITIVE);
 
 	private static final List<String[]> TARGET_COLUMNS = List.of(
 		new String[]{"sys_user", "password"},
@@ -110,14 +115,37 @@ class ColumnCapacityGuardTest {
 		assertThat(file).isRegularFile();
 		String oracleSql = stripLineComments(Files.readString(file, StandardCharsets.UTF_8));
 
-		assertThat(oracleSql)
+		assertThat(hasOracleEmptyDefaultNotNull(oracleSql))
 			.as("Oracle 将 '' 视作 NULL，严禁 DEFAULT '' NOT NULL（插空串必炸 ORA-01400）")
-			.doesNotMatch("(?is).*\\bDEFAULT\\s+''\\s+NOT\\s+NULL\\b.*")
-			.doesNotMatch("(?is).*\\bNOT\\s+NULL\\s+DEFAULT\\s+''\\b.*");
+			.isFalse();
 
 		assertThat(oracleSql)
 			.as("Oracle MODIFY 扩宽已有 NOT NULL 列不得重复写 NOT NULL（会触发 ORA-01442）")
 			.doesNotMatch("(?is).*ALTER\\s+TABLE\\s+\\w+\\s+MODIFY\\s+\\w+\\s+VARCHAR2\\(\\d+\\)\\s+NOT\\s+NULL.*");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+		"NOT NULL DEFAULT '',", "NOT NULL DEFAULT ''\n)", "NOT NULL DEFAULT '';",
+		"NOT NULL DEFAULT '')", "not null default ''", "DEFAULT '' NOT NULL,", "NOT NULL\n  DEFAULT '',"
+	})
+	void rejectsOracleEmptyDefaultOnRequiredColumn(String clause) {
+		assertThat(hasOracleEmptyDefaultNotNull("c VARCHAR2(64) " + clause)).isTrue();
+	}
+
+	@Test
+	void rejectsOracleEmptyDefaultOnAddedColumn() {
+		assertThat(hasOracleEmptyDefaultNotNull("ALTER TABLE t ADD c VARCHAR2(64) NOT NULL DEFAULT '';")).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"NOT NULL DEFAULT '0',", "DEFAULT '',", "NOT NULL DEFAULT '''',"})
+	void allowsOracleNullableOrNonEmptyDefault(String clause) {
+		assertThat(hasOracleEmptyDefaultNotNull("c VARCHAR2(64) " + clause)).isFalse();
+	}
+
+	private static boolean hasOracleEmptyDefaultNotNull(String sql) {
+		return ORACLE_EMPTY_DEFAULT_NOT_NULL.matcher(sql).find();
 	}
 
 	private static String extractCreateTableBody(String sql, String table, String label) {

@@ -1,7 +1,12 @@
 """已发布迁移守卫的回归测试：在临时 git 仓库里跑真实脚本。"""
-import hashlib, os, re, shutil, subprocess, tempfile, unittest
+import hashlib, os, re, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if not __package__:
+    sys.path.insert(0, ROOT)
+from scripts import pg_to_dm
+from scripts.pg_sql import rewrite_partial_indexes
+
 ZERO = "0" * 40
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # 清单路径以守卫脚本里的 MANIFEST= 为准，换清单时这里不用跟着改
@@ -11,6 +16,165 @@ with open(os.path.join(ROOT, "scripts", "check-released-migrations.sh"), encodin
 
 def sh(cwd, *args, env=None, check=True):
     return subprocess.run(args, cwd=cwd, env=env, check=check, text=True, capture_output=True)
+
+
+class ConverterCompatibilityTest(unittest.TestCase):
+    def test_direct_file_imports_without_repository_on_sys_path(self):
+        # 每个脚本用独立进程加载，避免另一个脚本已导入的模块掩盖路径错误。
+        loader = """
+import importlib.util, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location(path.stem, path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+assert "CASE WHEN a = 0 THEN a END" in module.convert("CREATE UNIQUE INDEX i ON t (a) WHERE a = 0;")
+"""
+        for name in ("pg_to_dm.py", "pg_to_opengauss.py"):
+            with self.subTest(name=name):
+                path = os.path.join(ROOT, "scripts", name)
+                result = sh(ROOT, sys.executable, "-I", "-c", loader, path, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_only_partial_index_changes(self):
+        prefix = (
+            "-- CREATE INDEX i ON t (a) WHERE a = 0;\n"
+            "/* CREATE UNIQUE INDEX j ON t (b) WHERE b = 0; */\n"
+            "CREATE UNIQUE INDEX k ON t USING btree (lower(a),  b DESC);\n"
+        )
+        suffix = "\nCREATE INDEX n ON t (b);"
+        sql = prefix + "CREATE UNIQUE INDEX m ON t (a) WHERE (is_deleted = 0);" + suffix
+        for parens in (False, True):
+            with self.subTest(parenthesize=parens):
+                key = "CASE WHEN (is_deleted = 0) THEN a END"
+                if parens:
+                    key = f"({key})"
+                self.assertEqual(rewrite_partial_indexes(sql, parenthesize=parens),
+                                 prefix + f"CREATE UNIQUE INDEX m ON t ({key});" + suffix)
+
+    def test_inline_comments_survive_once_for_composite_index(self):
+        sql = "CREATE UNIQUE INDEX i ON t (a, /* k */ b) WHERE a = 0 -- p\n AND b = 0;"
+        out = rewrite_partial_indexes(sql, parenthesize=True)
+        self.assertEqual(out.count("/* k */"), 1)
+        self.assertEqual(out.count("-- p\n"), 1)
+        self.assertEqual(out.count("CASE WHEN a = 0 AND b = 0 THEN"), 2)
+        self.assertEqual(rewrite_partial_indexes(out, parenthesize=True), out)
+
+
+class DmPartialIndexTest(unittest.TestCase):
+    def assertConversion(self, source, expected):
+        out = pg_to_dm.convert(source)
+        self.assertEqual(out, pg_to_dm.HEADER + expected + "\n")
+        self.assertEqual(pg_to_dm.convert(out), out)
+
+    def test_comment_cannot_swallow_following_statement(self):
+        for newline in ("\n", "\r\n"):
+            prefix = "-- IF NOT EXISTS" + newline
+            for stmt, expected in (
+                ("CREATE UNIQUE INDEX i ON t (a) WHERE is_deleted = 0;",
+                 "CREATE UNIQUE INDEX i ON t (CASE WHEN is_deleted = 0 THEN a END);"),
+                ("INSERT INTO t (a) VALUES (1);", "INSERT INTO t (a) VALUES (1);"),
+            ):
+                with self.subTest(newline=newline, stmt=stmt):
+                    source = prefix + stmt + newline
+                    self.assertEqual(pg_to_dm.drop_if_not_exists(source), prefix + expected + newline)
+                    self.assertConversion(source, prefix + expected)
+
+    def test_ddl_keywords_in_predicate_literals_are_verbatim(self):
+        for label in ("IF NOT EXISTS x", "IF EXISTS y", "x USING btree"):
+            with self.subTest(label=label):
+                self.assertConversion(
+                    f"CREATE UNIQUE INDEX i ON t (a) WHERE label = '{label}';",
+                    f"CREATE UNIQUE INDEX i ON t (CASE WHEN label = '{label}' THEN a END);",
+                )
+
+    def test_ddl_substitutions_only_touch_code(self):
+        for text in ("IF NOT EXISTS x", "IF EXISTS y", "x USING btree", "CREATE INDEX UNIQUE",
+                     "ALTER TABLE t ADD COLUMN a", "ALTER TABLE t ALTER COLUMN a TYPE INT"):
+            with self.subTest(text=text):
+                sql = f"""-- {text}\n/* {text} */ SELECT '{text}', "{text}";"""
+                self.assertEqual(pg_to_dm.drop_if_not_exists(sql), sql)
+        self.assertEqual(
+            pg_to_dm.drop_if_not_exists(
+                "DROP INDEX IF EXISTS\r\ni;\nCREATE INDEX UNIQUE IF NOT EXISTS\nj ON t\n"
+                "USING btree (a);\nALTER TABLE t ADD COLUMN b INT;\nALTER TABLE t ALTER COLUMN a TYPE INT;"
+            ),
+            "DROP INDEX \r\ni;\nCREATE UNIQUE INDEX \nj ON t\n"
+            "(a);\nALTER TABLE t ADD b INT;\nALTER TABLE t MODIFY a INT;",
+        )
+
+    def test_multiline_index_options_keep_line_breaks(self):
+        self.assertEqual(
+            pg_to_dm.drop_if_not_exists(
+                "CREATE UNIQUE INDEX IF NOT\r\nEXISTS i ON t\nUSING btree (a) WHERE a = 0;"
+            ),
+            "CREATE UNIQUE INDEX \r\ni ON t\n(CASE WHEN a = 0 THEN a END);",
+        )
+
+    def test_block_comments_in_index_header(self):
+        for head, expected in (
+            ("CREATE UNIQUE /* c */ INDEX i ON t", "CREATE UNIQUE /* c */ INDEX i ON t"),
+            ("CREATE UNIQUE INDEX i ON t /* c */ USING btree", "CREATE UNIQUE INDEX i ON t /* c */"),
+        ):
+            with self.subTest(head=head):
+                self.assertConversion(
+                    head + " (a) WHERE is_deleted = 0;",
+                    expected + " (CASE WHEN is_deleted = 0 THEN a END);",
+                )
+
+    def test_live_unique_single_and_composite(self):
+        self.assertConversion(
+            "CREATE UNIQUE INDEX i ON t (a) WHERE is_deleted = 0;",
+            "CREATE UNIQUE INDEX i ON t (CASE WHEN is_deleted = 0 THEN a END);",
+        )
+        self.assertConversion(
+            "CREATE UNIQUE INDEX i ON t (a, b) WHERE is_deleted = 0;",
+            "CREATE UNIQUE INDEX i ON t (CASE WHEN is_deleted = 0 THEN a END, "
+            "CASE WHEN is_deleted = 0 THEN b END);",
+        )
+
+    def test_multiline_phone_predicate_applies_to_each_key(self):
+        self.assertConversion(
+            "CREATE UNIQUE INDEX IF NOT EXISTS i ON t (\n a, phone\n)\n"
+            "WHERE is_deleted = 0\n  AND phone IS NOT NULL\n  AND phone <> '';",
+            "CREATE UNIQUE INDEX i ON t ("
+            "CASE WHEN is_deleted = 0 AND phone IS NOT NULL AND phone <> '' THEN a END, "
+            "CASE WHEN is_deleted = 0 AND phone IS NOT NULL AND phone <> '' THEN phone END);",
+        )
+
+    def test_not_null_preserves_unique(self):
+        self.assertConversion(
+            "CREATE UNIQUE INDEX i ON t (a) WHERE a IS NOT NULL;",
+            "CREATE UNIQUE INDEX i ON t (CASE WHEN a IS NOT NULL THEN a END);",
+        )
+
+    def test_plain_index_only_drops_predicate(self):
+        self.assertConversion(
+            "CREATE INDEX i ON t (lower(a), b DESC) WHERE a IS NOT NULL\n AND b = 0;",
+            "CREATE INDEX i ON t (lower(a), b DESC);",
+        )
+
+    def test_btree_expressions_and_sort_modifiers(self):
+        self.assertConversion(
+            'CREATE UNIQUE INDEX i ON t USING btree (lower(coalesce("a,b", b)) DESC '
+            'NULLS LAST, "c" ASC, d NULLS FIRST) WHERE b = 0;',
+            'CREATE UNIQUE INDEX i ON t (CASE WHEN b = 0 THEN lower(coalesce("a,b", b)) END DESC NULLS LAST, '
+            'CASE WHEN b = 0 THEN "c" END ASC, CASE WHEN b = 0 THEN d END NULLS FIRST);',
+        )
+
+    def test_quoted_names_and_values_are_not_types(self):
+        self.assertConversion(
+            """CREATE UNIQUE INDEX i ON t ("text") WHERE b = 'TRUE';""",
+            """CREATE UNIQUE INDEX i ON t (CASE WHEN b = 'TRUE' THEN "text" END);""",
+        )
+
+    def test_quoted_predicate_and_adjacent_full_index(self):
+        self.assertConversion(
+            "CREATE UNIQUE INDEX i ON t (a) WHERE b = 'v;  1''s';\n\n"
+            "CREATE UNIQUE INDEX j ON t (b);",
+            "CREATE UNIQUE INDEX i ON t (CASE WHEN b = 'v;  1''s' THEN a END);\n\n"
+            "CREATE UNIQUE INDEX j ON t (b);",
+        )
 
 
 class GuardTest(unittest.TestCase):

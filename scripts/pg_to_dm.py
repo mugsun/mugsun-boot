@@ -3,7 +3,20 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
+
+try:
+    from scripts.pg_sql import SQL_NON_CODE, rewrite_partial_indexes
+except ModuleNotFoundError as exc:
+    if exc.name not in {"scripts", "scripts.pg_sql"}:
+        raise
+    # 独立脚本或按文件路径加载时，仅在导入期间加入同级目录。
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from pg_sql import SQL_NON_CODE, rewrite_partial_indexes
+    finally:
+        sys.path.pop(0)
 
 _DB = Path(__file__).resolve().parents[1] / "mugsun-boot-core/src/main/resources/db"
 SRC = _DB / "migration"
@@ -24,6 +37,13 @@ VALUES_RE = re.compile(
 
 
 def convert_types(sql: str) -> str:
+    # 例如 "text" 是列名，'TRUE' 是谓词里的字符串，两者都不能当作类型或布尔值替换。
+    parts = SQL_NON_CODE.split(sql)
+    parts[::2] = [_convert_type_tokens(part) for part in parts[::2]]
+    return "".join(parts)
+
+
+def _convert_type_tokens(sql: str) -> str:
     sql = re.sub(r"\bbpchar\s*\(", "CHAR(", sql, flags=re.I)
     sql = re.sub(r"\bbytea\b", "BLOB", sql, flags=re.I)
     sql = re.sub(r"\bjsonb?\b", "CLOB", sql, flags=re.I)
@@ -58,32 +78,28 @@ def reorder_not_null_default(sql: str) -> str:
 
 
 def drop_if_not_exists(sql: str) -> str:
-    sql = re.sub(r"\bIF\s+NOT\s+EXISTS\b", "", sql, flags=re.I)
-    sql = re.sub(r"\bIF\s+EXISTS\b", "", sql, flags=re.I)
-    sql = re.sub(r"CREATE\s+INDEX\s+UNIQUE", "CREATE UNIQUE INDEX", sql, flags=re.I)
-    sql = re.sub(r"ALTER\s+TABLE\s+(\S+)\s+ADD\s+COLUMN\s+", r"ALTER TABLE \1 ADD ", sql, flags=re.I)
-    # 部分索引：达梦无 WHERE；含 IS NOT NULL 的 UNIQUE 会让多行 NULL 互撞，改为普通索引
-    def _idx(m: re.Match) -> str:
-        whole = m.group(0)
-        head = m.group(1)
-        if re.search(r"UNIQUE", head, re.I) and re.search(r"IS\s+NOT\s+NULL", whole, re.I):
-            return re.sub(r"CREATE\s+UNIQUE\s+INDEX", "CREATE INDEX", head, flags=re.I)
-        return head
+    parts = SQL_NON_CODE.split(sql)
+    parts[::2] = [_rewrite_ddl_tokens(part) for part in parts[::2]]
+    # 索引谓词可能包含字符串或引号标识符，须拼回完整语句后再逐键包 CASE。
+    return rewrite_partial_indexes("".join(parts), parenthesize=False)
 
+
+def _rewrite_ddl_tokens(sql: str) -> str:
+    # 只吃掉子句尾部的水平空白。关键字跨行时，原样保留中间的换行。
     sql = re.sub(
-        r"(CREATE\s+(?:UNIQUE\s+)?INDEX\s+\S+\s+ON\s+\S+\s*\([^)]+\))\s*WHERE\s+[^\n;]+",
-        _idx,
+        r"\b(?:IF\s+(?:NOT\s+)?EXISTS|USING\s+btree)\b[ \t]*",
+        lambda m: re.sub(r"[^\r\n]+", "", m[0]),
         sql,
         flags=re.I,
     )
-    sql = re.sub(r"\s+USING\s+btree\b", "", sql, flags=re.I)
-    sql = re.sub(
-        r"ALTER\s+TABLE\s+(\S+)\s+ALTER\s+COLUMN\s+(\S+)\s+TYPE\s+([^;]+)",
+    sql = re.sub(r"\bCREATE\s+INDEX\s+UNIQUE\b", "CREATE UNIQUE INDEX", sql, flags=re.I)
+    sql = re.sub(r"\bALTER\s+TABLE\s+(\S+)\s+ADD\s+COLUMN\s+", r"ALTER TABLE \1 ADD ", sql, flags=re.I)
+    return re.sub(
+        r"\bALTER\s+TABLE\s+(\S+)\s+ALTER\s+COLUMN\s+(\S+)\s+TYPE\s+([^;]+)",
         r"ALTER TABLE \1 MODIFY \2 \3",
         sql,
         flags=re.I,
     )
-    return sql
 
 
 def strip_on_conflict(sql: str) -> str:
@@ -160,7 +176,7 @@ def skip_existing_columns(sql: str) -> str:
     """基线把历史 ALTER 拼进同一个文件。列已经在 CREATE TABLE 里时，再 ADD 会在达梦上报「列已存在」。"""
     columns: dict[str, set[str]] = {}
     kept: list[str] = []
-    for stmt in re.split(r";\s*\n", sql):
+    for stmt in re.split(r";\s*(?:\n|\Z)", sql):
         create = re.search(r"CREATE\s+TABLE\s+(\w+)\s*\((.*)\)", stmt, re.I | re.S)
         if create:
             table = create.group(1).lower()
@@ -292,6 +308,7 @@ def quote_flow_user_type(sql: str) -> str:
 
 
 def convert(sql: str) -> str:
+    sql = sql.removeprefix(HEADER)
     sql = re.sub(r"DO\s+\$\$.*?END\s+\$\$\s*;",
                  "-- skipped PostgreSQL DO block (达梦用 Java/应用层回填)\n",
                  sql, flags=re.I | re.S)

@@ -5,7 +5,7 @@
 ON DUPLICATE KEY UPDATE NOTHING（docs/5.1.0 SQLReference/insert）。
 5.1 的 ALTER TABLE 没有 ADD COLUMN IF NOT EXISTS：列已经在 CREATE TABLE 里就删掉这条 ALTER；
 否则改写成 information_schema DO 块（同 V9/V10 / scripts/og/V8_*_lite.sql），禁止输出里残留该语法。
-5.1 的 CREATE INDEX 没有 WHERE，部分索引去掉谓词。
+5.1 的 CREATE INDEX 没有 WHERE，普通索引去掉谓词，唯一索引各键改用 (CASE WHEN ... END)。
 建库必须 DBCOMPATIBILITY 'PG'，默认库是 Oracle 兼容。
 PG / 金仓仍走 db/migration，不要改原脚本。
 """
@@ -14,6 +14,18 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+
+try:
+    from scripts.pg_sql import SQL_NON_CODE, rewrite_partial_indexes
+except ModuleNotFoundError as exc:
+    if exc.name not in {"scripts", "scripts.pg_sql"}:
+        raise
+    # 独立脚本或按文件路径加载时，仅在导入期间加入同级目录。
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from pg_sql import SQL_NON_CODE, rewrite_partial_indexes
+    finally:
+        sys.path.pop(0)
 
 
 _VECTOR_FALLBACK = """ALTER TABLE ai_knowledge_asset ADD COLUMN content_text TEXT;
@@ -120,28 +132,13 @@ def convert(sql: str) -> str:
     sql = "".join(kept)
     # 仍带 IF NOT EXISTS 的 → DO 块；禁止裸留该语法
     sql = rewrite_add_column_if_not_exists(sql)
-    if re.search(r"(?i)\bADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\b", sql):
+    if re.search(r"(?i)\bADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\b", SQL_NON_CODE.sub(" ", sql)):
         raise ValueError(
             "openGauss-lite 禁止输出 ADD COLUMN IF NOT EXISTS；"
             "请改为 information_schema DO 块（见 scripts/og/V8_oper_log_chain_guard_lite.sql）"
         )
     # lite 没装 PostGIS / pgvector。只改写块自身，不能从更早的 DO $$ 一直配到文件末尾。
-    sql = rewrite_do_blocks(sql)
-
-    def index_repl(m: re.Match[str]) -> str:
-        head = m.group(1)
-        where = m.group(2)
-        if re.search(r"\bUNIQUE\b", head, re.I) and re.search(r"IS\s+NOT\s+NULL", where, re.I):
-            head = re.sub(r"(?i)CREATE\s+UNIQUE\s+INDEX", "CREATE INDEX", head)
-        return head + ";"
-
-    sql = re.sub(
-        r"(CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+ON\s+\S+\s*\([^)]+\))\s+WHERE\s+(.*?);",
-        index_repl,
-        sql,
-        flags=re.I | re.S,
-    )
-    return sql
+    return rewrite_partial_indexes(rewrite_do_blocks(sql), parenthesize=True)
 
 
 def main() -> None:
