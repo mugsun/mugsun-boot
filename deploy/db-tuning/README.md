@@ -10,7 +10,7 @@
 | `dm8.ini` | 达梦 DM8 | 信创 ARM64 / x86_64 |
 | `kingbase-v8.conf` | 人大金仓 KingbaseES | 信创 ARM64 / x86_64 |
 
-## 应用层配套建议（JVM + HikariCP + Java 21 虚拟线程）
+## 应用层配套建议（JVM + HikariCP + Java 25 虚拟线程）
 
 - **JVM**：`-Xms2g -Xmx4g -XX:+UseZGC -XX:+ZGenerational`（或 G1GC），并开启 `-Djdk.tracePinnedThreads=full` 巡检零 Pin。
 - **HikariCP**：单实例 `maximum-pool-size = 32 ~ 64`（遵循 `core * 2 ~ 4` 原则，严禁盲目设成 500 导致数据库上下文切换雪崩）。

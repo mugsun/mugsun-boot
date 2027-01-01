@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
-# 一条命令起全套用的后端镜像（jarmode=tools 分层展开 + JDK 21 AppCDS）：构建上下文是 mugsun-boot 仓库根目录。
+# 一条命令起全套用的后端镜像（jarmode=tools 分层展开 + JDK 25 AppCDS）：构建上下文是 mugsun-boot 仓库根目录。
 # mugsun-core 用 Maven Central 上的发布版（版本见根 pom 的 mugsun.version），和其他依赖一起下载，不用先在镜像里构建。
 # 默认带 -Pfull,kingbase,dameng,mysql 构建（显式 -P 会关掉默认激活的 full，所以 full 要写上）：
 # 镜像内置 PG / 人大金仓 / 达梦 / openGauss / MySQL 驱动，换库只改 JDBC_URL；Oracle 23 / SQL Server 2022
 # 驱动体积较大默认不打入，需要时传 --build-arg MUGSUN_DB_PROFILES="full,kingbase,dameng,mysql,oracle,sqlserver"。
 # 基础镜像固定 digest（多架构 index；升级时同步更新 tag 与 digest）
-FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976 AS build
 ARG MUGSUN_DB_PROFILES="full,kingbase,dameng,mysql"
 ARG MAVEN_MIRROR_URL=
 WORKDIR /build
@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/root/.m2 \
     java -Djarmode=tools -jar /tmp/app.jar extract --layers --destination /build/extracted; \
     rm -f /tmp/app.jar
 
-FROM eclipse-temurin:21-jre-jammy@sha256:f04fb34e053148344e83317976114ec3f37e4b830ec8bdab5a2fe3cecd7d010b
+FROM eclipse-temurin:25-jre-noble@sha256:e1f573688f5faf6da5726c0edc3a52bfd8b160f512532ba3aa5a37a79d5c9ffb
 # 固定 uid/gid 10001：init 按它 chown 后端专用的密钥文件（0600）
 RUN groupadd -r -g 10001 mugsun && useradd -r -u 10001 -g mugsun -d /app mugsun \
     && mkdir -p /app/logs /var/lib/mugsun/files \
@@ -40,7 +40,7 @@ COPY --from=build --chown=mugsun:mugsun /build/extracted/application/ /app/
 USER mugsun
 WORKDIR /app
 
-# 构建期离线生成 JDK 21 AppCDS 共享类归档（零外网/库依赖、零敏感文件残留、干净 exit 0）
+# 构建期离线生成 JDK 25 AppCDS 共享类归档（零外网/库依赖、零敏感文件残留、干净 exit 0）
 RUN set -e; \
     mkdir -p /tmp/cds-home /tmp/cds-logs /tmp/cds-tmp; \
     CDS_TMP_SM4="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"; \

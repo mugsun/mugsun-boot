@@ -171,7 +171,7 @@ class ReadOnlyAnnotationGuardTest {
 			}
 			try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
 				Iterable<? extends JavaFileObject> units = fm.getJavaFileObjectsFromPaths(javaFiles);
-				JavacTask task = (JavacTask) compiler.getTask(null, fm, null, List.of("--release", "21"), null, units);
+				JavacTask task = (JavacTask) compiler.getTask(null, fm, null, List.of("--release", "25"), null, units);
 				for (CompilationUnitTree cu : task.parse()) {
 					Path file = Path.of(cu.getSourceFile().toUri());
 					String rel = root.relativize(file).toString().replace('\\', '/');

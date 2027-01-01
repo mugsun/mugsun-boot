@@ -20,7 +20,7 @@ import java.util.function.Supplier;
 /**
  * 外部调用韧性门面（Resilience4j CircuitBreaker + Retry）：
  * 统一保护大模型 HTTP（{@code ai-llm}）、短信网关（{@code sms}）、邮件 SMTP（{@code mail}）与对象存储探测
- * （{@code oss-probe}）等外呼通道，防止上游抖动或 5xx 拖垮 JDK 21 虚拟线程与数据库连接池。
+ * （{@code oss-probe}）等外呼通道，防止上游抖动或 5xx 拖垮 JDK 25 虚拟线程与数据库连接池。
  * 熔断器状态与调用计数自动导出至 Prometheus（{@code resilience4j_circuitbreaker_state}）及 Actuator Health。
  */
 public class ExternalCallResilience {

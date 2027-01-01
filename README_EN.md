@@ -9,13 +9,13 @@
 
   <h1>mugsun-boot</h1>
 
-  <p><strong>Production-ready modular monolith on JDK 21, Spring Boot 4.1 &amp; Jackson 3 — single-baseline 6-dialect Flyway migrations, SM2/SM3/SM4 cryptography, and pluggable AI / GIS / Analytics modules.</strong></p>
+  <p><strong>Production-ready modular monolith on JDK 25, Spring Boot 4.1 &amp; Jackson 3 — single-baseline 6-dialect Flyway migrations, SM2/SM3/SM4 cryptography, and pluggable AI / GIS / Analytics modules.</strong></p>
 
   <p>
     <a href="https://github.com/mugsun/mugsun-boot/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-boot?style=flat-square&color=1d84ff" alt="Release" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/quality-gate.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/quality-gate.yml?branch=main&style=flat-square&label=Quality%20Gate" alt="Quality Gate" /></a>
-    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" /></a>
+    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-25%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 25+" /></a>
     <a href="./pom.xml"><img src="https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.1" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-boot?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
   </p>
@@ -89,7 +89,7 @@
 
 ## Why mugsun-boot
 
-- **Modern, Clean Java Baseline**: Built on **JDK 21**, **Spring Boot 4.1.4**, and pure **Jackson 3** (`tools.jackson.*`, with Maven Enforcer banning Jackson 2 bridges), powered by MyBatis-Flex, Sa-Token, JetCache, and [mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0`.
+- **Modern, Clean Java Baseline**: Built on **JDK 25**, **Spring Boot 4.1.4**, and pure **Jackson 3** (`tools.jackson.*`, with Maven Enforcer banning Jackson 2 bridges), powered by MyBatis-Flex, Sa-Token, JetCache, and [mugsun-core](https://github.com/mugsun/mugsun-core) `2.0.0`.
 - **Single-JAR Modular Monolith**: **5 Maven modules** (`1,001` main Java classes, `119` REST controllers, `1,964` test methods). Optional **GIS**, **Analytics**, and **AI** modules can be pruned at build time via Maven profiles or toggled at runtime via env vars.
 - **One Codebase, Six SQL Dialects**: Single-baseline `V1__baseline.sql` migrations for **PostgreSQL 16**, **MySQL 8.4**, **Dameng DM8**, **openGauss 6**, **Oracle 23**, and **SQL Server 2022** (plus **KingbaseES 9** PG-compat), protected by immutable SHA-256 release checks in CI.
 - **Defense-in-Depth & Verified Quality**: Native **SM2 / SM3 / SM4-GCM** cryptography, concurrency-bounded **Argon2id**, **SM3+SM2 tamper-evident audit hash-chain**, fail-closed multi-tenancy, and a **3-Stage OIDC Quality Gate** (**100% PITest mutation coverage** across 12 core security classes, jqwik property tests, and Sigstore provenance attestation).
@@ -122,7 +122,7 @@ Turnkey zero-compilation read-only demo kit for a 2 vCPU / 4 GB VPS (see [`deplo
 ```
 
 <details>
-<summary><strong>Local Development (JDK 21 + Maven 3.9+) &amp; Health Check</strong></summary>
+<summary><strong>Local Development (JDK 25 + Maven 3.9+) &amp; Health Check</strong></summary>
 
 [mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0` is published on Maven Central and resolves automatically. Always build and run from the repository root with `-am` so local modules stay in sync:
 
@@ -183,7 +183,7 @@ flowchart LR
     PC["Admin Console<br/>mugsun-pc"]
     WEB["Web App<br/>@mugsun/track-web"]
 
-    subgraph BOOT["mugsun-boot (Executable JAR · Spring Boot 4.1 + JDK 21)"]
+    subgraph BOOT["mugsun-boot (Executable JAR · Spring Boot 4.1 + JDK 25)"]
         CORE["core<br/>RBAC · Multi-Tenancy · Workflow · OAuth2 · Audit"]
         TRACK["track (optional)<br/>Event Analytics · Web Vitals · Session Replay"]
         GIS["gis (optional)<br/>Layers · Spatial Queries · MVT Vector Tiles"]
@@ -251,7 +251,7 @@ See [Architecture](https://mugsun.com/en/guide/architecture) and [Module Assembl
 
 ### One-Command Package Rename & Module Pruning CLI
 
-Zero-dependency Python 3 customizer ([`scripts/customize.py`](./scripts/customize.py)) rewrites project Maven coordinates and Java root packages (while strictly preserving upstream `com.mugsun:mugsun-bom:1.1.0` and `mugsun-starter-*` dependencies), prunes unwanted optional modules (`gis`, `track`, `ai`) and SQL dialects, and updates `AutoConfiguration.imports`, `@MapperScan`, `logback-spring.xml`, `Dockerfile`, and the Helm chart:
+Zero-dependency Python 3 customizer ([`scripts/customize.py`](./scripts/customize.py)) rewrites project Maven coordinates and Java root packages (while strictly preserving upstream `com.mugsun:mugsun-bom:2.0.0` and `mugsun-starter-*` dependencies), prunes unwanted optional modules (`gis`, `track`, `ai`) and SQL dialects, and updates `AutoConfiguration.imports`, `@MapperScan`, `logback-spring.xml`, `Dockerfile`, and the Helm chart:
 
 ```bash
 # Keep core + ai + server on PostgreSQL and emit a standalone project

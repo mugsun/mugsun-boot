@@ -27,7 +27,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
 /**
- * 微信小程序高可用客户端（零新增依赖，基于 JDK 21 {@link HttpClient}）：
+ * 微信小程序高可用客户端（零新增依赖，基于 JDK 25 {@link HttpClient}）：
  * <ul>
  *   <li>使用 {@code POST /cgi-bin/stable_token} 获取中控凭证（绝不调用易覆写失效的旧版 {@code cgi-bin/token}）；</li>
  *   <li>Redis 分布式缓存（提前 300s 过期安全阈值）+ 分布式锁（SET NX EX）+ 双重检查，无 Redis 时降级进程内锁+缓存；</li>

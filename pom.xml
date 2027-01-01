@@ -36,9 +36,9 @@
 	</modules>
 
 	<properties>
-		<java.version>21</java.version>
+		<java.version>25</java.version>
 		<!-- mugsun-core 使用 Maven Central 发布版（基于 Spring Boot 4 + Jackson 3，托管 jqwik） -->
-		<mugsun.version>1.2.0</mugsun.version>
+		<mugsun.version>2.0.0</mugsun.version>
 		<kingbase.jdbc.version>9.0.1.jre7</kingbase.jdbc.version>
 		<dameng.jdbc.version>8.1.3.140</dameng.jdbc.version>
 		<jts.version>1.20.0</jts.version>

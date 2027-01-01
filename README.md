@@ -9,13 +9,13 @@
 
   <h1>mugsun-boot</h1>
 
-  <p><strong>基于 JDK 21、Spring Boot 4.1 与 Jackson 3 的模块化企业级后端：六库方言单基线 Flyway、SM2/SM3/SM4 国密安全底座，以及可插拔 AI / GIS / 埋点模块。</strong></p>
+  <p><strong>基于 JDK 25、Spring Boot 4.1 与 Jackson 3 的模块化企业级后端：六库方言单基线 Flyway、SM2/SM3/SM4 国密安全底座，以及可插拔 AI / GIS / 埋点模块。</strong></p>
 
   <p>
     <a href="https://github.com/mugsun/mugsun-boot/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-boot?style=flat-square&color=1d84ff" alt="Release" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/quality-gate.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/quality-gate.yml?branch=main&style=flat-square&label=Quality%20Gate" alt="Quality Gate" /></a>
-    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" /></a>
+    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-25%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 25+" /></a>
     <a href="./pom.xml"><img src="https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.1" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-boot?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
   </p>
@@ -89,7 +89,7 @@
 
 ## 为什么选择 mugsun-boot
 
-- **前沿且干净的技术基线**：基于 **JDK 21**、**Spring Boot 4.1.4** 与纯 **Jackson 3**（`tools.jackson.*`，Maven Enforcer 强制禁止 Jackson 2 桥接包），集成 MyBatis-Flex、Sa-Token、JetCache 与 [mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0`。
+- **前沿且干净的技术基线**：基于 **JDK 25**、**Spring Boot 4.1.4** 与纯 **Jackson 3**（`tools.jackson.*`，Maven Enforcer 强制禁止 Jackson 2 桥接包），集成 MyBatis-Flex、Sa-Token、JetCache 与 [mugsun-core](https://github.com/mugsun/mugsun-core) `2.0.0`。
 - **单可执行 JAR 模块化单体**：全仓 **5 个 Maven 模块**（`1,001` 个主源类、`119` 个 REST 控制器、`1,964` 个测试方法）；**GIS、埋点分析、AI** 既支持打包期按 Maven Profile 裁剪，也支持运行期环境变量开关。
 - **一套代码适配六大数据库方言**：PostgreSQL 16、MySQL 8.4、达梦 DM8、openGauss 6、Oracle 23 与 SQL Server 2022（兼容人大金仓 KingbaseES 9），均维护单一 `V1__baseline.sql` 并由 CI 哈希锁守卫不可篡改。
 - **生产级安全与工程护栏**：内置国密 **SM2 / SM3 / SM4-GCM**、并发有界 **Argon2id**、**SM3+SM2 防篡改审计哈希链**、Fail-Closed 多租户隔离，以及三阶段 OIDC 质量门禁（12 个核心安全类 **PITest 100% 变异覆盖** + jqwik 属性测试 + Sigstore 溯源证明）。
@@ -122,7 +122,7 @@ docker compose -f docker-compose.full.yml run --rm init show
 ```
 
 <details>
-<summary><strong>本地源码开发（JDK 21 + Maven 3.9+）与健康探活</strong></summary>
+<summary><strong>本地源码开发（JDK 25 + Maven 3.9+）与健康探活</strong></summary>
 
 依赖的 [mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0` 已发布至 Maven Central，构建时自动下载。请在仓库根目录执行（构建务必带 `-am`，避免取到本地旧快照）：
 
@@ -183,7 +183,7 @@ flowchart LR
     PC["管理后台<br/>mugsun-pc"]
     WEB["业务页面<br/>@mugsun/track-web"]
 
-    subgraph BOOT["mugsun-boot（单可执行 JAR · Spring Boot 4.1 + JDK 21）"]
+    subgraph BOOT["mugsun-boot（单可执行 JAR · Spring Boot 4.1 + JDK 25）"]
         CORE["core<br/>RBAC · 多租户 · 工作流 · 开放平台 · 国密审计"]
         TRACK["track（可选）<br/>埋点聚合 · Web Vitals · 会话回放"]
         GIS["gis（可选）<br/>图层 · 空间查询 · 矢量瓦片"]
@@ -251,7 +251,7 @@ flowchart LR
 
 ### 一键自定义包名与模块裁剪 CLI
 
-零外部依赖的 Python 3 脚手架 [`scripts/customize.py`](./scripts/customize.py)，一键将仓库重写为业务自有 Maven 坐标与 Java 根包名（完整保留上游 `com.mugsun:mugsun-bom:1.1.0` 与 `mugsun-starter-*` 依赖）、裁剪不需要的可选模块（`gis` / `track` / `ai`）与数据库方言，并同步更新 `Spring AutoConfiguration.imports`、`@MapperScan`、`logback-spring.xml`、`Dockerfile` 与 Helm Chart：
+零外部依赖的 Python 3 脚手架 [`scripts/customize.py`](./scripts/customize.py)，一键将仓库重写为业务自有 Maven 坐标与 Java 根包名（完整保留上游 `com.mugsun:mugsun-bom:2.0.0` 与 `mugsun-starter-*` 依赖）、裁剪不需要的可选模块（`gis` / `track` / `ai`）与数据库方言，并同步更新 `Spring AutoConfiguration.imports`、`@MapperScan`、`logback-spring.xml`、`Dockerfile` 与 Helm Chart：
 
 ```bash
 # 仅保留 core + ai + server，锁定 PostgreSQL 方言并生成独立工程

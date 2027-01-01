@@ -83,7 +83,7 @@ public class MailNotifyChannel implements MessageChannel {
 		return channelMapper.selectOneByQuery(QueryWrapper.create().eq("channel", code()));
 	}
 
-	/** 按配置行取发送器：指纹一致直接复用，否则使用 ReentrantLock 重建（避免 JDK21 虚拟线程 Pinning） */
+	/** 按配置行取发送器：指纹一致直接复用，否则使用 ReentrantLock 重建（适配 JDK 25 虚拟线程） */
 	private JavaMailSenderImpl senderOf(SysNotifyChannel cfg) {
 		String fp = fingerprintOf(cfg);
 		if (!fp.equals(fingerprint)) {

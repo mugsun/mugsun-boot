@@ -10,7 +10,7 @@ import java.util.Map;
 /**
  * 异步任务上下文透传：在提交线程（请求线程）捕获当前有效租户、SLF4J MDC（traceId/spanId）
  * 以及 Micrometer {@link ContextSnapshot}（Observation / OpenTelemetry Span 上下文），
- * 于工作线程（@Async/JDK 21 虚拟线程）恢复并在 finally 严格清理——
+ * 于工作线程（@Async/JDK 25 虚拟线程）恢复并在 finally 严格清理——
  * 杜绝虚拟线程复用导致的租户串号与分布式追踪链路断点。
  */
 public class TenantTaskDecorator implements TaskDecorator {

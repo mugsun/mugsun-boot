@@ -60,11 +60,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK 21
+      - name: Set up JDK 25
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
           cache: maven
 
       - name: Full install with JaCoCo coverage (unit + integration + guards)
@@ -127,11 +127,11 @@ jobs:
           path: subject-boot
           persist-credentials: false
 
-      - name: Set up JDK 21 (Maven cache for offline Trivy POM resolution)
+      - name: Set up JDK 25 (Maven cache for offline Trivy POM resolution)
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
           cache: maven
 
       - name: Warm local ~/.m2 from trusted main (zero untrusted code execution)

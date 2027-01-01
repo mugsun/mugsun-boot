@@ -65,7 +65,7 @@ class LogbackEcsAndContextPropagationTest {
 	}
 
 	@Test
-	@DisplayName("TenantTaskDecorator 在 JDK 21 虚拟线程间同时透传 TenantContext、MDC 与 Micrometer ContextSnapshot")
+	@DisplayName("TenantTaskDecorator 在 JDK 25 虚拟线程间同时透传 TenantContext、MDC 与 Micrometer ContextSnapshot")
 	void virtualThreadTaskDecoratorPropagatesTenantMdcAndContextSnapshot() throws Exception {
 		ThreadLocal<String> customSpanHolder = new ThreadLocal<>();
 		ContextRegistry.getInstance().registerThreadLocalAccessor(

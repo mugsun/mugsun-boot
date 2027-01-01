@@ -12,7 +12,7 @@ import org.springframework.scheduling.annotation.AsyncConfigurer;
 import java.util.concurrent.Executor;
 
 /**
- * @Async 执行器：JDK21 虚拟线程 + 有界并发上限 + 租户上下文透传装饰器 + 显式未捕获异常处理器。
+ * @Async 执行器：JDK 25 虚拟线程 + 有界并发上限 + 租户上下文透传装饰器 + 显式未捕获异常处理器。
  * 防止虚拟线程突发尖峰打爆数据库连接池，并避免异步通知/审计日志异常被静默吞掉。
  */
 @Configuration

@@ -9,7 +9,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 守护测试：@Async/请求跑在虚拟线程上（JDK 21），在 synchronized 上等待会钉住载体线程。
+ * 守护测试：@Async/请求跑在虚拟线程上（JDK 25），锁内执行 IO 阻塞应统一使用 ReentrantLock。
  * 以下类的锁内有数据库/网络/IO 阻塞（操作日志落库、对象存储客户端重建、PowerJob 客户端登录），
  * 必须用 ReentrantLock，不得改回 synchronized（曾导致连接池永久耗尽、CI 卡死）。
  */

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # ============================================================
-# Mugsun 后端一体化镜像（多阶段构建：jarmode=tools 分层展开 + JDK 21 AppCDS）
+# Mugsun 后端一体化镜像（多阶段构建：jarmode=tools 分层展开 + JDK 25 AppCDS）
 #
 # 构建上下文是本仓库的上一级目录，本仓库的目录名要是 mugsun-boot。在本仓库执行：
 #   docker build -f Dockerfile -t mugsun/boot:latest ..
@@ -13,10 +13,10 @@
 
 # ---------- 阶段 1：源码构建与分层展开 ----------
 # 基础镜像固定 digest（多架构 index；升级时同步更新 tag 与 digest）；构建阶段在宿主机架构原生编译平台无关 JAR
-FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976 AS build
 WORKDIR /build
 
-# mugsun-core 1.1.0 由 Maven Central / 本地 .m2 缓存直接解析，无需同级 mugsun-core/ 源码上下文
+# mugsun-core 2.0.0 由 Maven Central / 本地 .m2 缓存直接解析，无需同级 mugsun-core/ 源码上下文
 
 # 默认带 -Pfull,kingbase,dameng,mysql 构建（显式 -P 会关掉默认激活的 full，所以 full 要写上）：
 # 镜像内置 PG / 人大金仓 / 达梦 / openGauss / MySQL JDBC 驱动；Oracle 23 与 SQL Server 2022 驱动体积较大，
@@ -43,8 +43,8 @@ RUN --mount=type=cache,target=/root/.m2 \
     java -Djarmode=tools -jar /tmp/app.jar extract --layers --destination /build/extracted; \
     rm -f /tmp/app.jar
 
-# ---------- 阶段 2：精简运行时（非 root + 分层缓存 + JDK 21 AppCDS） ----------
-FROM eclipse-temurin:21-jre-jammy@sha256:f04fb34e053148344e83317976114ec3f37e4b830ec8bdab5a2fe3cecd7d010b
+# ---------- 阶段 2：精简运行时（非 root + 分层缓存 + JDK 25 AppCDS） ----------
+FROM eclipse-temurin:25-jre-noble@sha256:e1f573688f5faf6da5726c0edc3a52bfd8b160f512532ba3aa5a37a79d5c9ffb
 
 LABEL org.opencontainers.image.title="mugsun-boot" \
       org.opencontainers.image.description="Mugsun 快速开发平台后端" \
@@ -65,7 +65,7 @@ COPY --from=build --chown=mugsun:mugsun /build/extracted/application/ /app/
 USER mugsun
 WORKDIR /app
 
-# 构建期离线生成 JDK 21 AppCDS 共享类归档（不连库/不连 Redis/无外网依赖，固定 <=32G 压缩指针堆兼容任意容器内存，
+# 构建期离线生成 JDK 25 AppCDS 共享类归档（不连库/不连 Redis/无外网依赖，固定 <=32G 压缩指针堆兼容任意容器内存，
 # 训练期临时随机密钥与日志随同层彻底删除，零敏感残留、干净 exit 0）
 RUN set -e; \
     mkdir -p /tmp/cds-home /tmp/cds-logs /tmp/cds-tmp; \

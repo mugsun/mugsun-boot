@@ -54,7 +54,7 @@ export MUGSUN_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces
 ## 3. 预置仪表盘与告警规则
 
 ### 仪表盘（位于 Grafana 文件夹 `Mugsun Boot`）
-1. **Mugsun Boot - Service Overview** (`mugsun-boot-overview.json`)：在线实例数、HTTP RPS、P50/P95/P99 延迟、5xx 错误率、Top 10 慢接口、JVM 堆与 GC、Java 21 虚拟线程 Pin 事件及 HikariCP 池概览。
+1. **Mugsun Boot - Service Overview** (`mugsun-boot-overview.json`)：在线实例数、HTTP RPS、P50/P95/P99 延迟、5xx 错误率、Top 10 慢接口、JVM 堆与 GC、Java 25 虚拟线程运行指标及 HikariCP 池概览。
 2. **Mugsun Boot - Resilience & Security** (`mugsun-boot-resilience-security.json`)：Resilience4j 熔断器状态/调用结果/失败率/重试、`/auth/*` 认证吞吐、429 限流与舱壁保护、Argon2id/KDF 并发信号量与过载拒绝。
 3. **Mugsun Boot - Database & Cache** (`mugsun-boot-db-cache.json`)：多数据源 HikariCP 连接与等待/占用耗时、Redis Lettuce 命令延迟与吞吐、JetCache/Spring Cache 命中率、Flyway 启动就绪耗时与 Actuator 健康监控。
 

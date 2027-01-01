@@ -73,7 +73,7 @@ public class OssService {
 		this.hostResolver = hostResolver == null ? OutboundUrlValidator.SYSTEM_RESOLVER : hostResolver;
 	}
 
-	/** 不用 synchronized：锁内有阻塞 IO，虚拟线程在 synchronized 上会钉住载体线程（JDK 21） */
+	/** 不用 synchronized：锁内有阻塞 IO，统一使用 ReentrantLock 避免锁竞争阻塞虚拟线程调度（JDK 25） */
 	private final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
 
 	/** 当前启用的存储平台名；无启用配置时回退 yaml 默认平台 */
