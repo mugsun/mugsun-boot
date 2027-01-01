@@ -61,10 +61,24 @@
 		<spotbugs-maven-plugin.version>4.10.5.0</spotbugs-maven-plugin.version>
 		<findsecbugs.version>1.14.0</findsecbugs.version>
 		<jacoco.version>0.8.16</jacoco.version>
+		<archunit.version>1.4.2</archunit.version>
+		<jsqlparser.version>5.2</jsqlparser.version>
 	</properties>
 
 	<dependencyManagement>
 		<dependencies>
+			<dependency>
+				<groupId>com.tngtech.archunit</groupId>
+				<artifactId>archunit-junit5</artifactId>
+				<version>${archunit.version}</version>
+				<scope>test</scope>
+			</dependency>
+			<dependency>
+				<groupId>com.github.jsqlparser</groupId>
+				<artifactId>jsqlparser</artifactId>
+				<version>${jsqlparser.version}</version>
+				<scope>test</scope>
+			</dependency>
 			<!-- 置于 mugsun-bom 之前，统一对齐全仓 bcprov/bcutil/bcpkix/bcjmail 版本并消除 split-package 与上游 CVE -->
 			<dependency>
 				<groupId>org.bouncycastle</groupId>
@@ -203,7 +217,9 @@
 				<artifactId>maven-enforcer-plugin</artifactId>
 				<executions>
 					<execution>
-						<id>banned-ai-mcp-dependencies</id>
+						<!-- validate 与 mvn enforcer:enforce 共用三条传递依赖规则。 -->
+						<id>default-cli</id>
+						<phase>validate</phase>
 						<goals>
 							<goal>enforce</goal>
 						</goals>
@@ -225,20 +241,7 @@
 									</includes>
 									<message>SPRING-AI-GUARD：禁止引入 MCP SDK（io.modelcontextprotocol*）和放行清单以外的 Spring AI 包（MCP、自动装配、starter、模型接入包）。本项目使用鉴权版 /api/mcp 与 AiLlmClient 统一出站校验；增补依赖须先经安全评审。</message>
 								</bannedDependencies>
-							</rules>
-							<fail>true</fail>
-						</configuration>
-					</execution>
-					<!-- 冻结 starter 守卫：core 的 XSS starter 与节假日 starter 不得引入。
-					     boot 已内置 XSS 过滤器（security.xss）与节假日实现（common/holiday 及基线建表），
-					     同时启用 starter 会引起双过滤与建表冲突。 -->
-					<execution>
-						<id>freeze-starter-xss-holidays</id>
-						<goals>
-							<goal>enforce</goal>
-						</goals>
-						<configuration>
-							<rules>
+								<!-- 冻结已由业务实现的 XSS 和节假日 starter -->
 								<bannedDependencies>
 									<searchTransitive>true</searchTransitive>
 									<excludes>
@@ -247,18 +250,7 @@
 									</excludes>
 									<message>FROZEN-STARTERS：禁止引入 core 的 mugsun-starter-xss 与 mugsun-starter-holidays。boot 已内置 XSS 过滤器与节假日实现，同时启用 starter 会双过滤/双建表类冲突；解冻须经评审并同步更新本规则与 scripts/check-banned-dependencies.sh。</message>
 								</bannedDependencies>
-							</rules>
-							<fail>true</fail>
-						</configuration>
-					</execution>
-					<!-- Jackson 3 全量切换守卫：禁止重新拉入 Spring Boot 4 的 Jackson 2 自动装配桥接包 -->
-					<execution>
-						<id>ban-jackson2-autoconfigure</id>
-						<goals>
-							<goal>enforce</goal>
-						</goals>
-						<configuration>
-							<rules>
+								<!-- Jackson 3 单管道，禁止 Jackson 2 自动装配桥接 -->
 								<bannedDependencies>
 									<searchTransitive>true</searchTransitive>
 									<excludes>

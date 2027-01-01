@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### 新增
+- `ArchUnitArchitectureGuardTest` 用 ArchUnit 1.4.2 检查分层依赖、Bean 构造器、
+  事务内远程 I/O、实体继承及端点鉴权和返回类型，并检查存量例外是否失效。
+- `SqlAstMigrationGuardTest` 用 JSqlParser 5.2 检查主库和埋点库迁移中的
+  凭证列宽、Oracle 空串默认值和逻辑删除唯一索引，DDL 解析失败时报告文件及行号。
 - 新增六方言 V20 迁移（`gis_layer.source_digest` 与 `feature_digest`）及
   埋点库 T6 迁移（`track_replay_block` 分片预留表、`cleaning` 冻结标记与
   `legacy_last_seq`），支撑 GIS O(1) 副本就绪校验与回放多段 Claim-Check。
@@ -17,6 +21,8 @@
   与 `NoStorageIoInTransactionGuardTest`（禁事务内直调对象存储 I/O）。
 
 ### 变更
+- `SqlReservedWordGuardTest` 和 `ColumnCapacityGuardTest` 改用 JSqlParser 5.2
+  的 SQL AST 检查表名、列名、字段类型与约束。
 - `docker-compose.demo.yml` 向 `pc` 容器透传 `MUGSUN_DEMO_MODE`、
   `MUGSUN_DEMO_USERNAME` 与 `MUGSUN_DEMO_PASSWORD` 运行时演示配置。
 - GIS 矢量瓦片端点支持 `ETag`、`If-None-Match` 304 零渲染短路与 `?v=`

@@ -1,5 +1,6 @@
 package com.mugsun.boot.db;
 
+import net.sf.jsqlparser.statement.alter.AlterOperation;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -10,11 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,20 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 仅显式放行第三方不可变表字段（{@code flow_user.type}、{@code undo_log.context}）。
  */
 class SqlReservedWordGuardTest {
-
-	private static final List<String> MAIN_DIRS = List.of(
-		"mugsun-boot-core/src/main/resources/db/migration",
-		"mugsun-boot-core/src/main/resources/db/migration-mysql",
-		"mugsun-boot-core/src/main/resources/db/migration-dm",
-		"mugsun-boot-core/src/main/resources/db/migration-og",
-		"mugsun-boot-core/src/main/resources/db/migration-oracle",
-		"mugsun-boot-core/src/main/resources/db/migration-sqlserver"
-	);
-
-	private static final List<String> TRACK_DIRS = List.of(
-		"mugsun-boot-track/src/main/resources/db/track/migration",
-		"mugsun-boot-track/src/main/resources/db/track/migration-mysql"
-	);
 
 	/** 仅允许第三方不可变表字段豁免（Warm-Flow / Seata） */
 	private static final Set<String> ALLOWLIST = Set.of(
@@ -63,54 +46,21 @@ class SqlReservedWordGuardTest {
 		"smallint", "boolean", "float", "double", "decimal", "numeric", "char", "nchar", "nvarchar"
 	);
 
-	/** 用于区分列名（如 key VARCHAR(64)）与 MySQL 表内索引声明（KEY idx_x (col)） */
-	private static final Set<String> SQL_DATA_TYPES = Set.of(
-		"varchar", "varchar2", "nvarchar", "char", "nchar", "bpchar",
-		"int", "int2", "int4", "int8", "integer", "bigint", "smallint", "tinyint", "mediumint",
-		"number", "numeric", "decimal", "float", "float8", "double", "binary_double",
-		"boolean", "bool", "bit", "text", "longtext", "mediumtext", "tinytext", "clob",
-		"blob", "bytea", "varbinary", "binary",
-		"timestamp", "timestamptz", "datetime", "datetime2", "date", "time",
-		"json", "jsonb", "uuid", "serial", "bigserial"
-	);
-
-	private static final Set<String> TABLE_CONSTRAINT_STARTERS = Set.of(
-		"constraint", "primary", "foreign", "unique", "check"
-	);
-
-	private static final Set<String> INLINE_INDEX_STARTERS = Set.of(
-		"index", "key", "fulltext", "spatial"
-	);
-
-	private static final Pattern CREATE_TABLE = Pattern.compile(
-		"(?i)\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:[\\w\"`\\[\\]]+\\.)?[\"`\\[]?([a-zA-Z_]\\w*)[\"`\\]]?\\s*\\(");
-
-	private static final Pattern ALTER_ADD_COL = Pattern.compile(
-		"(?i)\\bALTER\\s+TABLE\\s+(?:[\\w\"`\\[\\]]+\\.)?[\"`\\[]?([a-zA-Z_]\\w*)[\"`\\]]?\\s+ADD\\s+(?:(COLUMN)\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?[\"`\\[]?([a-zA-Z_]\\w*)[\"`\\]]?\\s+([a-zA-Z_]\\w*)?");
-
-	private static final Pattern FIRST_IDENT = Pattern.compile(
-		"^[\"`\\[]?([a-zA-Z_]\\w*)[\"`\\]]?\\s+(.*)", Pattern.DOTALL);
-
-	private static final Pattern NEXT_TOKEN = Pattern.compile(
-		"^([a-zA-Z_]\\w*)");
-
 	@Test
 	@DisplayName("主库 6 方言与埋点库 2 方言的全部表名/列名均零未豁免保留字冲突")
-	void allMigrationSqlHaveZeroUnallowlistedReservedWords() throws IOException {
-		Path root = findRepoRoot();
+	void allMigrationSqlHaveZeroUnallowlistedReservedWords() {
 		List<String> violations = new ArrayList<>();
-
-		for (String relDir : MAIN_DIRS) {
-			int tables = scanDir(root, relDir, violations);
-			assertThat(tables)
-				.as(relDir + " 应至少解析到 100 张主库表（防解析器静默空转）")
-				.isGreaterThanOrEqualTo(100);
-		}
-		for (String relDir : TRACK_DIRS) {
-			int tables = scanDir(root, relDir, violations);
-			assertThat(tables)
-				.as(relDir + " 应至少解析到 17 张埋点库表（防解析器静默空转）")
-				.isGreaterThanOrEqualTo(17);
+		for (var migration : SqlAstMigrationHelper.migrations()) {
+			var script = migration.script();
+			int tables = scan(script, violations);
+			if (script.source().endsWith("__baseline.sql")) {
+				assertThat(tables).as(script.source()).isGreaterThanOrEqualTo(migration.track() ? 17 : 100);
+				if (!migration.track()) {
+					// Seata 的 undo_log 由外部脚本提供，其豁免由下方第三方表夹具验证。
+					assertThat(script.fields()).extracting(SqlAstMigrationHelper.Field::key)
+						.contains("flow_user.type");
+				}
+			}
 		}
 
 		assertThat(violations)
@@ -168,232 +118,57 @@ class SqlReservedWordGuardTest {
 		assertThat(violations).noneSatisfy(v -> assertThat(v).contains("undo_log.context"));
 	}
 
-	private static int scanDir(Path root, String relDir, List<String> violations) throws IOException {
-		Path dir = root.resolve(relDir);
-		assertThat(dir).as("迁移目录应存在: " + relDir).isDirectory();
-		List<Path> files;
-		try (Stream<Path> s = Files.list(dir)) {
-			files = s.filter(Files::isRegularFile)
-				.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".sql"))
-				.sorted()
-				.toList();
-		}
-		assertThat(files).as(relDir + " 至少应有 1 份 .sql 文件").isNotEmpty();
-		int totalTables = 0;
-		for (Path file : files) {
-			String rel = root.relativize(file).toString().replace('\\', '/');
-			totalTables += scanSql(rel, Files.readString(file, StandardCharsets.UTF_8), violations);
-		}
-		return totalTables;
+	@Test
+	void rejectsSchemaQualifiedReservedTable() {
+		List<String> violations = new ArrayList<>();
+		assertThat(scanSql("s1", "CREATE TABLE dbo.[order] (id INT);", violations)).isEqualTo(1);
+		assertThat(violations).singleElement().asString().contains("table order");
+	}
+
+	@Test
+	void ignoresReservedTableInsideBlockComment() {
+		List<String> violations = new ArrayList<>();
+		assertThat(scanSql("s1", "/* CREATE TABLE \"order\" (id INT); */", violations)).isZero();
+		assertThat(violations).isEmpty();
 	}
 
 	static int scanSql(String sourceName, String rawSql, List<String> violations) {
-		String sql = stripComments(rawSql);
-		int tableCount = 0;
-
-		Matcher cm = CREATE_TABLE.matcher(sql);
-		while (cm.find()) {
-			String table = cm.group(1).toLowerCase(Locale.ROOT);
-			tableCount++;
-			if (RESERVED_WORDS.contains(table)) {
-				violations.add(sourceName + " -> table " + table + " 命中跨库保留字");
-			}
-			int bodyStart = cm.end();
-			int bodyEnd = findMatchingParen(sql, bodyStart);
-			if (bodyEnd < 0) {
-				violations.add(sourceName + " -> CREATE TABLE " + table + " 括号未闭合");
-				continue;
-			}
-			String body = sql.substring(bodyStart, bodyEnd);
-			for (String item : splitTopLevelCommas(body)) {
-				String trimmed = item.trim();
-				if (trimmed.isEmpty()) {
-					continue;
-				}
-				Matcher fm = FIRST_IDENT.matcher(trimmed);
-				if (!fm.find()) {
-					continue;
-				}
-				String first = fm.group(1).toLowerCase(Locale.ROOT);
-				String rest = fm.group(2).trim();
-				if (TABLE_CONSTRAINT_STARTERS.contains(first)) {
-					continue;
-				}
-				if (INLINE_INDEX_STARTERS.contains(first) && isInlineIndexClause(rest)) {
-					continue;
-				}
-				checkColumn(sourceName, table, first, violations);
-			}
-		}
-
-		Matcher am = ALTER_ADD_COL.matcher(sql);
-		while (am.find()) {
-			String table = am.group(1).toLowerCase(Locale.ROOT);
-			boolean explicitColumn = am.group(2) != null;
-			String col = am.group(3).toLowerCase(Locale.ROOT);
-			String next = am.group(4) == null ? "" : am.group(4).toLowerCase(Locale.ROOT);
-			if (!explicitColumn) {
-				if (TABLE_CONSTRAINT_STARTERS.contains(col)) {
-					continue;
-				}
-				if (INLINE_INDEX_STARTERS.contains(col) && !SQL_DATA_TYPES.contains(next)) {
-					continue;
-				}
-			}
-			checkColumn(sourceName, table, col, violations);
-		}
-		return tableCount;
+		return scan(SqlAstMigrationHelper.parse(sourceName, rawSql), violations);
 	}
 
-	private static boolean isInlineIndexClause(String rest) {
-		if (rest.startsWith("(")) {
-			return true;
+	static int scan(SqlAstMigrationHelper.Script script, List<String> violations) {
+		for (var create : script.tables()) {
+			checkTable(script.source(), create.getTable().getName(), violations);
 		}
-		Matcher nm = NEXT_TOKEN.matcher(rest);
-		if (nm.find()) {
-			String nextToken = nm.group(1).toLowerCase(Locale.ROOT);
-			if (SQL_DATA_TYPES.contains(nextToken)) {
-				return false;
-			}
-		}
-		return rest.contains("(");
-	}
-
-	private static void checkColumn(String sourceName, String table, String col, List<String> violations) {
-		if (!RESERVED_WORDS.contains(col)) {
-			return;
-		}
-		String fq = table + "." + col;
-		if (ALLOWLIST.contains(fq)) {
-			return;
-		}
-		violations.add(sourceName + " -> " + fq + " 命中跨库保留字");
-	}
-
-	private static int findMatchingParen(String sql, int startAfterOpen) {
-		int depth = 1;
-		boolean inStr = false;
-		int n = sql.length();
-		for (int i = startAfterOpen; i < n; i++) {
-			char ch = sql.charAt(i);
-			if (inStr) {
-				if (ch == '\'') {
-					if (i + 1 < n && sql.charAt(i + 1) == '\'') {
-						i++;
-						continue;
-					}
-					inStr = false;
+		for (var alter : script.alters()) {
+			checkTable(script.source(), alter.getTable().getName(), violations);
+			for (var action : alter.getAlterExpressions()) {
+				if (action.getNewTableName() != null) {
+					checkTable(script.source(), action.getNewTableName(), violations);
 				}
-			} else {
-				if (ch == '\'') {
-					inStr = true;
-				} else if (ch == '(') {
-					depth++;
-				} else if (ch == ')') {
-					depth--;
-					if (depth == 0) {
-						return i;
-					}
+				if (action.getOperation() == AlterOperation.RENAME && action.getColumnName() != null) {
+					checkColumn(script.source(), SqlAstMigrationHelper.id(alter.getTable().getName()),
+						SqlAstMigrationHelper.id(action.getColumnName()), violations);
 				}
 			}
 		}
-		return -1;
+		for (var field : script.fields()) {
+			checkColumn(script.source(), field.table(), field.name(), violations);
+		}
+		return script.tables().size();
 	}
 
-	private static List<String> splitTopLevelCommas(String body) {
-		List<String> out = new ArrayList<>();
-		StringBuilder buf = new StringBuilder();
-		int depth = 0;
-		boolean inStr = false;
-		int n = body.length();
-		for (int i = 0; i < n; i++) {
-			char ch = body.charAt(i);
-			if (inStr) {
-				buf.append(ch);
-				if (ch == '\'') {
-					if (i + 1 < n && body.charAt(i + 1) == '\'') {
-						buf.append('\'');
-						i++;
-						continue;
-					}
-					inStr = false;
-				}
-			} else {
-				if (ch == '\'') {
-					inStr = true;
-					buf.append(ch);
-				} else if (ch == '(') {
-					depth++;
-					buf.append(ch);
-				} else if (ch == ')') {
-					depth--;
-					buf.append(ch);
-				} else if (ch == ',' && depth == 0) {
-					out.add(buf.toString());
-					buf.setLength(0);
-				} else {
-					buf.append(ch);
-				}
-			}
+	private static void checkTable(String source, String identifier, List<String> violations) {
+		String table = SqlAstMigrationHelper.id(identifier);
+		if (RESERVED_WORDS.contains(table)) {
+			violations.add(source + " -> table " + table + " 命中跨库保留字");
 		}
-		if (!buf.isEmpty()) {
-			out.add(buf.toString());
-		}
-		return out;
 	}
 
-	private static String stripComments(String sql) {
-		StringBuilder out = new StringBuilder(sql.length());
-		int n = sql.length();
-		int i = 0;
-		while (i < n) {
-			char ch = sql.charAt(i);
-			if (ch == '\'') {
-				int j = i + 1;
-				while (j < n) {
-					if (sql.charAt(j) == '\'') {
-						if (j + 1 < n && sql.charAt(j + 1) == '\'') {
-							j += 2;
-							continue;
-						}
-						j++;
-						break;
-					}
-					j++;
-				}
-				out.append(sql, i, j);
-				i = j;
-			} else if (ch == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
-				int nl = sql.indexOf('\n', i + 2);
-				if (nl < 0) {
-					break;
-				}
-				out.append('\n');
-				i = nl + 1;
-			} else if (ch == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
-				int end = sql.indexOf("*/", i + 2);
-				out.append(' ');
-				if (end < 0) {
-					break;
-				}
-				i = end + 2;
-			} else {
-				out.append(ch);
-				i++;
-			}
+	private static void checkColumn(String source, String table, String column, List<String> violations) {
+		String key = table + "." + column;
+		if (RESERVED_WORDS.contains(column) && !ALLOWLIST.contains(key)) {
+			violations.add(source + " -> " + key + " 命中跨库保留字");
 		}
-		return out.toString();
-	}
-
-	private static Path findRepoRoot() {
-		Path dir = Path.of("").toAbsolutePath().normalize();
-		while (dir != null) {
-			if (Files.isDirectory(dir.resolve("mugsun-boot-core"))
-				&& Files.isDirectory(dir.resolve("mugsun-boot-track"))) {
-				return dir;
-			}
-			dir = dir.getParent();
-		}
-		throw new IllegalStateException("找不到 mugsun-boot 仓库根目录");
 	}
 }
