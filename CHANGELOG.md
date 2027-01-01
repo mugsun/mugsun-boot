@@ -5,6 +5,8 @@
 ## [Unreleased]
 
 ### 新增
+- `scripts/ai-stack-status.sh` 只读检查本地工具、同级仓库、端口与 Boot 健康状态，
+  按缺失服务给出启动命令，支持 JSON 输出和离线模拟。联调与停止步骤见 AGENTS.md。
 - `ArchUnitArchitectureGuardTest` 用 ArchUnit 1.4.2 检查分层依赖、Bean 构造器、
   事务内远程 I/O、实体继承及端点鉴权和返回类型，并检查存量例外是否失效。
 - `SqlAstMigrationGuardTest` 用 JSqlParser 5.2 检查主库和埋点库迁移中的

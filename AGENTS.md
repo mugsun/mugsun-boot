@@ -44,6 +44,29 @@
 | 调大模型 | 注入 `ChatClient.Builder`（`mugsun-boot-ai`），用法见 `docs/Spring-AI接入.md` |
 | 本地密钥示例 / 可选装配 | `config/application-local.yml.example` / `docs/可选模块装配.md` |
 
+## AI 一键启停与联调指南
+
+在本仓根目录运行 `scripts/ai-stack-status.sh --json --timeout 1`，省略 `--json`
+看摘要。脚本只读，查询成功退出 0。看 `ready` 判断服务就绪，工具和仓库另看
+`tools`、`repos`。用 `--offline-check --mock-up postgres,redis` 可无网络模拟仅依赖就绪。
+
+1. 准备 JDK 25+、Docker Compose v2，PC 需 Node.js 22.13+、pnpm 11.11+。
+   按 `requiredEnv` 从本地密钥管理器导出变量（Bash 也可用 `read -rs` 静默输入后导出）。
+   Compose 必须有 `MUGSUN_POSTGRES_SUPER_PASSWORD`、`MUGSUN_DB_PASSWORD` 和
+   `MUGSUN_REDIS_PASSWORD`。已有卷沿用原口令，后两项与 Boot 共用。
+2. 依次执行 `nextCommands`。默认用 `docker compose up -d --wait` 启动依赖，
+   用 `./mvnw` 打包并以 `dev` 启动 Boot，另开终端从本仓执行 PC 命令。
+   只读演示用 `prod,demo`，按 `deploy/demo/README.md` 单独部署。
+3. 复查 `http://127.0.0.1:8080/actuator/health` 返回 HTTP 200 且状态为 `UP`。
+   已监听但未就绪时先查 `/ping` 和启动日志，勿重复启动。PostgreSQL 5432、
+   Redis 6379、PC 3006 只测 TCP。改端口须向探针导出 `MUGSUN_DB_PORT`、
+   `MUGSUN_REDIS_PORT`、`SERVER_PORT` 或 `VITE_PORT`。
+4. 停止时在 PC、Boot 终端依次按 Ctrl+C，再在原环境执行 `docker compose stop` 保留卷。
+
+联调改动后跑 `ArchUnitArchitectureGuardTest` 和 `SqlAstMigrationGuardTest`。
+需要工作区检查和配方时，从本仓运行 `(cd ../mugsun-skills && node mcp/mugsun-mcp-server.mjs)`
+启动 mugsun-skills 的 stdio MCP，先调用 `mugsun_inspect_workspace`。
+
 ## 测试与构建
 
 ```bash
