@@ -1,8 +1,8 @@
 # Mugsun 公开只读演示站一键部署指南 / Public Demo Deployment Guide
 
-面向 `demo.mugsun.com` 的开箱即用生产部署套件：零 Maven / Node 编译（直接拉取 GHCR `1.1.0` 多架构预构建镜像）、Caddy 自动 HTTPS、应用与数据库双层只读防护、支持定时一键重置。
+面向 `demo.mugsun.com` 的开箱即用生产部署套件：零 Maven / Node 编译（直接拉取 GHCR `2.0.0` 多架构预构建镜像）、Caddy 自动 HTTPS、应用与数据库双层只读防护、支持定时一键重置。
 
-Turnkey production kit for `demo.mugsun.com`: zero Maven/Node compilation (prebuilt GHCR `1.1.0` multi-arch images), automatic HTTPS via Caddy 2, dual-layer read-only protection, and scheduled one-command reset.
+Turnkey production kit for `demo.mugsun.com`: zero Maven/Node compilation (prebuilt GHCR `2.0.0` multi-arch images), automatic HTTPS via Caddy 2, dual-layer read-only protection, and scheduled one-command reset.
 
 ---
 
@@ -40,7 +40,7 @@ cd mugsun-boot
 
 脚本自动完成（重复执行完全幂等）：
 1. 校验 Docker、端口与依赖文件，在仓库外生成 `0600` 权限的 `~/.mugsun-demo.env` 与三组 32 位随机低权限数据库口令。
-2. 直接拉取 `ghcr.io/mugsun/mugsun-boot:1.1.0`、`ghcr.io/mugsun/mugsun-pc:1.1.0`、`ghcr.io/mugsun/postgis-pgvector:16-3.4`、`redis:7-alpine` 与 `caddy:2-alpine`（均钉版/digest）。
+2. 直接拉取 `ghcr.io/mugsun/mugsun-boot:2.0.0`、`ghcr.io/mugsun/mugsun-pc:2.0.0`、`ghcr.io/mugsun/postgis-pgvector:16-3.4`、`redis:7-alpine` 与 `caddy:2-alpine`（均钉版/digest）。
 3. 按序执行：`init` → `postgres/redis` → `boot-migrate` → `demo-accounts` → `demo-prepare` → `boot` → `pc` → `caddy`。
 4. 等待 `/api/actuator/health` 返回 `UP` 与管理台首页 `HTTP 200`，输出访问地址、登录凭据与重置命令。
 

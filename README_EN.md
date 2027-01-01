@@ -109,11 +109,11 @@ docker compose -f docker-compose.full.yml run --rm init show
 1. The last command prints the randomly generated admin password. Zero default passwords are baked in — database credentials, admin password, and SM2/SM4 keys are generated on first boot into isolated `0600` Docker volumes.
 2. Open <http://127.0.0.1:8088> and sign in as `admin`. The console binds to localhost by default; set `MUGSUN_HTTP_BIND=0.0.0.0` before starting to expose it on your LAN.
 3. Verified from scratch every week by [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) (cold boot, sign-in, and first tracked event). For production hardening, see [Configuration](https://mugsun.com/en/boot/configuration) and the [Security Checklist](https://mugsun.com/en/boot/security-checklist).
-4. **Prebuilt Multi-Arch Image (`linux/amd64` / `linux/arm64`)**: Pull directly via `docker pull ghcr.io/mugsun/mugsun-boot:1.1.0` (used by default in the production [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)).
+4. **Prebuilt Multi-Arch Image (`linux/amd64` / `linux/arm64`)**: Pull directly via `docker pull ghcr.io/mugsun/mugsun-boot:2.0.0` (used by default in the production [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)).
 
 ### One-Command `demo.mugsun.com` Public Demo Deployment
 
-Turnkey zero-compilation read-only demo kit for a 2 vCPU / 4 GB VPS (see [`deploy/demo/README.md`](./deploy/demo/README.md)): pulls prebuilt GHCR `1.1.0` multi-arch images, adds Caddy 2 Auto-HTTPS, enforces `prod,demo` dual-layer (app + PostgreSQL role) read-only protection, and ships `reset-demo.sh` for scheduled resets:
+Turnkey zero-compilation read-only demo kit for a 2 vCPU / 4 GB VPS (see [`deploy/demo/README.md`](./deploy/demo/README.md)): pulls prebuilt GHCR `2.0.0` multi-arch images, adds Caddy 2 Auto-HTTPS, enforces `prod,demo` dual-layer (app + PostgreSQL role) read-only protection, and ships `reset-demo.sh` for scheduled resets:
 
 ```bash
 ./deploy/demo/deploy-demo.sh --domain demo.mugsun.com
@@ -124,7 +124,7 @@ Turnkey zero-compilation read-only demo kit for a 2 vCPU / 4 GB VPS (see [`deplo
 <details>
 <summary><strong>Local Development (JDK 25 + Maven 3.9+) &amp; Health Check</strong></summary>
 
-[mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0` is published on Maven Central and resolves automatically. Always build and run from the repository root with `-am` so local modules stay in sync:
+[mugsun-core](https://github.com/mugsun/mugsun-core) `2.0.0` is published on Maven Central and resolves automatically. Always build and run from the repository root with `-am` so local modules stay in sync:
 
 ```bash
 git clone https://github.com/mugsun/mugsun-boot.git && cd mugsun-boot
@@ -301,7 +301,7 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 
 ## Operational Notes
 
-- Current stable release is **`v1.1.0`**. Review [CHANGELOG.md](./CHANGELOG.md) and the [Upgrade Guide](https://mugsun.com/en/boot/upgrade) before upgrading.
+- Current stable release is **`v2.0.0`**. Review [CHANGELOG.md](./CHANGELOG.md) and the [Upgrade Guide](https://mugsun.com/en/boot/upgrade) before upgrading.
 - For public read-only demo hosting, use the turnkey [`deploy/demo/`](./deploy/demo/README.md) kit (zero-build GHCR images, Caddy Auto-HTTPS, dual-layer read-only guards, and scheduled resets); for local evaluation, run the 3-command Docker Compose stack above.
 - Scheduled jobs require an external PowerJob Server with `POWERJOB_ENABLED=true` (not bundled in the default Compose files).
 
@@ -311,13 +311,13 @@ Every supported dialect maintains an equivalent single-baseline `V1__baseline.sq
 
 | Repository | Version | Role |
 | --- | --- | --- |
-| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | **`v1.1.0`** | **Modular Spring Boot 4 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects)** |
-| [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.1.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
-| [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.1.0` | Maven Central foundation (BOM + zero-Spring core tool + 17 Spring Boot 4 starters) |
+| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | **`v2.0.0`** | **Modular Spring Boot 4 + JDK 25 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects)** |
+| [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v2.0.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
+| [mugsun-core](https://github.com/mugsun/mugsun-core) | `v2.0.0` | Maven Central foundation (JDK 25 BOM + zero-Spring core tool + 17 Spring Boot 4 starters) |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.1.1` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
-| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.1.0` | Bilingual documentation site [mugsun.com](https://mugsun.com/en/) & `llms.txt` source |
-| [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.1.0` | 13 Agent Skills for AI coding workflows (planning, design, SQL migrations, Vapor UI, TDD, patrol & review) |
+| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v2.0.0` | Bilingual documentation site [mugsun.com](https://mugsun.com/en/) & `llms.txt` source |
+| [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v2.0.0` | 19 Agent Skills + unified MCP & hooks for AI coding workflows (planning, design, SQL migrations, Vapor UI, TDD, patrol & review) |
 
 ---
 

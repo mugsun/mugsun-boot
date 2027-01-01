@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2027-01-01
+
+### 破坏性变更
+- 最低编译与运行要求全面升级至 JDK 25 LTS，接入 Maven Central `mugsun-core`
+  `2.0.0` 并统一 Dockerfile（Temurin 25 多架构钉 SHA-256）与 AST 守卫基线。
+
 ### 新增
 - `scripts/ai-stack-status.sh` 只读检查本地工具、同级仓库、端口与 Boot 健康状态，
   按缺失服务给出启动命令，支持 JSON 输出和离线模拟。联调与停止步骤见 AGENTS.md。

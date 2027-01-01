@@ -13,7 +13,7 @@
 
 	<groupId>com.mugsun</groupId>
 	<artifactId>mugsun-boot</artifactId>
-	<version>1.1.0</version>
+	<version>2.0.0</version>
 	<packaging>pom</packaging>
 	<name>mugsun-boot</name>
 	<description>Mugsun 单体版父工程（core + 可选 gis/track/ai + 装配壳）</description>

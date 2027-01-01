@@ -109,11 +109,11 @@ docker compose -f docker-compose.full.yml run --rm init show
 1. 最后一条命令打印首次启动自动生成的管理员口令（Compose 内无任何默认弱口令，口令与 SM2/SM4 密钥均隔离保存在 `0600` 权限的 Docker 卷中）。
 2. 浏览器访问 <http://127.0.0.1:8088>，使用账号 `admin` 登录。默认仅绑定本机回环地址，局域网访问请在启动前设置 `MUGSUN_HTTP_BIND=0.0.0.0`。
 3. 本套命令每周由 [Docker Smoke CI](https://github.com/mugsun/mugsun-boot/actions/workflows/compose-full.yml) 从零验证（含容器冷启动、登录与首条埋点上报）；生产部署请阅读[配置指南](https://mugsun.com/boot/configuration)与[上线安全清单](https://mugsun.com/boot/security-checklist)。
-4. **预构建多架构镜像（`linux/amd64` / `linux/arm64`）**：可直接拉取 `docker pull ghcr.io/mugsun/mugsun-boot:1.1.0`（Kubernetes 生产部署见 [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)，默认即使用 `ghcr.io/mugsun/mugsun-boot:1.1.0`）。
+4. **预构建多架构镜像（`linux/amd64` / `linux/arm64`）**：可直接拉取 `docker pull ghcr.io/mugsun/mugsun-boot:2.0.0`（Kubernetes 生产部署见 [Helm Chart](./deploy/k8s/helm/mugsun-boot/README.md)，默认即使用 `ghcr.io/mugsun/mugsun-boot:2.0.0`）。
 
 ### `demo.mugsun.com` 演示站一键部署
 
-面向 2C4G 云主机的零编译只读演示站部署套件（见 [`deploy/demo/README.md`](./deploy/demo/README.md)）：直接拉取 GHCR `1.1.0` 多架构预构建镜像，集成 Caddy 2 自动 HTTPS、`prod,demo` 应用+数据库双层只读防护与 `reset-demo.sh` 定时一键重置：
+面向 2C4G 云主机的零编译只读演示站部署套件（见 [`deploy/demo/README.md`](./deploy/demo/README.md)）：直接拉取 GHCR `2.0.0` 多架构预构建镜像，集成 Caddy 2 自动 HTTPS、`prod,demo` 应用+数据库双层只读防护与 `reset-demo.sh` 定时一键重置：
 
 ```bash
 ./deploy/demo/deploy-demo.sh --domain demo.mugsun.com
@@ -124,7 +124,7 @@ docker compose -f docker-compose.full.yml run --rm init show
 <details>
 <summary><strong>本地源码开发（JDK 25 + Maven 3.9+）与健康探活</strong></summary>
 
-依赖的 [mugsun-core](https://github.com/mugsun/mugsun-core) `1.1.0` 已发布至 Maven Central，构建时自动下载。请在仓库根目录执行（构建务必带 `-am`，避免取到本地旧快照）：
+依赖的 [mugsun-core](https://github.com/mugsun/mugsun-core) `2.0.0` 已发布至 Maven Central，构建时自动下载。请在仓库根目录执行（构建务必带 `-am`，避免取到本地旧快照）：
 
 ```bash
 git clone https://github.com/mugsun/mugsun-boot.git && cd mugsun-boot
@@ -307,7 +307,7 @@ python3 scripts/customize.py \
 
 ## 使用须知
 
-- 当前稳定版本为 **`v1.1.0`**，升级前请查阅[更新日志](./CHANGELOG.md)与[升级指南](https://mugsun.com/boot/upgrade)。
+- 当前稳定版本为 **`v2.0.0`**，升级前请查阅[更新日志](./CHANGELOG.md)与[升级指南](https://mugsun.com/boot/upgrade)。
 - 公开只读演示站部署请使用 [`deploy/demo/`](./deploy/demo/README.md) 套件（2C4G 云主机零编译、Caddy 自动 HTTPS、应用+数据库双层只读与定时重置）；本地试用推荐使用上方 3 条 Docker Compose 命令。
 - 分布式定时任务需自行部署 PowerJob Server 并设置 `POWERJOB_ENABLED=true`（默认 Compose 未包含它）。
 
@@ -317,13 +317,13 @@ python3 scripts/customize.py \
 
 | 仓库 | 版本 | 定位 |
 | --- | --- | --- |
-| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | **`v1.1.0`** | **Spring Boot 4 模块化后端（权限、多租户、工作流、埋点、GIS、AI，六库方言）** |
-| [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.1.0` | Vue 3.5 + Vite 7 + Element Plus 管理后台，动态菜单权限与亮暗双主题 |
-| [mugsun-core](https://github.com/mugsun/mugsun-core) | `v1.1.0` | Maven Central 公共基座（BOM + 零 Spring 工具包 + 17 个 Spring Boot 4 Starter） |
+| **[mugsun-boot](https://github.com/mugsun/mugsun-boot)** | **`v2.0.0`** | **Spring Boot 4 + JDK 25 模块化后端（权限、多租户、工作流、埋点、GIS、AI，六库方言）** |
+| [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v2.0.0` | Vue 3.5 + Vite 7 + Element Plus 管理后台，动态菜单权限与亮暗双主题 |
+| [mugsun-core](https://github.com/mugsun/mugsun-core) | `v2.0.0` | Maven Central 公共基座（JDK 25 BOM + 零 Spring 工具包 + 17 个 Spring Boot 4 Starter） |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | 自托管浏览器埋点 SDK（`@mugsun/track-web`，行为、Web Vitals、错误与会话回放） |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.1.1` | 原生 uni-app x 蒸汽模式五端 UI 组件库（151 个组件 + 9 套场景模板） |
-| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.1.0` | 双语文档站 [mugsun.com](https://mugsun.com/) 与 `llms.txt` 源码 |
-| [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.1.0` | 13 套 Agent Skills 工程化协作技能包（规划、设计、多库迁移、蒸汽 UI、TDD、巡检与审查） |
+| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v2.0.0` | 双语文档站 [mugsun.com](https://mugsun.com/) 与 `llms.txt` 源码 |
+| [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v2.0.0` | 19 套 Agent Skills + 统一 MCP 与实时钩子（规划、设计、多库迁移、蒸汽 UI、TDD、巡检与审查） |
 
 ---
 

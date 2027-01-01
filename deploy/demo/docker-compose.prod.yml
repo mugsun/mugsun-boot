@@ -1,7 +1,7 @@
 # Mugsun 公开只读演示站生产叠加编排（零编译、Auto-HTTPS、2C4G 内存调优）
 #
 # 叠在 docker-compose.full.yml 与 docker-compose.demo.yml 之上运行，直接使用 GHCR 预构建镜像
-# （ghcr.io/mugsun/mugsun-boot:1.1.0 与 ghcr.io/mugsun/mugsun-pc:1.1.0），在 2C4G VPS 上无需 Maven / Node 编译。
+# （ghcr.io/mugsun/mugsun-boot:2.0.0 与 ghcr.io/mugsun/mugsun-pc:2.0.0），在 2C4G VPS 上无需 Maven / Node 编译。
 #
 # 推荐通过一键脚本启动（自动生成随机口令、拉取镜像并等待健康检查）：
 #   ./deploy/demo/deploy-demo.sh --domain demo.mugsun.com
