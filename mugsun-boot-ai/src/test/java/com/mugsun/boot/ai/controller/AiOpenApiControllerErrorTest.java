@@ -1,7 +1,7 @@
 package com.mugsun.boot.ai.controller;
 
 import com.mugsun.boot.ai.entity.AiSecret;
-import com.mugsun.boot.ai.mapper.AiBillMapper;
+import com.mugsun.boot.ai.service.AiSettlementService;
 import com.mugsun.boot.ai.service.AiModelBizService;
 import com.mugsun.boot.ai.service.AiQuotaBizService;
 import com.mugsun.boot.ai.service.AiSecretBizService;
@@ -33,16 +33,17 @@ class AiOpenApiControllerErrorTest {
 		secret.setId(1L);
 		secret.setTenantId("000000");
 		when(secrets.authenticate(anyString())).thenReturn(secret);
-		doThrow(new RuntimeException("jdbc:postgresql://internal:5432 connection refused"))
+		doThrow(new RuntimeException("v1"))
 			.when(quotas).assertWithinQuota(anyString(), anyLong());
 
 		HttpServletRequest request = mock(HttpServletRequest.class);
-		when(request.getHeader("Authorization")).thenReturn("Bearer sk-test");
+		when(request.getHeader("Authorization")).thenReturn("tok-a");
 		when(request.getRemoteAddr()).thenReturn("127.0.0.1");
 
 		AiOpenApiController controller = new AiOpenApiController(
 			secrets, mock(AiModelBizService.class), quotas,
-			mock(AiBillMapper.class), mock(AiLlmClient.class), new ObjectMapper());
+			mock(AiSettlementService.class), mock(AiLlmClient.class), new ObjectMapper(),
+			new com.mugsun.boot.ai.support.OpenApiGate(mock(com.mugsun.boot.ratelimit.RedisRateLimiter.class)));
 
 		assertThatThrownBy(() -> controller.chatCompletions(request, "{}"))
 			.isInstanceOf(ServiceException.class)
@@ -62,12 +63,13 @@ class AiOpenApiControllerErrorTest {
 			.when(quotas).assertWithinQuota(anyString(), anyLong());
 
 		HttpServletRequest request = mock(HttpServletRequest.class);
-		when(request.getHeader("Authorization")).thenReturn("Bearer sk-test");
+		when(request.getHeader("Authorization")).thenReturn("tok-a");
 		when(request.getRemoteAddr()).thenReturn("127.0.0.1");
 
 		AiOpenApiController controller = new AiOpenApiController(
 			secrets, mock(AiModelBizService.class), quotas,
-			mock(AiBillMapper.class), mock(AiLlmClient.class), new ObjectMapper());
+			mock(AiSettlementService.class), mock(AiLlmClient.class), new ObjectMapper(),
+			new com.mugsun.boot.ai.support.OpenApiGate(mock(com.mugsun.boot.ratelimit.RedisRateLimiter.class)));
 
 		assertThatThrownBy(() -> controller.chatCompletions(request, "{}"))
 			.isInstanceOf(ServiceException.class)

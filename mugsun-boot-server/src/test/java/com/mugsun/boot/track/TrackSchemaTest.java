@@ -73,27 +73,31 @@ class TrackSchemaTest extends AbstractTrackIntegrationTest {
 		assertThat(actual.getString("t")).as("事件应落入当月分区").isEqualTo(expectedPartition);
 	}
 
-	/** ③ ON CONFLICT (event_id, received_at) DO NOTHING：同接收窗重复插不报错不重复 */
+	/** ③ ON CONFLICT (app_key, event_id, received_at) DO NOTHING：同应用重复幂等，跨应用同 event_id 互不冲突（T7） */
 	@Test
 	void onConflictDoNothingIdempotent() {
 		String eventId = UUID.randomUUID().toString();
 		// received_at 必须两次一致才能命中同接收窗唯一键（now() 各取各的则恒不冲突）
 		LocalDateTime receivedAt = LocalDateTime.now();
 		String sql = "INSERT INTO track_event (id, event_id, app_key, event_name, client_ts, ts, received_at,"
-			+ " distinct_id, session_id, tenant_id) VALUES (?, ?, 'demo-app', '$click', ?, ?, ?, ?, ?, '000000')"
-			+ " ON CONFLICT (event_id, received_at) DO NOTHING";
+			+ " distinct_id, session_id, tenant_id) VALUES (?, ?, ?, '$click', ?, ?, ?, ?, ?, '000000')"
+			+ " ON CONFLICT (app_key, event_id, received_at) DO NOTHING";
 		int first = DataSourceKey.use(TrackConstants.DS_KEY, () -> Db.updateBySql(sql,
-			IdUtil.getSnowflakeNextId(), eventId, receivedAt, receivedAt, receivedAt,
+			IdUtil.getSnowflakeNextId(), eventId, "demo-app", receivedAt, receivedAt, receivedAt,
 			IdUtil.fastSimpleUUID(), IdUtil.fastSimpleUUID()));
 		int second = DataSourceKey.use(TrackConstants.DS_KEY, () -> Db.updateBySql(sql,
-			IdUtil.getSnowflakeNextId(), eventId, receivedAt, receivedAt, receivedAt,
+			IdUtil.getSnowflakeNextId(), eventId, "demo-app", receivedAt, receivedAt, receivedAt,
+			IdUtil.fastSimpleUUID(), IdUtil.fastSimpleUUID()));
+		int otherApp = DataSourceKey.use(TrackConstants.DS_KEY, () -> Db.updateBySql(sql,
+			IdUtil.getSnowflakeNextId(), eventId, "demo-app-b", receivedAt, receivedAt, receivedAt,
 			IdUtil.fastSimpleUUID(), IdUtil.fastSimpleUUID()));
 		assertThat(first).as("首次插入应生效").isEqualTo(1);
-		assertThat(second).as("重复插入应被 DO NOTHING 吞掉").isEqualTo(0);
+		assertThat(second).as("同应用重复插入应被 DO NOTHING 吞掉").isEqualTo(0);
+		assertThat(otherApp).as("跨应用同 event_id 同接收窗应独立入库").isEqualTo(1);
 
 		Row count = DataSourceKey.use(TrackConstants.DS_KEY, () -> Db.selectOneBySql(
-			"SELECT count(*) AS c FROM track_event WHERE event_id = ?", eventId));
-		assertThat(count.getLong("c")).as("同 event_id 同接收窗应仅一行").isEqualTo(1L);
+			"SELECT count(*) AS c FROM track_event WHERE event_id = ? AND app_key = 'demo-app'", eventId));
+		assertThat(count.getLong("c")).as("同应用同 event_id 同接收窗应仅一行").isEqualTo(1L);
 	}
 
 	/** ④ 业务库 sys_menu 有 5 页 + 3 按钮共 8 条 track 权限锚点种子（V63） */

@@ -98,4 +98,16 @@ class OpenApiGateTest {
 		r2.addHeader("X-Forwarded-For", "evil.example.com");
 		assertEquals("10.0.0.2", OpenApiGate.clientIp(r2));
 	}
+	@Test
+	void sharesTheCoreWindowAcrossGateInstances() {
+		var limiter = new com.mugsun.boot.ratelimit.RedisRateLimiter(java.util.Optional.empty(), false);
+		var rule = new com.mugsun.boot.ai.entity.AiSecret();
+		rule.setId(1L);
+		rule.setRateLimit(1);
+		new OpenApiGate(limiter).checkRate(rule);
+		assertThrows(com.mugsun.core.tool.exception.ServiceException.class,
+			() -> new OpenApiGate(limiter).checkRate(rule));
+		rule.setId(2L);
+		new OpenApiGate(limiter).checkRate(rule);
+	}
 }

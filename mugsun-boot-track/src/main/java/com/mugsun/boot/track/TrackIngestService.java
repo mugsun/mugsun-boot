@@ -33,7 +33,7 @@ import java.util.Map;
  * 摄入同步路径（目标 p95 &lt; 10ms，零 DB 写）：
  * appKey 校验（本地缓存）→ IP+appKey 分钟窗限流（Redis INCR）→ 批量超限整批拒收
  * → 事件级校验（事件名白名单/正则、事件定义停用拒收（G105，本地缓存判定）、props 截断、校时）→ 身份裁定（token 优先，客户端上报值不可信）
- * → Redis 幂等（SETNX 25h）→ tenant_id 服务端裁定 → 实时流 XADD + 在线 ZADD → 入内存有界队列。
+ * → Redis 短租约（落库后延长）→ tenant_id 服务端裁定 → 实时流 XADD + 在线 ZADD → 入内存有界队列。
  * <p><b>采样</b>：sample_rate 判定在 SDK 侧已做（会话级一致采样），服务端不重复采样——
  * 二次采样会让 rollup 的量级还原（除以采样率）失真。
  * <p><b>Redis 降级</b>：Redis 不可用时幂等/实时流/在线全部 fail-open 跳过并告警
@@ -52,6 +52,15 @@ public class TrackIngestService {
 	private final TrackEventConsumer consumer;
 	private final ParamService paramService;
 	private final StringRedisTemplate redis;
+	private Duration inflightDedupTtl = TrackDedupLease.DEFAULT_TTL;
+
+	@org.springframework.beans.factory.annotation.Value("${mugsun.track.inflight-dedup-ttl:90s}")
+	void configureInflightDedupTtl(Duration ttl) {
+		if (ttl.isNegative() || ttl.isZero() || ttl.compareTo(Duration.ofMinutes(5)) > 0) {
+			throw new IllegalArgumentException("inflight-dedup-ttl must be positive and at most five minutes");
+		}
+		this.inflightDedupTtl = ttl;
+	}
 	private final TrackIngestMetrics metrics;
 	private final TrackIntegrationHealth health;
 
@@ -145,7 +154,7 @@ public class TrackIngestService {
 				// 队列背压：丢新 + 计数（宁可丢事件不拖垮 DB）。
 				// 但幂等键已在 processEvent 里占上：不释放的话 SDK 按 200 把整批删掉、再送也被当重复丢，数据静默消失。
 				// 释放本条幂等键并在批末回 503，让 SDK 留住这批重试（已入队那部分靠幂等键去重不会双写；入队成功后再推实时流避免幽灵事件）
-				releaseIdempotency(event.getAppKey(), event.getEventId());
+				event.lease.release();
 				queueFull++;
 				metrics.dropped("queue_full", 1);
 				issues.merge(TrackRejectReason.QUEUE_FULL, 1L, Long::sum);
@@ -245,12 +254,6 @@ public class TrackIngestService {
 		JsonNode props = node.path(TrackConstants.FIELD_PROPS);
 		String propsJson = sanitizeProps(props);
 
-		// Redis 幂等：SETNX 按 appKey+eventId 隔离（防止跨应用抢占同 eventId 造成静默丢数）
-		if (!markOnce(app.getAppKey(), eventId)) {
-			metrics.duplicated(1);
-			return null;
-		}
-
 		TrackIngestEvent event = new TrackIngestEvent();
 		event.setEventId(eventId);
 		event.setAppKey(app.getAppKey());
@@ -294,6 +297,12 @@ public class TrackIngestService {
 				metrics.identityRejected(tokenUserId == null ? "identify_no_token" : "identify_user_mismatch");
 				issues.merge(TrackRejectReason.IDENTIFY_REJECTED, 1L, Long::sum);
 			}
+		}
+		event.lease = TrackDedupLease.acquire(redis,
+			TrackConstants.IDEMPOTENT_KEY_PREFIX + app.getAppKey() + ":" + eventId, inflightDedupTtl);
+		if (event.lease == null) {
+			metrics.duplicated(1);
+			return null;
 		}
 		return event;
 	}
@@ -353,28 +362,6 @@ public class TrackIngestService {
 			return tenant == null ? null : tenant.toString();
 		} catch (Exception e) {
 			return null;
-		}
-	}
-
-	/** 队列满时释放已占的幂等键：这条没入队就不能算「已见过」，否则重试会被幂等挡掉 */
-	private void releaseIdempotency(String appKey, String eventId) {
-		try {
-			redis.delete(TrackConstants.IDEMPOTENT_KEY_PREFIX + appKey + ":" + eventId);
-		} catch (RuntimeException e) {
-			log.warn("释放幂等键失败 appKey={} eventId={}：{}", appKey, eventId, e.getMessage());
-		}
-	}
-
-	/** 事件幂等：SETNX evt:{app_key}:{event_id} TTL 25h；Redis 故障 fail-open 放行（DB 去重表兜底，见 TrackEventStore.persistAll） */
-	private boolean markOnce(String appKey, String eventId) {
-		try {
-			Boolean first = redis.opsForValue().setIfAbsent(
-				TrackConstants.IDEMPOTENT_KEY_PREFIX + appKey + ":" + eventId,
-				"1", Duration.ofSeconds(TrackConstants.IDEMPOTENT_TTL_SECONDS));
-			return !Boolean.FALSE.equals(first);
-		} catch (RuntimeException e) {
-			log.warn("幂等键 Redis 不可用，本次放行（DB 去重表兜底）：{}", e.getMessage());
-			return true;
 		}
 	}
 

@@ -37,7 +37,8 @@ public class DataScopeEngine {
 			query.and(new RawQueryCondition("1 = 0"));
 			return;
 		}
-		DataScopeTables.Columns cols = DataScopeTables.of(tableName);
+		DataScopeRuleIndex.Hit hit = DataScopeRuleIndex.find(tableName);
+		DataScopeTables.Columns cols = DataScopeTables.columns(tableName, hit);
 		if (cols == null) {
 			return;
 		}
@@ -47,7 +48,7 @@ public class DataScopeEngine {
 			query.and(new RawQueryCondition("1 = 0"));
 			return;
 		}
-		ctx = narrow(ctx, tableName);
+		ctx = narrow(ctx, hit);
 		if (ctx.scopes().contains(DataScopeConstants.ALL)) {
 			// 任一角色「全部」→ OR 并集即全部，不注入
 			return;
@@ -76,8 +77,7 @@ public class DataScopeEngine {
 	 * 启用中的规则比角色更严时，只保留规则范围，避免角色上的「全部」把受控表重新放开。
 	 * 规则不比角色更严时保持角色范围，不会把可见数据放大。
 	 */
-	private static DataScopeContext.Ctx narrow(DataScopeContext.Ctx ctx, String tableName) {
-		DataScopeRuleIndex.Hit hit = DataScopeRuleIndex.find(tableName);
+	private static DataScopeContext.Ctx narrow(DataScopeContext.Ctx ctx, DataScopeRuleIndex.Hit hit) {
 		Set<Integer> narrowed = narrow(ctx.scopes(), hit == null ? DataScopeConstants.ALL : hit.scopeType());
 		if (narrowed.equals(ctx.scopes())) {
 			return ctx;

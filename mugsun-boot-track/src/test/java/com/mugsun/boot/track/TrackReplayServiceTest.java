@@ -76,7 +76,7 @@ class TrackReplayServiceTest {
 		when(appService.findCollectable("ak_replay_1")).thenReturn(Optional.of(app));
 		when(valueOps.increment(anyString())).thenReturn(1L);
 		when(valueOps.increment(anyString(), anyLong())).thenAnswer(inv -> inv.getArgument(1));
-		when(valueOps.setIfAbsent(anyString(), eq("1"), any(Duration.class))).thenReturn(true);
+		when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
 		when(redis.hasKey(anyString())).thenReturn(false);
 		when(storageGuard.reserve(eq(TrackStorageGuard.Channel.REPLAY), anyString(), anyLong()))
 			.thenReturn(mock(TrackStorageGuard.Reservation.class));
@@ -86,7 +86,7 @@ class TrackReplayServiceTest {
 	@Test
 	void segmentsReuseZeroWithoutCollidingWithLegacyOrAnotherSegment() throws Exception {
 		var seen = new HashSet<String>();
-		when(valueOps.setIfAbsent(anyString(), eq("1"), any(Duration.class)))
+		when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class)))
 			.thenAnswer(inv -> seen.add(inv.getArgument(0)));
 		var req = (ObjectNode) envelope("ak_replay_1", "sess_1", 0, false, b64("[]"));
 		assertThat(service.ingest(req, "ip")).containsEntry("duplicated", false);
@@ -276,7 +276,7 @@ class TrackReplayServiceTest {
 	@Test
 	void dropsDuplicateSeqBlockWithoutOfferingToConsumer() throws Exception {
 		String seqKey = TrackConstants.REPLAY_SEQ_KEY_PREFIX + "ak_replay_1:sess_dup:2";
-		when(valueOps.setIfAbsent(eq(seqKey), eq("1"), any(Duration.class))).thenReturn(false);
+		when(valueOps.setIfAbsent(eq(seqKey), anyString(), any(Duration.class))).thenReturn(false);
 
 		Map<String, Object> res = service.ingest(envelope("ak_replay_1", "sess_dup", 2, false, b64("[]")), "10.0.0.1");
 		assertThat(res).containsEntry("accepted", true).containsEntry("duplicated", true);
@@ -304,7 +304,7 @@ class TrackReplayServiceTest {
 			.thenThrow(new RedisConnectionFailureException("size redis down"));
 
 		assertStatus(503, envelope("ak_replay_1", "sess_err", 0, false, b64("[]")));
-		verify(redis).delete(seqKey);
+		verify(redis).execute(eq(TrackDedupLease.FINISH), eq(java.util.List.of(seqKey)), anyString(), eq("0"));
 		verify(consumer, never()).offer(any());
 	}
 
@@ -315,7 +315,7 @@ class TrackReplayServiceTest {
 			.thenThrow(new TrackCollectException(429, "配额已耗尽", TrackRejectReason.STORAGE_FULL));
 
 		assertStatus(429, envelope("ak_replay_1", "sess_quota", 0, false, b64("[]")));
-		verify(redis).delete(seqKey);
+		verify(redis).execute(eq(TrackDedupLease.FINISH), eq(java.util.List.of(seqKey)), anyString(), eq("0"));
 		verify(consumer, never()).offer(any());
 	}
 
@@ -329,7 +329,7 @@ class TrackReplayServiceTest {
 
 		assertStatus(503, envelope("ak_replay_1", "sess_full", 0, false, b64("[]")));
 		verify(storageGuard).release(reservation);
-		verify(redis).delete(seqKey);
+		verify(redis).execute(eq(TrackDedupLease.FINISH), eq(java.util.List.of(seqKey)), anyString(), eq("0"));
 		verify(metrics).dropped("replay_queue_full", 1);
 	}
 
@@ -410,5 +410,26 @@ class TrackReplayServiceTest {
 		try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(gz))) {
 			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
 		}
+	}
+
+	@Test
+	void acceptedBlockCarriesItsQuotaUntilPublicationOrTerminalDrop() throws Exception {
+		var reservation = mock(TrackStorageGuard.Reservation.class);
+		when(storageGuard.reserve(eq(TrackStorageGuard.Channel.REPLAY), anyString(), anyLong())).thenReturn(reservation);
+		service.ingest(envelope("ak_replay_1", "s1", 0, false, b64("[]")), "127.0.0.1");
+		var queued = ArgumentCaptor.forClass(TrackReplayBlock.class);
+		verify(consumer).offer(queued.capture());
+		verify(storageGuard, never()).release(any());
+		var store = mock(TrackReplayStore.class);
+		var storage = mock(TrackReplayStorage.class);
+		var worker = new TrackReplayConsumer(storage, store, metrics);
+		var block = queued.getValue();
+		block.setAttempts(TrackConstants.CONSUME_MAX_RETRY);
+		when(store.persistBlock(block, storage, null)).thenThrow(new IllegalStateException("v1"));
+		worker.flush(block);
+		worker.stop();
+		verify(storageGuard).release(reservation);
+		verify(redis).execute(eq(TrackDedupLease.FINISH),
+			eq(java.util.List.of(TrackConstants.REPLAY_SEQ_KEY_PREFIX + "ak_replay_1:s1:0")), anyString(), eq("0"));
 	}
 }

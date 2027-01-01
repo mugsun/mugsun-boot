@@ -73,6 +73,7 @@ public class TrackIngestEvent {
 	private Double geoLat;
 	/** 落库重试计数（批次失败重回队列时递增） */
 	private int attempts;
+	TrackDedupLease lease = TrackDedupLease.NONE;
 
 	public String getEventId() {
 		return eventId;

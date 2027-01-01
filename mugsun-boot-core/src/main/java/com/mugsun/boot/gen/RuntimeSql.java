@@ -134,15 +134,20 @@ public final class RuntimeSql {
 			+ "gen_count = sys_serial_number_record.gen_count + excluded.gen_count";
 	}
 
-	/**
-	 * 流水号末值单调回写：参数 (last_number, last_time, last_time, code)。
-	 * GREATEST 防 Redis 并发回写倒退。
-	 */
-	public static String updateSerialLastMonotonic(SqlDialect d) {
-		// GREATEST/COALESCE 在 PG 与 Oracle/达梦均可用；无 now() 差异
+	/** 仅同周期取较大值，迟到的上一周期写入不能覆盖新周期。 */
+	public static String updateSerialLast() {
 		return "update " + com.mugsun.boot.config.BizTables.of("sys_serial_number")
-			+ " set last_number = greatest(coalesce(last_number, 0), ?), "
-			+ "last_time = greatest(coalesce(last_time, ?), ?) where code = ?";
+			+ " set last_number = case when last_time < ? or last_number is null or last_number < ?"
+			+ " then ? else last_number end, "
+			+ "last_time = case when last_time is null or last_time < ? then ? else last_time end"
+			+ " where code = ? and is_deleted = 0 and (last_time is null or last_time < ?)";
+	}
+
+	/** Warm-Flow 的发起人列是文本。按租户过滤用户后转为文本，兼容历史非数字发起人。 */
+	public static String flowCreatorInTenant(SqlDialect d) {
+		return "exists (select 1 from " + com.mugsun.boot.config.BizTables.of("sys_user")
+			+ " creator where creator.tenant_id = ? and creator.is_deleted = 0 and "
+			+ d.castVarchar("creator.id") + " = i.create_by)";
 	}
 
 	/** 流程抄送人插入：参数 (id, type, processed_by, associated) */

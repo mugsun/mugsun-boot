@@ -66,7 +66,8 @@ class McpServerAuthGuardTest {
 		objectMapper = TestJson.prodJsonMapper();
 
 		McpAuthFilter filter = new McpAuthFilter(
-			aiModuleService, apiKeyVerifyPort, oauthTokenResolvePort, tenantValidator, objectMapper, 5L);
+			aiModuleService, apiKeyVerifyPort, oauthTokenResolvePort, tenantValidator, objectMapper, 5L,
+			new com.mugsun.boot.ratelimit.RedisRateLimiter(java.util.Optional.empty(), true));
 		McpServerController controller = new McpServerController(
 			aiModuleService, mcpToolMapper, mcpBizService, operLogSink, objectMapper);
 		mvc = MockMvcBuilders.standaloneSetup(controller).addFilters(filter).build();
@@ -222,7 +223,37 @@ class McpServerAuthGuardTest {
 	}
 
 	@Test
-	@DisplayName("Bucket4j 按密钥限流：超过每分钟配额返回 429 并附 Retry-After")
+	void twoReplicasShareTheSameMinuteWindow() throws Exception {
+		var redis = mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+		var calls = new java.util.concurrent.atomic.AtomicLong();
+		when(redis.execute(org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+			org.mockito.ArgumentMatchers.eq(java.util.List.of("mugsun:rl:minute:mcp:s1:apikey:tok-a"))))
+			.thenAnswer(inv -> calls.incrementAndGet());
+		when(apiKeyVerifyPort.verify("tok-a", "v1", "/api/mcp"))
+			.thenReturn(ApiKeyVerifyPort.VerifyOutcome.ok(
+				new ApiKeyVerifyPort.VerifiedApiKey("tok-a", "s1", Set.of("ai:mcp:invoke"), "/api/mcp")));
+		var replicas = new McpAuthFilter[2];
+		for (int i = 0; i < 2; i++) {
+			var limiter = new com.mugsun.boot.ratelimit.RedisRateLimiter(java.util.Optional.of(redis), false);
+			replicas[i] = new McpAuthFilter(aiModuleService, apiKeyVerifyPort, oauthTokenResolvePort,
+				tenantValidator, objectMapper, 5, limiter);
+		}
+		for (int i = 0; i < 10; i++) {
+			var request = new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/mcp");
+			request.addHeader("X-API-Key", "tok-a");
+			request.addHeader("X-API-Secret", "v1");
+			var response = new org.springframework.mock.web.MockHttpServletResponse();
+			replicas[i % 2].doFilter(request, response, new org.springframework.mock.web.MockFilterChain());
+			org.assertj.core.api.Assertions.assertThat(response.getStatus()).isEqualTo(i < 5 ? 200 : 429);
+			if (i >= 5) {
+				org.assertj.core.api.Assertions.assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+			}
+		}
+		org.assertj.core.api.Assertions.assertThat(calls.get()).isEqualTo(10);
+	}
+
+	@Test
+	@DisplayName("按调用主体限流：超过每分钟配额返回 429 并附 Retry-After")
 	void rateLimitReturns429WithRetryAfter() throws Exception {
 		when(apiKeyVerifyPort.verify("AK_RL", "SK_RL", "/api/mcp"))
 			.thenReturn(ApiKeyVerifyPort.VerifyOutcome.ok(
@@ -246,7 +277,7 @@ class McpServerAuthGuardTest {
 			.andExpect(header().exists("Retry-After"))
 			.andExpect(jsonPath("$.error.code").value(-32029));
 
-		// 不同调用主体令牌桶互不干扰
+		// 不同调用主体窗口互不干扰
 		when(apiKeyVerifyPort.verify("AK_OTHER", "SK_OTHER", "/api/mcp"))
 			.thenReturn(ApiKeyVerifyPort.VerifyOutcome.ok(
 				new ApiKeyVerifyPort.VerifiedApiKey("AK_OTHER", "t_alpha", Set.of("ai:mcp:invoke"), "/api/mcp")));
@@ -265,7 +296,8 @@ class McpServerAuthGuardTest {
 		com.mugsun.boot.tenant.TenantValidator realValidator = new com.mugsun.boot.tenant.TenantValidator(
 			lookup, mock(com.mugsun.core.lock.template.LockTemplate.class));
 		McpAuthFilter realFilter = new McpAuthFilter(
-			aiModuleService, apiKeyVerifyPort, oauthTokenResolvePort, realValidator, objectMapper, 60L);
+			aiModuleService, apiKeyVerifyPort, oauthTokenResolvePort, realValidator, objectMapper, 60L,
+			new com.mugsun.boot.ratelimit.RedisRateLimiter(java.util.Optional.empty(), true));
 		McpServerController controller = new McpServerController(
 			aiModuleService, mcpToolMapper, mcpBizService, operLogSink, objectMapper);
 		MockMvc realMvc = MockMvcBuilders.standaloneSetup(controller).addFilters(realFilter).build();

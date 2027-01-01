@@ -65,10 +65,11 @@ public class TrackUserTimelineController {
 	@GetMapping("/api-body")
 	@SaCheckPermission(TrackConstants.PERM_USER_VIEW_BODY)
 	@OperationLog("查看接口响应体")
-	public void apiBody(@RequestParam(required = false) String eventId, HttpServletResponse response) throws IOException {
+	public void apiBody(@RequestParam(required = false) String appKey,
+						@RequestParam(required = false) String eventId, HttpServletResponse response) throws IOException {
 		byte[] json;
 		try {
-			json = timelineService.bodyJson(eventId);
+			json = timelineService.bodyJson(appKey, eventId);
 		} catch (ServiceException e) {
 			// 成功时正文是采集到的响应，不是统一信封。失败若仍回 200，页面会把错误信封当成响应体展示。
 			response.setStatus(HttpServletResponse.SC_BAD_REQUEST);

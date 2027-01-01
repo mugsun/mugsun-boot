@@ -3,6 +3,7 @@ package com.mugsun.boot.auth;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.session.SaSession;
+import com.mugsun.boot.common.tx.AfterCommit;
 import cn.dev33.satoken.session.SaTerminalInfo;
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.auth.spi.AuthAccount;
@@ -157,27 +158,32 @@ public class OnlineController {
 	public R<Void> kickout(@RequestBody Map<String, String> body) {
 		TenantContext.requirePlatformSuperAdmin();
 		String loginId = body == null ? null : body.get("loginId");
-		String deviceType = body.get("deviceType");
-		String tokenMask = body.get("tokenMask");
+		String deviceType = body == null ? null : body.get("deviceType");
+		String tokenMask = body == null ? null : body.get("tokenMask");
 		if (loginId == null || loginId.isBlank()) {
 			throw new ServiceException("缺少会话标识");
 		}
-		if (deviceType == null || deviceType.isBlank()) {
-			StpUtil.kickout(loginId);
-			closePushSessions(loginId);
-			return R.success("已强制下线");
+		Long uid = parseLoginId(loginId);
+		if (uid == null) {
+			throw new ServiceException("缺少会话标识");
 		}
-		// 踢单端：在该账号会话终端中按 deviceType(+tokenMask) 定位，服务端取真实 tokenValue 踢出
-		SaSession session = StpUtil.getSessionByLoginId(loginId, false);
-		if (session == null) {
-			return R.success("已强制下线");
-		}
-		for (SaTerminalInfo terminal : session.terminalListCopy()) {
-			boolean deviceMatch = deviceType.equals(String.valueOf(terminal.getDeviceType()));
-			boolean maskMatch = tokenMask == null || tokenMask.isBlank() || mask(terminal.getTokenValue()).equals(tokenMask);
-			if (deviceMatch && maskMatch) {
-				StpUtil.kickoutByTokenValue(terminal.getTokenValue());
-				wsMessageSender.closeUser(null, terminal.getTokenValue(), FORCE_OFFLINE_REASON);
+		boolean byDevice = deviceType != null && !deviceType.isBlank();
+		boolean byMask = tokenMask != null && !tokenMask.isBlank();
+		if (!byDevice && !byMask) {
+			authAccountPort.invalidateSessions(uid);
+		} else {
+			// 终端已离线或标识不唯一时，不能扩大下线范围。
+			SaSession session = StpUtil.getSessionByLoginId(loginId, false);
+			if (session != null) {
+				List<String> matches = session.terminalListCopy().stream()
+					.filter(t -> !byDevice || deviceType.equals(String.valueOf(t.getDeviceType())))
+					.map(SaTerminalInfo::getTokenValue)
+					.filter(t -> t != null && !t.isBlank() && (!byMask || tokenMask.equals(mask(t))))
+					.distinct().limit(2).toList();
+				if (matches.size() == 1) {
+					// AuthTokenListener 同步回收该终端的刷新会话和推送连接。
+					AfterCommit.execute(() -> StpUtil.kickoutByTokenValue(matches.getFirst()));
+				}
 			}
 		}
 		return R.success("已强制下线");
@@ -235,7 +241,7 @@ public class OnlineController {
 
 	private String mask(String token) {
 		if (token == null || token.length() <= 8) {
-			return token;
+			return "****";
 		}
 		return token.substring(0, 4) + "****" + token.substring(token.length() - 4);
 	}

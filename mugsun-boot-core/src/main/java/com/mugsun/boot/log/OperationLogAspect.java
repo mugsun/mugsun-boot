@@ -1,5 +1,12 @@
 package com.mugsun.boot.log;
 
+import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.validation.BindingResult;
+import org.springframework.web.multipart.MultipartFile;
+import java.util.LinkedHashMap;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.spi.OperLogEntry;
@@ -33,7 +40,7 @@ public class OperationLogAspect {
 		long start = System.currentTimeMillis();
 		String title = operationLog.value();
 		String method = point.getSignature().getDeclaringTypeName() + "." + point.getSignature().getName();
-		String params = AuditMask.maskAndTruncate(objectMapper, point.getArgs());
+		String params = namedParams(point, operationLog.ignoreParams());
 		HttpServletRequest req = currentRequest();
 		String requestMethod = req == null ? null : req.getMethod();
 		String requestUri = req == null ? null : req.getRequestURI();
@@ -51,6 +58,36 @@ public class OperationLogAspect {
 			logSink.saveAsync(new OperLogEntry(
 				title, method, requestMethod, requestUri, params, operator, ip,
 				status, error, System.currentTimeMillis() - start));
+		}
+	}
+
+	String namedParams(ProceedingJoinPoint point, String... ignoredNames) {
+		try {
+			if (!(point.getSignature() instanceof MethodSignature signature)) {
+				return null;
+			}
+			String[] names = signature.getParameterNames();
+			Object[] args = point.getArgs();
+			if (names == null || names.length != args.length) {
+				return null;
+			}
+			var ignoredParams = java.util.Arrays.asList(ignoredNames);
+			var named = new LinkedHashMap<String, Object>();
+			for (int i = 0; i < names.length; i++) {
+				Object arg = args[i];
+				String name = names[i];
+				if (arg == null || arg instanceof ServletRequest || arg instanceof ServletResponse
+					|| arg instanceof MultipartFile || arg instanceof MultipartFile[] || arg instanceof BindingResult
+					|| arg instanceof java.io.InputStream || arg instanceof java.io.OutputStream
+					|| arg instanceof org.springframework.validation.Errors
+					|| name == null || ignoredParams.contains(name) || name.isBlank() || name.matches("arg\\d+")) {
+					continue;
+				}
+				named.put(name, arg);
+			}
+			return AuditMask.maskAndTruncate(objectMapper, named);
+		} catch (RuntimeException ignored) {
+			return "{}";
 		}
 	}
 

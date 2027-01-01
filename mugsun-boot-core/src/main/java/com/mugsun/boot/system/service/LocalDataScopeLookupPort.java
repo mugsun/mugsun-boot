@@ -100,6 +100,8 @@ public class LocalDataScopeLookupPort implements DataScopeLookupPort {
 	}
 
 	@Override
+	@org.springframework.transaction.annotation.Transactional(
+		propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
 	public List<DataScopeRule> listEnabledRules() {
 		List<SysDataScope> rows = TenantContext.ignore(dataScopeService::listEnabled);
 		return rows.stream()

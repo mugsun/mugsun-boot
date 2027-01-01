@@ -1,5 +1,7 @@
 package com.mugsun.boot.common.crypto;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.annotation.PostConstruct;
 import org.bouncycastle.crypto.digests.SM3Digest;
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator;
@@ -21,7 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * HMAC-SM3 盲索引服务：配合 SM4-GCM 实现加密字段的等值与模糊查询（不暴露明文、不使用 ECB）。
@@ -45,7 +47,8 @@ public class BlindIndexService {
 	/** 每个 n-gram 令牌截取 8 字节（16 hex chars = 64-bit 抗碰撞，兼顾索引体积） */
 	private static final int NGRAM_TOKEN_HEX_LEN = 16;
 
-	private static final ConcurrentHashMap<Class<?>, List<FieldBinding>> FIELD_CACHE = new ConcurrentHashMap<>();
+	private static final Cache<Class<?>, List<FieldBinding>> FIELD_CACHE = Caffeine.newBuilder()
+		.maximumSize(512).expireAfterWrite(1, TimeUnit.HOURS).build();
 
 	@Value("${mugsun.crypto.sm4-index-key:}")
 	private String configuredIndexKey;
@@ -253,7 +256,7 @@ public class BlindIndexService {
 	}
 
 	private static List<FieldBinding> bindingsOf(Class<?> clazz) {
-		return FIELD_CACHE.computeIfAbsent(clazz, c -> {
+		return FIELD_CACHE.get(clazz, c -> {
 			List<FieldBinding> list = new ArrayList<>();
 			for (Class<?> cur = c; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
 				for (Field f : cur.getDeclaredFields()) {

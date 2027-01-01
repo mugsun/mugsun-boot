@@ -2,6 +2,8 @@ package com.mugsun.boot.system;
 
 import cn.idev.excel.FastExcel;
 import com.mugsun.boot.auth.LoginLockService;
+import com.mugsun.boot.common.constant.FieldMaskConstants;
+import com.mugsun.boot.common.mask.FieldMaskContext;
 import com.mugsun.boot.log.AuditService;
 import com.mugsun.boot.log.UsualLogService;
 import com.mugsun.boot.notify.api.NotifySendApi;
@@ -17,6 +19,7 @@ import com.mugsun.boot.system.mapper.SysUserRoleMapper;
 import com.mugsun.boot.system.service.SysUserManageService;
 import com.mugsun.boot.system.service.UserDataScopeGuard;
 import com.mugsun.boot.system.service.UserRoleAssignGuard;
+import com.mugsun.core.excel.ExcelUtil;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
@@ -25,6 +28,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,6 +82,81 @@ class SysUserExportGuardTest {
 	}
 
 	@Test
+	void spreadsheetUsesImmutablePermissionsCapturedBeforeLazyPageRead() {
+		String phone = "1".repeat(11);
+		SysUser user = new SysUser();
+		user.setId(1L);
+		user.setUsername("u");
+		user.setPhone(phone);
+		var mapper = mock(SysUserMapper.class);
+		var permissions = new ArrayList<String>();
+		when(mapper.selectCountByQuery(any(QueryWrapper.class))).thenReturn(1L);
+		when(mapper.paginate(anyLong(), anyLong(), anyLong(), any(QueryWrapper.class)))
+			.thenAnswer(call -> {
+				// 分页时模拟越权替换或原权限列表和线程上下文同时被清空。
+				if (permissions.isEmpty()) {
+					FieldMaskContext.resolve(List.of("*"));
+				} else {
+					permissions.clear();
+					FieldMaskContext.clear();
+				}
+				return new Page<>(List.of(user), 1, 200, 1);
+			});
+		var controller = newController(mapper);
+		try {
+			assertThat(exportedPhone(controller)).isNullOrEmpty();
+			permissions.add(FieldMaskConstants.PERM_USER_PHONE);
+			FieldMaskContext.resolve(permissions);
+			assertThat(exportedPhone(controller)).isEqualTo("111****1111");
+			permissions.add("*");
+			FieldMaskContext.resolve(permissions);
+			assertThat(exportedPhone(controller)).isEqualTo(phone);
+			assertThat(user.getPhone()).isEqualTo(phone);
+		} finally {
+			FieldMaskContext.clear();
+		}
+	}
+
+	@Test
+	void deferredIterationKeepsTheAuditModeFromExportStart() {
+		var user = new SysUser();
+		user.setId(1L);
+		user.setPhone("1".repeat(11));
+		user.setEmail("user@example.test");
+		var mapper = mock(SysUserMapper.class);
+		when(mapper.selectCountByQuery(any(QueryWrapper.class))).thenReturn(1L);
+		when(mapper.paginate(anyLong(), anyLong(), anyLong(), any(QueryWrapper.class)))
+			.thenReturn(new Page<>(List.of(user), 1, 200, 1));
+		var controller = newController(mapper);
+		org.mockito.ArgumentCaptor<Iterable<SysUserExportExcel>> rows = org.mockito.ArgumentCaptor.captor();
+		try (var excel = mockStatic(ExcelUtil.class)) {
+			FieldMaskContext.resolve(List.of("*"));
+			var response = new MockHttpServletResponse();
+			FieldMaskContext.maskedRead(() -> {
+				controller.export(response, null, null, null, null, null);
+				return null;
+			});
+			excel.verify(() -> ExcelUtil.write(any(java.io.OutputStream.class), org.mockito.ArgumentMatchers.eq("用户"),
+				rows.capture(), org.mockito.ArgumentMatchers.eq(SysUserExportExcel.class)));
+			assertThat(FieldMaskContext.isMaskOnly()).isFalse();
+			var row = rows.getValue().iterator().next();
+			assertThat(row.getPhone()).isEqualTo("111****1111");
+			assertThat(row.getEmail()).isEqualTo("u***@example.test");
+			assertThat(user.getEmail()).isEqualTo("user@example.test");
+		} finally {
+			FieldMaskContext.clear();
+		}
+	}
+
+	private String exportedPhone(SysUserController controller) {
+		var response = new MockHttpServletResponse();
+		controller.export(response, null, null, null, null, null);
+		List<SysUserExportExcel> rows = FastExcel.read(new ByteArrayInputStream(response.getContentAsByteArray()))
+			.head(SysUserExportExcel.class).sheet().doReadSync();
+		return rows.getFirst().getPhone();
+	}
+
+	@Test
 	void exportStreamsByPageAndNeutralizesFormulaInjection() {
 		SysUserMapper userMapper = mock(SysUserMapper.class);
 		when(userMapper.selectCountByQuery(any(QueryWrapper.class))).thenReturn(1L);
@@ -92,7 +172,12 @@ class SysUserExportGuardTest {
 
 		SysUserController controller = newController(userMapper);
 		MockHttpServletResponse response = new MockHttpServletResponse();
-		controller.export(response, null, null, null, null, null);
+		try {
+			FieldMaskContext.resolve(List.of("*"));
+			controller.export(response, null, null, null, null, null);
+		} finally {
+			FieldMaskContext.clear();
+		}
 
 		verify(userMapper, never()).selectListByQuery(any(QueryWrapper.class));
 		org.mockito.ArgumentCaptor<QueryWrapper> countQw = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);

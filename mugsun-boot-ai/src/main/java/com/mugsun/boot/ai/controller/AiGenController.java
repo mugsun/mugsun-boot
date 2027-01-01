@@ -8,7 +8,13 @@ import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.ai.AiConstants;
 import com.mugsun.boot.ai.AiModuleService;
 import com.mugsun.boot.ai.entity.AiModel;
+import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.ai.service.AiModelBizService;
+import com.mugsun.boot.ai.service.AiQuotaBizService;
+import com.mugsun.boot.ai.service.AiSettlementService;
+import com.mugsun.boot.ai.service.AiStreamCancellation;
+import com.mugsun.boot.ai.service.AiStreamResult;
+import com.mugsun.boot.ai.service.AiUsage;
 import com.mugsun.boot.ai.support.AiLlmClient;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.tool.api.R;
@@ -33,10 +39,15 @@ public class AiGenController {
 	private final AiModuleService moduleService;
 	private final AiModelBizService modelBizService;
 	private final AiLlmClient llmClient;
+	private final AiQuotaBizService quotas;
+	private final AiSettlementService settlement;
 	private final ObjectMapper objectMapper;
 
 	public AiGenController(AiModuleService moduleService, AiModelBizService modelBizService,
-						   AiLlmClient llmClient, ObjectMapper objectMapper) {
+						   AiLlmClient llmClient, ObjectMapper objectMapper,
+						   AiQuotaBizService quotas, AiSettlementService settlement) {
+		this.quotas = quotas;
+		this.settlement = settlement;
 		this.moduleService = moduleService;
 		this.modelBizService = modelBizService;
 		this.llmClient = llmClient;
@@ -66,41 +77,65 @@ public class AiGenController {
 		SseEmitter emitter = new SseEmitter(300_000L);
 		String tenantId = TenantContext.current();
 		final String tid = tenantId == null || tenantId.isBlank() ? "000000" : tenantId;
-		Thread.startVirtualThread(() -> TenantContext.execute(tid, () -> {
-			try {
-				llmClient.stream(model, List.of(
-					Map.of("role", "system", "content", system),
-					Map.of("role", "user", "content", prompt)
-				), 2048, data -> {
-					String delta = llmClient.extractDeltaContent(data);
-					if (delta != null && !delta.isEmpty()) {
-						try {
-							emitter.send(SseEmitter.event().name(AiConstants.SSE_CHUNK)
-								.data(objectMapper.writeValueAsString(Map.of("content", delta))));
-						} catch (Exception ignored) {
+		long uid = StpUtil.getLoginIdAsLong();
+		String rid = IdUtil.fastSimpleUUID();
+		var locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+		var history = List.of(Map.of("role", "system", "content", system), Map.of("role", "user", "content", prompt));
+		var stop = new AiStreamCancellation.Handle();
+		emitter.onCompletion(stop::cancel);
+		emitter.onTimeout(stop::cancel);
+		emitter.onError(e -> stop.cancel());
+		AiUsage estimate = AiUsage.estimate(model, history, 2048);
+		quotas.reserve(tid, rid, estimate.total(), estimate.amount());
+		try {
+			Thread.startVirtualThread(() -> TenantContext.execute(tid, () -> {
+				var result = new AiStreamResult();
+				boolean awaitingProvider = true;
+				try {
+					result.read(llmClient, model, history, 2048, stop, (event, delta) -> {
+						if (AiConstants.SSE_CHUNK.equals(event)) {
+							try {
+								emitter.send(SseEmitter.event().name(event)
+									.data(objectMapper.writeValueAsString(Map.of("content", delta))));
+							} catch (Exception disconnected) {
+								stop.cancel();
+							}
 						}
+					});
+					awaitingProvider = false;
+					if (stop.canceled() && result.empty()) {
+						quotas.release(tid, rid);
+						return;
 					}
-				}, err -> {
+					var bill = result.actual(estimate, model).bill(tid, rid, model, AiConstants.SOURCE_GENERATOR);
+					bill.setUserId(uid);
+					AiSettlementService.settleOrDefer(settlement, quotas, bill, null, 0);
+					if (result.failure() != null) {
+						throw result.failure();
+					}
+					if (!stop.canceled()) {
+						emitter.send(SseEmitter.event().name(AiConstants.SSE_DONE).data("{}"));
+					}
+				} catch (Exception e) {
+					stop.cancel();
+					if (awaitingProvider && result.empty()) {
+						quotas.release(tid, rid);
+					}
 					try {
-						// 与对话同一套对外文案：模型原始报错（含对方地址与上游信息）不推给页面
-						String failure = com.mugsun.boot.ai.service.AiChatBizService.streamFailure(
-							err, org.springframework.context.i18n.LocaleContextHolder.getLocale());
+						String failure = com.mugsun.boot.ai.service.AiChatBizService.streamFailure(e, locale);
 						emitter.send(SseEmitter.event().name(AiConstants.SSE_ERROR)
 							.data(objectMapper.writeValueAsString(Map.of("message", failure))));
 					} catch (Exception ignored) {
+						// 客户端已断开。
 					}
-					emitter.completeWithError(err);
-				}, () -> {
-					try {
-						emitter.send(SseEmitter.event().name(AiConstants.SSE_DONE).data("{}"));
-					} catch (Exception ignored) {
-					}
+				} finally {
 					emitter.complete();
-				});
-			} catch (Exception e) {
-				emitter.completeWithError(e);
-			}
-		}));
+				}
+			}));
+		} catch (RuntimeException | Error e) {
+			quotas.release(tid, rid);
+			throw e;
+		}
 		return emitter;
 	}
 

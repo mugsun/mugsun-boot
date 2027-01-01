@@ -1,5 +1,10 @@
 package com.mugsun.boot;
 
+import com.mugsun.boot.common.constant.FieldMaskConstants;
+import com.mugsun.boot.common.mask.FieldMaskContext;
+import com.mugsun.boot.system.entity.SysUser;
+import com.mugsun.boot.system.mapper.SysUserMapper;
+import com.mugsun.boot.tenant.TenantContext;
 import tools.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,6 +41,9 @@ class FieldMaskApiTest extends AbstractIntegrationTest {
 
 	@org.springframework.beans.factory.annotation.Autowired
 	private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+	@org.springframework.beans.factory.annotation.Autowired
+	private SysUserMapper userMapper;
 
 	private String adminToken;
 	private long targetId;
@@ -80,6 +88,31 @@ class FieldMaskApiTest extends AbstractIntegrationTest {
 
 		tokenMasked = loginNewUser(PLATFORM_TENANT, VIEW_MASKED, PWD);
 		tokenNoView = loginNewUser(PLATFORM_TENANT, VIEW_NOVIEW, PWD);
+	}
+
+	@Test
+	void primaryKeyReadAndUpdateKeepRealValuesRegardlessOfDisplayPermissions() {
+		assertThat(FieldMaskContext.current()).isNull();
+		TenantContext.execute(PLATFORM_TENANT, () -> {
+			SysUser user = userMapper.selectOneById(targetId);
+			assertThat(user.getPhone()).isEqualTo(TARGET_PHONE);
+			assertThat(user.getIdCard()).isEqualTo(TARGET_ID_CARD);
+			try {
+				FieldMaskContext.resolve(List.of(FieldMaskConstants.PERM_USER_PHONE));
+				SysUser limited = userMapper.selectOneById(targetId);
+				assertThat(limited.getPhone()).isEqualTo(TARGET_PHONE);
+				assertThat(limited.getIdCard()).isEqualTo(TARGET_ID_CARD);
+				limited.setNickname("更新脱敏目标");
+				limited.sanitizeForUpdate();
+				// MyBatis-Flex BaseMapper.update(entity) 按主键更新。
+				assertThat(userMapper.update(limited)).isEqualTo(1);
+			} finally {
+				FieldMaskContext.clear();
+			}
+			assertThat(jdbc.queryForObject("select phone from sys_user where id = ?", String.class, targetId))
+				.isEqualTo(TARGET_PHONE);
+			assertThat(userMapper.selectOneById(targetId).getIdCard()).isEqualTo(TARGET_ID_CARD);
+		});
 	}
 
 	@Test

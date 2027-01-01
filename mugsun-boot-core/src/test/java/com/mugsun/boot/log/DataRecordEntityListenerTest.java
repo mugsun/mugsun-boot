@@ -1,5 +1,6 @@
 package com.mugsun.boot.log;
 
+import com.mugsun.boot.common.mask.FieldMaskContext;
 import com.mugsun.boot.log.spi.DataAuditEntry;
 import com.mugsun.boot.log.spi.DataAuditSink;
 import com.mugsun.boot.system.entity.SysApiKey;
@@ -105,6 +106,62 @@ class DataRecordEntityListenerTest {
 		verify(paramSink).record(paramCap.capture());
 		assertThat(paramCap.getValue().afterData()).doesNotContain("plain-super-secret-value").contains("***");
 		assertThat(paramCap.getValue().changeContent()).doesNotContain("plain-super-secret-value");
+	}
+
+	@Test
+	void userSnapshotsAndDiffStayMaskedEvenForAdminAndNeverChangeSource() {
+		var sink = mock(DataAuditSink.class);
+		var diff = new AuditDiffService(mock(DictService.class));
+		var audit = new AuditService(sink, TestJson.prodJsonMapper(), diff);
+		var before = new SysUser();
+		before.setId(7L);
+		before.setPhone("1".repeat(11));
+		before.setIdCard("2".repeat(18));
+		before.setPassword("v1");
+		var patch = new SysUser();
+		patch.setId(7L);
+		patch.setPhone("3".repeat(11));
+		var listener = new DataRecordEntityListener(audit, diff, (t, c, id) -> before, () -> "u");
+		try {
+			FieldMaskContext.resolve(List.of("*"));
+			listener.onUpdate(patch);
+			var cap = ArgumentCaptor.forClass(DataAuditEntry.class);
+			verify(sink).record(cap.capture());
+			var entry = cap.getValue();
+			assertThat(entry.beforeData()).contains("111****1111").doesNotContain("v1");
+			assertThat(entry.afterData()).contains("333****3333");
+			assertThat(entry.changeContent()).contains("111****1111", "333****3333");
+			assertThat(entry.beforeData() + entry.afterData() + entry.changeContent())
+				.doesNotContain(before.getPhone(), before.getIdCard(), patch.getPhone());
+			assertThat(before.getPhone()).isEqualTo("1".repeat(11));
+			assertThat(patch.getPhone()).isEqualTo("3".repeat(11));
+			assertThat(FieldMaskContext.isMaskOnly()).isFalse();
+		} finally {
+			FieldMaskContext.clear();
+		}
+		audit.record("sys_user", "7", DataRecordEntityListener.auditSnapshot(before),
+			DataRecordEntityListener.auditSnapshot(patch), "u");
+		var explicit = ArgumentCaptor.forClass(DataAuditEntry.class);
+		verify(sink, org.mockito.Mockito.times(2)).record(explicit.capture());
+		assertThat(explicit.getValue().afterData()).contains("333****3333");
+		assertThat(explicit.getValue().changeContent()).doesNotContain(before.getPhone(), patch.getPhone());
+	}
+
+	@Test
+	void serializationFailureNeverFallsBackToObjectText() {
+		var sink = mock(DataAuditSink.class);
+		var json = mock(tools.jackson.databind.ObjectMapper.class);
+		var user = new SysUser() {
+			@Override
+			public String toString() {
+				throw new AssertionError("禁止回退到原始实体文本");
+			}
+		};
+		when(json.writeValueAsString(user)).thenThrow(new IllegalStateException("v1"));
+		new AuditService(sink, json, mock(AuditDiffService.class)).record("sys_user", "7", user, null, "u");
+		var entry = ArgumentCaptor.forClass(DataAuditEntry.class);
+		verify(sink).record(entry.capture());
+		assertThat(entry.getValue().beforeData()).isNull();
 	}
 
 	@Test

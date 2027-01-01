@@ -35,6 +35,7 @@ public interface WsConstants {
 	String PONG = "pong";
 
 	/** 会话属性键：用户 id（Long） */
+	String ATTR_SESSION_EPOCH = "wsSessionEpoch";
 	String ATTR_USER_ID = "wsUserId";
 	/** 会话属性键：租户编号（String，可缺省） */
 	String ATTR_TENANT_ID = "wsTenantId";

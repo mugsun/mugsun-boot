@@ -15,7 +15,7 @@ import java.util.Collection;
  */
 @Component
 @ConditionalOnProperty(name = WsConstants.SENDER_TYPE_PROPERTY, havingValue = WsConstants.SENDER_TYPE_REDIS, matchIfMissing = true)
-public class RedisWsMessageSender implements WsMessageSender {
+public class RedisWsMessageSender implements WsMessageSender.EpochAware {
 
 	private static final Logger log = LoggerFactory.getLogger(RedisWsMessageSender.class);
 
@@ -53,6 +53,14 @@ public class RedisWsMessageSender implements WsMessageSender {
 	@Override
 	public void closeUser(Long userId, String tokenValue, String reason) {
 		publish(WsBroadcastMessage.ofClose(userId, tokenValue, reason));
+	}
+
+	@Override
+	public void closeBeforeEpoch(Long userId, long epoch, String reason) {
+		// 版本变更由监听器负责重试，必须让它感知广播失败。
+		var message = WsBroadcastMessage.ofClose(userId, null, reason);
+		message.setBeforeEpoch(epoch);
+		redisTemplate.convertAndSend(WsConstants.REDIS_CHANNEL, objectMapper.writeValueAsString(message));
 	}
 
 	/** 发布失败仅告警：推送是增强能力，不拖垮业务主流程 */

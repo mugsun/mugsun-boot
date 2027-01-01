@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TrackInsertOnlySqlTest {
 
 	private static final List<String> EVENT_FIELDS = List.of("sessionUpsertSql", "identityUpsertSql", "eventDefUpsertSql");
-	private static final List<String> REPLAY_FIELDS = List.of("replayUpsertSql", "sessionMarkReplaySql");
+	private static final List<String> REPLAY_FIELDS = List.of("registerBlockSql", "replayUpsertSql", "sessionMarkReplaySql");
 
 	@Test
 	void normalModeKeepsUpsert() throws Exception {

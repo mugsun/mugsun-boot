@@ -1,7 +1,8 @@
 package com.mugsun.boot.demo;
 
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
+import com.mugsun.boot.security.RequestPathPolicy;
+import com.mugsun.boot.security.HttpMethodClassifier;
+
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -21,7 +22,7 @@ import java.util.Set;
 public final class DemoReadOnlyPolicy {
 
 	/** 安全方法：只读，放行（仍受 ALWAYS_BLOCKED_PREFIXES 约束） */
-	public static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+	public static final Set<String> SAFE_METHODS = HttpMethodClassifier.READ_METHODS;
 
 	/** 登录/登出/续期/WS 换票/验证码：演示账号必须能完整登录并维持只读会话（仅写 Redis 会话态，不落业务库） */
 	public static final Set<String> AUTH_ALLOWLIST = Set.of(
@@ -127,7 +128,7 @@ public final class DemoReadOnlyPolicy {
 				return false;
 			}
 		}
-		if (SAFE_METHODS.contains(m)) {
+		if (HttpMethodClassifier.isReadMethod(m)) {
 			return true;
 		}
 		// 写白名单只放 POST：登录/采集接口均为 POST，PUT/DELETE/PATCH 不在任何白名单内
@@ -138,37 +139,6 @@ public final class DemoReadOnlyPolicy {
 	 * 规范化路径；返回 null 表示可疑（含 ..、反斜杠、解码失败、空字节），调用方应拒绝。
 	 */
 	public static String normalize(String path) {
-		if (path == null || path.isEmpty()) {
-			return "/";
-		}
-		StringBuilder noMatrix = new StringBuilder();
-		for (String seg : path.split("/", -1)) {
-			int semi = seg.indexOf(';');
-			noMatrix.append(semi >= 0 ? seg.substring(0, semi) : seg).append('/');
-		}
-		String p = noMatrix.substring(0, noMatrix.length() - 1);
-		try {
-			// 解码两次以覆盖 %252F 之类的二次编码；解码后再判定可疑字符
-			p = URLDecoder.decode(p.replace("+", "%2B"), StandardCharsets.UTF_8);
-			p = URLDecoder.decode(p.replace("+", "%2B"), StandardCharsets.UTF_8);
-		} catch (IllegalArgumentException e) {
-			return null;
-		}
-		if (p.indexOf('\\') >= 0 || p.indexOf('\0') >= 0 || p.indexOf(';') >= 0) {
-			return null;
-		}
-		p = p.replaceAll("/{2,}", "/");
-		if (!p.startsWith("/")) {
-			p = "/" + p;
-		}
-		for (String seg : p.split("/")) {
-			if (seg.equals("..") || seg.equals(".")) {
-				return null;
-			}
-		}
-		if (p.length() > 1 && p.endsWith("/")) {
-			p = p.substring(0, p.length() - 1);
-		}
-		return p;
+		return RequestPathPolicy.normalize(path);
 	}
 }

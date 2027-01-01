@@ -1,15 +1,12 @@
 package com.mugsun.boot.ai.mcp;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
+import com.mugsun.boot.ratelimit.RedisRateLimiter;
 import com.mugsun.boot.ai.AiModuleService;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.oauth.spi.OAuthTokenResolvePort;
 import com.mugsun.boot.security.spi.ApiKeyVerifyPort;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.tenant.TenantValidator;
-import io.github.bucket4j.Bandwidth;
-import io.github.bucket4j.Bucket;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,48 +17,39 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 双向 MCP Server（{@code /api/mcp}）认证、作用域、租户隔离与 Bucket4j 限流过滤器：
+ * 双向 MCP Server（{@code /api/mcp}）认证、作用域、租户隔离与 跨副本限流过滤器：
  * <ul>
  *   <li>支持 {@code X-API-Key} + {@code X-API-Secret}（或 {@code Authorization: ApiKey ak:sk}）与 OAuth2 {@code Authorization: Bearer <token>}；</li>
  *   <li>未认证/凭证无效 → 401；缺少 {@code ai:mcp:invoke} 作用域、租户异常或 {@code X-Tenant-Id} 跨租户伪造 → 403；</li>
- *   <li>按调用主体独立 Bucket4j 令牌桶限流（默认每分钟 60 次），超限 → 429 + {@code Retry-After}；</li>
+ *   <li>按调用主体独立 共享窗口限流（默认每分钟 60 次），超限 → 429 + {@code Retry-After}；</li>
  *   <li>严格写入并 {@code finally} 清理 {@link TenantContext}，防止线程复用污染。</li>
  * </ul>
  * <p>独立于 Spring AI MCP 自动装配（该自动装配由 Maven Enforcer 禁用，{@code /sse}/{@code /mcp} 保持 404）。
  */
 public class McpAuthFilter extends OncePerRequestFilter {
 
-	private static final int MAX_BUCKETS = 4096;
-	private static final Duration BUCKET_EXPIRE_AFTER_ACCESS = Duration.ofMinutes(10);
-
 	private final AiModuleService aiModuleService;
 	private final ApiKeyVerifyPort apiKeyVerifyPort;
 	private final OAuthTokenResolvePort oauthTokenResolvePort;
 	private final TenantValidator tenantValidator;
 	private final ObjectMapper objectMapper;
-	private final long rateLimitPerMinute;
-	private final Cache<String, Bucket> buckets = Caffeine.newBuilder()
-		.maximumSize(MAX_BUCKETS)
-		.expireAfterAccess(BUCKET_EXPIRE_AFTER_ACCESS)
-		.build();
+	private final int rateLimitPerMinute;
+	private final RedisRateLimiter rateLimiter;
 
-	public McpAuthFilter(AiModuleService aiModuleService,
-						 ApiKeyVerifyPort apiKeyVerifyPort,
-						 OAuthTokenResolvePort oauthTokenResolvePort,
-						 TenantValidator tenantValidator,
-						 ObjectMapper objectMapper,
-						 long rateLimitPerMinute) {
+	public McpAuthFilter(AiModuleService aiModuleService, ApiKeyVerifyPort apiKeyVerifyPort,
+						 OAuthTokenResolvePort oauthTokenResolvePort, TenantValidator tenantValidator,
+						 ObjectMapper objectMapper, long rateLimitPerMinute, RedisRateLimiter rateLimiter) {
+		this.rateLimiter = rateLimiter;
 		this.aiModuleService = aiModuleService;
 		this.apiKeyVerifyPort = apiKeyVerifyPort;
 		this.oauthTokenResolvePort = oauthTokenResolvePort;
 		this.tenantValidator = tenantValidator;
 		this.objectMapper = objectMapper;
-		this.rateLimitPerMinute = Math.max(1L, rateLimitPerMinute);
+		this.rateLimitPerMinute = (int) Math.clamp(rateLimitPerMinute, 1L, Integer.MAX_VALUE);
 	}
 
 	@Override
@@ -104,7 +92,7 @@ public class McpAuthFilter extends OncePerRequestFilter {
 				return;
 			}
 		}
-		if (!tryConsume(principal.principalId())) {
+		if (!rateLimiter.tryAcquire("mcp:" + principal.tenantId() + ":" + principal.principalId(), rateLimitPerMinute)) {
 			response.setHeader("Retry-After", "60");
 			writeJsonRpcError(response, 429, -32029, "Rate limit exceeded");
 			return;
@@ -167,16 +155,6 @@ public class McpAuthFilter extends OncePerRequestFilter {
 			return AuthResult.fail(HttpServletResponse.SC_UNAUTHORIZED, -32001, "Invalid or expired bearer token");
 		}
 		return AuthResult.success(new McpPrincipal("oauth:" + info.clientId(), "oauth2", info.tenantId(), info.scopes()));
-	}
-
-	private boolean tryConsume(String key) {
-		Bucket bucket = buckets.get(key, k -> Bucket.builder()
-			.addLimit(Bandwidth.builder()
-				.capacity(rateLimitPerMinute)
-				.refillGreedy(rateLimitPerMinute, Duration.ofMinutes(1))
-				.build())
-			.build());
-		return bucket.tryConsume(1);
 	}
 
 	private void writeJsonRpcError(HttpServletResponse response, int httpStatus, int rpcCode, String message)

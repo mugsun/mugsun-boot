@@ -71,6 +71,7 @@ class TrackReplayStoreTest {
 		for (ResultSet rs : new ResultSet[] {reserveRow, lockRow}) {
 			when(rs.next()).thenReturn(true, false);
 			when(rs.getInt("block_state")).thenReturn(0);
+			when(rs.getLong("claim_id")).thenAnswer(inv -> block.claimId);
 			when(rs.getString("content_sha256")).thenReturn(digest);
 			when(rs.getString("storage_key")).thenReturn(planned.getUrl());
 			when(rs.getString("storage_platform")).thenReturn("local");
@@ -177,5 +178,48 @@ class TrackReplayStoreTest {
 		assertThatThrownBy(() -> store.persistBlock(block, storage, null)).hasMessage("reserve failed");
 		verify(storage, never()).save(any(), any());
 		verify(connection).rollback();
+	}
+
+	@Test
+	void terminalFailureFreezesOnlyItsExactUnpublishedObjectAndRetainsFailedCleanup() throws Exception {
+		doThrow(new IllegalStateException("v1")).when(storage).save(any(), any());
+		assertThatThrownBy(() -> store.persistBlock(block, storage, null)).hasMessage("v1");
+		var frozen = mock(ResultSet.class);
+		var claim = statement("UPDATE track_replay_block SET block_state = 2", frozen);
+		var remove = statement("DELETE FROM track_replay_block", null);
+		when(frozen.next()).thenReturn(true, false);
+		when(frozen.getString(1)).thenReturn("v1");
+		when(frozen.getString(2)).thenReturn("");
+		when(storage.deleteBlock("v1", "", planned.getUrl())).thenReturn(false);
+		store.abandon(block, storage);
+		verify(connection).prepareStatement(contains("storage_key = ? AND content_sha256 = ? AND claim_id = ? AND block_state = 0 RETURNING"));
+		verify(claim).setString(6, planned.getUrl());
+		verify(claim).setObject(8, block.claimId);
+		verify(storage).deleteBlock("v1", "", planned.getUrl());
+		verify(remove, never()).executeUpdate();
+	}
+
+	@Test
+	void takeoverDuringStorageIoPreventsStalePublishOrCancellation() throws Exception {
+		when(lockRow.getLong("claim_id")).thenReturn(1L);
+		org.assertj.core.api.Assertions.assertThat(store.persistBlock(block, storage, null)).isFalse();
+		verify(session, never()).executeUpdate();
+		verify(replay, never()).executeUpdate();
+		verify(publish, never()).executeUpdate();
+		var claim = statement("UPDATE track_replay_block SET block_state = 2", mock(ResultSet.class));
+		store.abandon(block, storage);
+		verify(claim).setObject(8, block.claimId);
+		verify(storage, never()).deleteBlock(anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void retryAfterLostCommitResponseRecognizesItsOwnPublishedClaim() throws Exception {
+		block.claimId = 1L;
+		block.pendingStorageKey = planned.getUrl();
+		when(register.executeUpdate()).thenReturn(0);
+		when(reserveRow.getInt("block_state")).thenReturn(1);
+		org.assertj.core.api.Assertions.assertThat(store.persistBlock(block, storage, null)).isTrue();
+		verify(storage, never()).save(any(), any());
+		verify(replay, never()).executeUpdate();
 	}
 }

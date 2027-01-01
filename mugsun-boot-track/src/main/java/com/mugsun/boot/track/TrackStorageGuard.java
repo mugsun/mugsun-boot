@@ -1,5 +1,7 @@
 package com.mugsun.boot.track;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mugsun.boot.common.constant.TrackConstants;
 import com.mugsun.boot.system.service.ParamService;
 import org.dromara.x.file.storage.core.FileStorageService;
@@ -9,6 +11,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,8 +27,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
@@ -33,7 +41,7 @@ import java.util.function.ToLongFunction;
  *     拒收的字节不计入；预占之后没写成的，调用方用 {@link #release} 退回。单应用上限让一个公开的应用标识被刷时
  *     不挤占其它应用，全平台上限封住用多个应用标识叠加的写入。</li>
  * </ul>
- * 配额计数在 Redis，Redis 故障时放行并告警（同摄入链路其它计数），磁盘余量这道照常生效。
+ * 共享配额服务故障返回 503，未配置 Redis 的单机环境使用有界本地计数。
  */
 @Component
 public class TrackStorageGuard {
@@ -68,11 +76,53 @@ public class TrackStorageGuard {
 	}
 
 	/** 一次预占：写入失败时交给 {@link #release} 退回（退回预占时那一天的计数，跨零点也不会退错） */
-	public record Reservation(String appCounter, String platformCounter, long bytes) {
-		/** Redis 不可用时放行的占位：没有计数可退 */
-		static final Reservation NONE = new Reservation(null, null, 0);
+	public static final class Reservation {
+		private final String appCounter;
+		private final String platformCounter;
+		private final long bytes;
+		private final AtomicBoolean released = new AtomicBoolean();
+
+		Reservation(String appCounter, String platformCounter, long bytes) {
+			this.appCounter = appCounter;
+			this.platformCounter = platformCounter;
+			this.bytes = bytes;
+		}
+
+		public String appCounter() { return appCounter; }
+		public String platformCounter() { return platformCounter; }
+		public long bytes() { return bytes; }
 	}
 
+	// 两个计数器共用同一 UTC 日期的哈希标签。先校验两道上限，再一起写入。
+	static final DefaultRedisScript<Long> RESERVE = new DefaultRedisScript<>("""
+		local app = tonumber(redis.call('GET', KEYS[1]) or '0')
+		local platform = tonumber(redis.call('GET', KEYS[2]) or '0')
+		local bytes = tonumber(ARGV[1])
+		if app + bytes > tonumber(ARGV[2]) then return 1 end
+		if platform + bytes > tonumber(ARGV[3]) then return 2 end
+		for i = 1, 2 do
+		    redis.call('INCRBY', KEYS[i], ARGV[1])
+		    if redis.call('TTL', KEYS[i]) < 0 then redis.call('EXPIRE', KEYS[i], ARGV[4]) end
+		end
+		return 0
+		""", Long.class);
+
+	// 仅退款产生短期凭据，允许在响应丢失后安全重试。已过期的计数器不能重新创建。
+	static final DefaultRedisScript<Long> RELEASE = new DefaultRedisScript<>("""
+		if redis.call('EXISTS', KEYS[3]) == 1 then return 0 end
+		local bytes = tonumber(ARGV[1])
+		local app = tonumber(redis.call('GET', KEYS[1]) or '0')
+		local platform = tonumber(redis.call('GET', KEYS[2]) or '0')
+		if app >= bytes then redis.call('DECRBY', KEYS[1], ARGV[1]) end
+		if platform >= bytes then redis.call('DECRBY', KEYS[2], ARGV[1]) end
+		redis.call('SET', KEYS[3], '1', 'EX', ARGV[2])
+		return 1
+		""", Long.class);
+
+	private static final int LOCAL_LIMIT = 4096;
+	private final ReentrantLock localLock = new ReentrantLock();
+	private final Cache<String, Long> local = Caffeine.newBuilder()
+		.maximumSize(LOCAL_LIMIT).expireAfterWrite(Duration.ofHours(26)).build();
 	private final StringRedisTemplate redis;
 	private final ParamService paramService;
 	private final TrackIngestMetrics metrics;
@@ -85,13 +135,19 @@ public class TrackStorageGuard {
 	private volatile boolean diskLow;
 	private volatile boolean freeUnreadableLogged;
 	/** 配额用完的告警每个范围每天只打一次（键：平台或应用标识 → 上次告警的日期） */
-	private final Map<String, String> quotaWarnedDay = new ConcurrentHashMap<>();
+	private final Cache<String, String> quotaWarnedDay = Caffeine.newBuilder()
+		.maximumSize(4_096).expireAfterWrite(Duration.ofHours(26)).build();
 
 	@Autowired
-	public TrackStorageGuard(StringRedisTemplate redis, ParamService paramService, TrackIngestMetrics metrics,
-							 FileStorageService fileStorageService, SpringFileStorageProperties properties) {
-		this(redis, paramService, metrics, () -> localStorageDir(fileStorageService.getDefaultPlatform(), properties),
+	public TrackStorageGuard(Optional<StringRedisTemplate> redis, ParamService paramService, TrackIngestMetrics metrics,
+							 FileStorageService fileStorageService, SpringFileStorageProperties properties, Environment env) {
+		this(env.getProperty("mugsun.redis.dev-fallback-applied", Boolean.class, false) ? null : redis.orElse(null),
+			paramService, metrics, () -> localStorageDir(fileStorageService.getDefaultPlatform(), properties),
 			TrackStorageGuard::usableSpace, System::currentTimeMillis);
+		if (storageDir.get() != null && (!env.acceptsProfiles(Profiles.of("dev", "local", "test"))
+				|| env.getProperty("mugsun.track.replicas", Integer.class, 1) > 1)) {
+			log.warn("Track 当前使用本机磁盘。多副本部署请确认回放和符号表目录已共享，或配置共享对象存储");
+		}
 	}
 
 	/** 测试用：可注入存储目录、取余量的函数（返回 -1 表示读不到）和时钟 */
@@ -131,67 +187,100 @@ public class TrackStorageGuard {
 		}
 	}
 
-	/**
-	 * 预占当日配额（先单应用后全平台，任一超出就把已加的退掉并抛 429）。
-	 *
-	 * @param bytes 将要落盘的字节数（gzip 后）
-	 * @return 预占凭据；写入失败时交给 {@link #release}
-	 */
+	/** 拒收不改变任何计数。只有显式未配置 Redis 时才启用本地配额。 */
 	public Reservation reserve(Channel channel, String appKey, long bytes) {
+		if (bytes < 0) {
+			throw new IllegalArgumentException("negative storage size");
+		}
 		String day = DAY_FORMAT.format(Instant.ofEpochMilli(clock.getAsLong()));
-		String platformCounter = TrackConstants.STORAGE_QUOTA_KEY_PREFIX + day;
-		String appCounter = platformCounter + ":" + appKey;
+		String platform = TrackConstants.STORAGE_QUOTA_KEY_PREFIX + "{" + day + "}";
+		String app = platform + ":" + appKey;
 		long appMax = paramLong(TrackConstants.PARAM_STORAGE_APP_DAILY_MAX, TrackConstants.DEFAULT_STORAGE_APP_DAILY_MAX_BYTES);
 		long platformMax = paramLong(TrackConstants.PARAM_STORAGE_DAILY_MAX, TrackConstants.DEFAULT_STORAGE_DAILY_MAX_BYTES);
 		try {
-			if (!take(appCounter, bytes, appMax)) {
+			Long result = redis == null ? reserveLocal(app, platform, bytes, appMax, platformMax)
+				: redis.execute(RESERVE, List.of(app, platform), Long.toString(bytes), Long.toString(appMax),
+					Long.toString(platformMax), Long.toString(TrackConstants.STORAGE_QUOTA_KEY_TTL_SECONDS));
+			if (result == 1) {
 				throw overQuota(channel, day, appKey, false, appMax);
 			}
-			if (!take(platformCounter, bytes, platformMax)) {
-				redis.opsForValue().decrement(appCounter, bytes);
+			if (result == 2) {
 				throw overQuota(channel, day, "*", true, platformMax);
 			}
-			return new Reservation(appCounter, platformCounter, bytes);
+			if (result != 0) {
+				throw new IllegalStateException("Unexpected storage quota result");
+			}
+			return new Reservation(app, platform, bytes);
 		} catch (TrackCollectException e) {
 			throw e;
 		} catch (RuntimeException e) {
-			// 配额记账采用 fail-closed（503）：匿名写入端点在 Redis 故障窗口内不可无界放行，
-			// 防止刷爆对象存储；SDK 对 503 会稍后重试。分钟窗限流保持 fail-open（由队列与配额兜底）。
-			log.warn("埋点存储配额计数 Redis 不可用，本次拒收（503）：{}", e.getMessage());
+			log.warn("埋点存储配额服务不可用，本次拒收");
 			metrics.dropped("storage_quota_unavailable", 1);
 			throw new TrackCollectException(503, "存储配额服务暂不可用，请稍后重试", TrackRejectReason.STORAGE_FULL);
 		}
 	}
 
-	/** 退回预占（入队或落储失败时）；Redis 故障只告警，当日额度少算这一笔 */
-	public void release(Reservation reservation) {
-		if (reservation == null || reservation.appCounter() == null) {
-			return;
-		}
+	private long reserveLocal(String app, String platform, long bytes, long appMax, long platformMax) {
+		localLock.lock();
 		try {
-			redis.opsForValue().decrement(reservation.appCounter(), reservation.bytes());
-			redis.opsForValue().decrement(reservation.platformCounter(), reservation.bytes());
-		} catch (RuntimeException e) {
-			log.warn("埋点存储配额退回失败（当日额度少算 {} 字节）：{}", reservation.bytes(), e.getMessage());
+			var counters = local.asMap();
+			long used = counters.getOrDefault(app, 0L);
+			long total = counters.getOrDefault(platform, 0L);
+			if (bytes > appMax - used) {
+				return 1;
+			}
+			if (bytes > platformMax - total) {
+				return 2;
+			}
+			if (!counters.containsKey(app) && counters.size() >= LOCAL_LIMIT - 1) {
+				local.cleanUp();
+				if (counters.size() >= LOCAL_LIMIT - 1) {
+					throw new IllegalStateException("Local quota capacity reached");
+				}
+			}
+			counters.put(app, used + bytes);
+			counters.put(platform, total + bytes);
+			return 0;
+		} finally {
+			localLock.unlock();
 		}
 	}
 
-	/** INCRBY 后超过上限就退回并返回 false；首次建键时设 TTL */
-	private boolean take(String counter, long bytes, long max) {
-		Long total = redis.opsForValue().increment(counter, bytes);
-		if (total != null && total == bytes) {
-			redis.expire(counter, Duration.ofSeconds(TrackConstants.STORAGE_QUOTA_KEY_TTL_SECONDS));
+	public void release(Reservation reservation) {
+		if (reservation == null || !reservation.released.compareAndSet(false, true)) {
+			return;
 		}
-		if (total != null && total > max) {
-			redis.opsForValue().decrement(counter, bytes);
-			return false;
+		if (redis == null) {
+			localLock.lock();
+			try {
+				for (String counter : List.of(reservation.appCounter, reservation.platformCounter)) {
+					local.asMap().computeIfPresent(counter, (k, n) -> Math.max(0, n - reservation.bytes));
+				}
+			} finally {
+				localLock.unlock();
+			}
+			return;
 		}
-		return true;
+		var keys = List.of(reservation.appCounter, reservation.platformCounter,
+			reservation.platformCounter + ":refund:" + UUID.randomUUID());
+		for (int attempt = 0; attempt < 3; attempt++) {
+			try {
+				Long result = redis.execute(RELEASE, keys, Long.toString(reservation.bytes),
+					Long.toString(TrackConstants.STORAGE_QUOTA_KEY_TTL_SECONDS));
+				if (result != null) {
+					return;
+				}
+			} catch (RuntimeException ignored) {
+				// 使用同一退款凭据重试，避免响应丢失时重复扣减。
+			}
+		}
+		log.warn("当日存储配额退回失败，等待 UTC 日切，字节数 {}", reservation.bytes);
+		metrics.dropped("storage_quota_refund_failed", 1);
 	}
 
 	private TrackCollectException overQuota(Channel channel, String day, String scopeKey, boolean platform, long max) {
 		metrics.dropped(channel.metricPrefix + "_quota_exceeded", 1);
-		if (!day.equals(quotaWarnedDay.put(scopeKey, day))) {
+		if (!day.equals(quotaWarnedDay.asMap().put(scopeKey, day))) {
 			log.warn("{}（{}）今天的回放和响应体落盘已到上限 {} MB，今天剩下的一律拒收；如果不是异常流量，调高参数 {} 或 {}",
 				platform ? "平台" : "这个应用", scopeKey, max >> 20, TrackConstants.PARAM_STORAGE_APP_DAILY_MAX,
 				TrackConstants.PARAM_STORAGE_DAILY_MAX);

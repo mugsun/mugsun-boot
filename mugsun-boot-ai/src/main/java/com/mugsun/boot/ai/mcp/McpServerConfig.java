@@ -24,6 +24,7 @@ public class McpServerConfig {
 			ObjectProvider<ApiKeyVerifyPort> apiKeyVerifyPort,
 			ObjectProvider<OAuthTokenResolvePort> oauthTokenResolvePort,
 			ObjectProvider<TenantValidator> tenantValidator,
+			com.mugsun.boot.ratelimit.RedisRateLimiter rateLimiter,
 			ObjectMapper objectMapper,
 			@Value("${mugsun.ai.mcp.rate-limit-per-minute:60}") long rateLimitPerMinute) {
 		McpAuthFilter filter = new McpAuthFilter(
@@ -32,7 +33,7 @@ public class McpServerConfig {
 			oauthTokenResolvePort.getIfAvailable(),
 			tenantValidator.getIfAvailable(),
 			objectMapper,
-			rateLimitPerMinute);
+			rateLimitPerMinute, rateLimiter);
 		FilterRegistrationBean<McpAuthFilter> reg = new FilterRegistrationBean<>(filter);
 		reg.addUrlPatterns("/api/mcp", "/api/mcp/*");
 		reg.setOrder(Ordered.HIGHEST_PRECEDENCE + 50);

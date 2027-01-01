@@ -162,6 +162,11 @@ public class AiLlmClient {
 		return chatInternal(model, messages, maxTokens);
 	}
 
+	/** 仅供已持久化预留的请求使用，返回原始计量信息。 */
+	public JsonNode reservedChat(AiModel model, List<Map<String, String>> messages, int maxTokens) {
+		return completeInternal(model, chatBody(messages, maxTokens), CHAT_TIMEOUT);
+	}
+
 	private String chatInternal(AiModel model, List<Map<String, String>> messages, int maxTokens) {
 		JsonNode root = completeInternal(model, chatBody(messages, maxTokens), CHAT_TIMEOUT);
 		JsonNode content = root.path("choices").path(0).path("message").path("content");
@@ -218,6 +223,15 @@ public class AiLlmClient {
 	 */
 	public Flux<String> streamData(AiModel model, ObjectNode body) {
 		assertQuota(estimateFromBody(body));
+		return streamInternal(model, body);
+	}
+
+	/** 已预留的对话与生成器共享此上游连接，避免二次预检将自身预留计入已用额度。 */
+	public Flux<String> reservedStream(AiModel model, List<Map<String, String>> messages, int maxTokens) {
+		return streamInternal(model, chatBody(messages, maxTokens));
+	}
+
+	private Flux<String> streamInternal(AiModel model, ObjectNode body) {
 		String url = baseUrl(model) + "/chat/completions";
 		return client(model).post()
 			.uri(url)

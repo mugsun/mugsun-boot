@@ -44,6 +44,7 @@ public class NotifyService {
 	}
 
 	/** 见 {@link com.mugsun.boot.notify.api.NotifySendApi#send} 契约 */
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public void send(String templateCode, List<NotifyReceiver> receivers, Map<String, String> params, String... channels) {
 		if (demoMode) {
 			// 只读演示模式：不发任何短信/邮件/通知

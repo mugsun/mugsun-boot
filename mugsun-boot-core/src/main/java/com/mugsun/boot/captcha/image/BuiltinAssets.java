@@ -1,5 +1,7 @@
 package com.mugsun.boot.captcha.image;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
@@ -7,9 +9,8 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.HexFormat;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 判断某个素材目录是否在用仓库自带素材：目录就是默认 classpath 目录，或其中任一文件的 SHA-256 与自带素材相同
@@ -23,7 +24,8 @@ public final class BuiltinAssets {
 
 	private static final String[] PATTERNS = {"*.jpg", "*.jpeg", "*.png", "*.JPG", "*.JPEG", "*.PNG"};
 	private static final PathMatchingResourcePatternResolver RESOLVER = new PathMatchingResourcePatternResolver();
-	private static final Map<String, Set<String>> BUILTIN_HASHES = new ConcurrentHashMap<>();
+	private static final Cache<String, Set<String>> BUILTIN_HASHES = Caffeine.newBuilder()
+		.maximumSize(16).expireAfterWrite(24, TimeUnit.HOURS).build();
 
 	private BuiltinAssets() {
 	}
@@ -33,7 +35,7 @@ public final class BuiltinAssets {
 		if (d.equals(norm(builtinDir))) {
 			return true;
 		}
-		Set<String> builtin = BUILTIN_HASHES.computeIfAbsent(builtinDir, BuiltinAssets::hashes);
+		Set<String> builtin = BUILTIN_HASHES.get(builtinDir, BuiltinAssets::hashes);
 		for (String h : hashes(d)) {
 			if (builtin.contains(h)) {
 				return true;

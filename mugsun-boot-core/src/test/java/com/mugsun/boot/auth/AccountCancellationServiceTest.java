@@ -57,6 +57,16 @@ class AccountCancellationServiceTest {
 	private List<String> activeTokens = List.of("tok-web-1", "tok-app-2");
 	private final List<Long> kickedUsers = new ArrayList<>();
 
+	@Test
+	void closesByUserEvenWhenNoAccessRemains() {
+		activeTokens = List.of();
+		when(accountPort.findById(88L)).thenReturn(new AuthAccount(88L, "v1", "v1", null, null, null, 1, "s1", 0));
+		when(accountPort.cancelAccount(eq(88L), anyString(), anyString())).thenReturn(true);
+		createService(false).cancelCurrentUser("v1", null, null, "s1", req);
+		verify(wsMessageSender).closeUser(88L, null, "账号已注销");
+		assertThat(kickedUsers).containsExactly(88L);
+	}
+
 	private AccountCancellationService createService(boolean demoMode) {
 		return createService(demoMode, null);
 	}
@@ -180,6 +190,7 @@ class AccountCancellationServiceTest {
 		verify(socialService).purgeAllOauthBindings(88L);
 
 		// 3) 关闭全端 WebSocket 并全端 kickout
+		verify(wsMessageSender).closeUser(88L, null, "账号已注销");
 		verify(wsMessageSender).closeUser(88L, "tok-web-1", "账号已注销");
 		verify(wsMessageSender).closeUser(88L, "tok-app-2", "账号已注销");
 		assertThat(kickedUsers).containsExactly(88L);
@@ -221,7 +232,8 @@ class AccountCancellationServiceTest {
 		order.verify(accountPort).cancelAccount(eq(88L), anyString(), anyString());
 		order.verify(socialService).purgeAllOauthBindings(88L);
 		order.verify(okTx).commit(okStatus);
-		order.verify(wsMessageSender).closeUser(88L, "tok-web-1", "账号已注销");
+		order.verify(wsMessageSender).closeUser(88L, null, "账号已注销");
+		verify(wsMessageSender).closeUser(88L, "tok-web-1", "账号已注销");
 		order.verify(authLoginService).saveLoginLog(anyString(), eq(req), eq(ClientConstants.APP_CLIENT_ID),
 			eq("000000"), eq(1), anyString(), eq("account_delete"));
 		assertThat(kickedUsers).containsExactly(88L);

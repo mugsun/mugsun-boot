@@ -11,7 +11,7 @@ import java.util.Collection;
  */
 @Component
 @ConditionalOnProperty(name = WsConstants.SENDER_TYPE_PROPERTY, havingValue = WsConstants.SENDER_TYPE_LOCAL)
-public class LocalWsMessageSender implements WsMessageSender {
+public class LocalWsMessageSender implements WsMessageSender.EpochAware {
 
 	private final WsSessionManager sessionManager;
 
@@ -45,5 +45,10 @@ public class LocalWsMessageSender implements WsMessageSender {
 	@Override
 	public void closeUser(Long userId, String tokenValue, String reason) {
 		sessionManager.closeUserSessions(userId, tokenValue, reason);
+	}
+
+	@Override
+	public void closeBeforeEpoch(Long userId, long epoch, String reason) {
+		sessionManager.closeUserSessions(userId, null, reason, epoch);
 	}
 }

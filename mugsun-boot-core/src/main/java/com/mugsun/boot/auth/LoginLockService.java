@@ -1,5 +1,8 @@
 package com.mugsun.boot.auth;
 
+import com.mugsun.boot.common.mask.ContactMask;
+import cn.hutool.crypto.digest.DigestUtil;
+
 import com.mugsun.boot.auth.lock.LoginLockStore;
 import com.mugsun.boot.security.SecurityPolicyService;
 import com.mugsun.core.i18n.message.I18n;
@@ -58,7 +61,9 @@ public class LoginLockService implements com.mugsun.boot.auth.spi.LoginLockPort 
 
 	/** 组装锁键：租户维度 + 账号——多租户同名账号（如各租户 admin）独立计数，防跨租户连锁锁定与针对性锁死 */
 	public String keyOf(String tenantId, String username) {
-		return tenantId + ":" + username;
+		return "phone".equals(tenantId) || ContactMask.phoneLike(username)
+			? tenantId + ":~" + DigestUtil.sha256Hex(tenantId + ":" + username)
+			: tenantId + ":" + username;
 	}
 
 	/**
@@ -67,7 +72,11 @@ public class LoginLockService implements com.mugsun.boot.auth.spi.LoginLockPort 
 	 */
 	public String keyForLogin(String tenantId, String username, String clientIp) {
 		String key = keyOf(tenantId, username);
-		return demoMode ? key + IP_SUFFIX + (clientIp == null ? "-" : clientIp) : key;
+		if (!demoMode) {
+			return key;
+		}
+		String scoped = key + IP_SUFFIX + (clientIp == null ? "-" : clientIp);
+		return ContactMask.phoneLike(username) ? tenantId + ":~" + DigestUtil.sha256Hex(scoped) : scoped;
 	}
 
 	/**

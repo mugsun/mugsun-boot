@@ -56,7 +56,7 @@ public class NotifyDispatcher {
 			QueryWrapper.create().eq("batch_id", batchId).eq("status", NotifyConstants.STATUS_INIT));
 		for (SysNotifyRecord record : records) {
 			try {
-				deliver(record, false, 0, 0);
+				claimAndDeliver(record, 0, 0);
 			} catch (Exception e) {
 				log.error("通知投递异常 recordId={} channel={}", record.getId(), record.getChannel(), e);
 			}
@@ -64,18 +64,27 @@ public class NotifyDispatcher {
 	}
 
 	/**
-	 * 重试单条 FAILURE 流水：次数递增，成功转 SUCCESS，再失败达上限转 DEAD，否则按线性退避排下次。
+	 * 处理待恢复的通知，只有 FAILURE 记录会增加重试次数。
 	 *
 	 * @param maxTimes  最大重试次数（notify.retry.max-times）
 	 * @param backoffMs 退避基数（notify.retry.backoff-ms）
 	 */
 	public void retryOne(SysNotifyRecord record, int maxTimes, long backoffMs) {
-		record.setRetryCount(record.getRetryCount() + 1);
-		deliver(record, true, maxTimes, backoffMs);
+		claimAndDeliver(record, maxTimes, backoffMs);
 	}
 
-	/** 单条投递与回执落库：retry=true 时按重试语义推进次数/退避/死信 */
-	private void deliver(SysNotifyRecord record, boolean retry, int maxTimes, long backoffMs) {
+	/** 成功领取后才向渠道发送，回执只允许当前持有人写入。 */
+	private void claimAndDeliver(SysNotifyRecord record, int maxTimes, long backoffMs) {
+		String owner = java.util.UUID.randomUUID().toString();
+		LocalDateTime now = LocalDateTime.now();
+		if (recordMapper.claim(record, owner, now, now.plusSeconds(NotifyConstants.LEASE_SECONDS)) != 1) {
+			return;
+		}
+		if (NotifyConstants.STATUS_FAILURE.equals(record.getStatus())) {
+			record.setRetryCount(record.getRetryCount() + 1);
+		}
+		boolean retry = record.getRetryCount() > 0;
+		record.setNextRetryTime(null);
 		long start = System.currentTimeMillis();
 		MessageChannel channel = channels.get(record.getChannel());
 		try {
@@ -108,11 +117,13 @@ public class NotifyDispatcher {
 				long backoff = retry ? backoffMs * record.getRetryCount() : firstBackoffMs();
 				record.setNextRetryTime(LocalDateTime.now().plusNanos(backoff * 1_000_000L));
 			}
-			log.warn("通知投递失败 recordId={} channel={} retryCount={} err={}",
-				record.getId(), record.getChannel(), record.getRetryCount(), e.getMessage());
+			log.warn("通知投递失败 recordId={} channel={} retryCount={} errorType={}",
+				record.getId(), record.getChannel(), record.getRetryCount(), e.getClass().getSimpleName());
 		}
 		record.setCostMs(System.currentTimeMillis() - start);
-		recordMapper.update(record);
+		if (recordMapper.complete(record, owner, LocalDateTime.now()) != 1) {
+			log.warn("通知租约已变更 recordId={}", record.getId());
+		}
 	}
 
 	/** 首次失败的退避取当前配置基数 ×1 */

@@ -23,23 +23,25 @@ import com.mugsun.core.i18n.message.I18n;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 @Service
 public class AiChatBizService {
+
+	private static final Logger log = LoggerFactory.getLogger(AiChatBizService.class);
 
 	private final AiModuleService moduleService;
 	private final AiSessionMapper sessionMapper;
@@ -53,20 +55,20 @@ public class AiChatBizService {
 	/** 每次发给模型的历史消息上限（含当前提问）。 */
 	static final int HISTORY_LIMIT = 40;
 
-	private final ConcurrentHashMap<String, AtomicBoolean> stopFlags = new ConcurrentHashMap<>();
-
-	/** 配额消耗记账（可选注入：单测构造时为空则不记账；Spring 装配时必有） */
-	private AiQuotaBizService quotaBizService;
-
-	@org.springframework.beans.factory.annotation.Autowired(required = false)
-	void setQuotaBizService(AiQuotaBizService quotaBizService) {
-		this.quotaBizService = quotaBizService;
-	}
+	private final AiQuotaBizService quotas;
+	private final AiSettlementService settlement;
+	private final AiStreamCancellation cancellations;
+	private final AiGenerationService generations;
 
 	public AiChatBizService(AiModuleService moduleService, AiSessionMapper sessionMapper,
 							AiMessageMapper messageMapper, AiBillMapper billMapper,
 							AiModelBizService modelBizService, AiKnowledgeBizService knowledgeBizService,
-							AiLlmClient llmClient, ObjectMapper objectMapper) {
+							AiLlmClient llmClient, ObjectMapper objectMapper, AiQuotaBizService quotas,
+							AiSettlementService settlement, AiStreamCancellation cancellations, AiGenerationService generations) {
+		this.quotas = quotas;
+		this.settlement = settlement;
+		this.cancellations = cancellations;
+		this.generations = generations;
 		this.moduleService = moduleService;
 		this.sessionMapper = sessionMapper;
 		this.messageMapper = messageMapper;
@@ -160,8 +162,17 @@ public class AiChatBizService {
 			}
 			db.setModelId(modelId);
 		}
-		db.sanitizeForUpdate();
-		sessionMapper.update(db);
+		// 保存标题或模型时不回写并发结算前的计数快照。
+		AiSession patch = new AiSession();
+		patch.setId(id);
+		if (title != null) {
+			patch.setTitle(db.getTitle());
+		}
+		if (modelPresent) {
+			patch.setModelId(db.getModelId());
+		}
+		patch.sanitizeForUpdate();
+		sessionMapper.update(patch);
 		return db;
 	}
 
@@ -229,7 +240,12 @@ public class AiChatBizService {
 		AiSession session = requireSession(sessionId);
 		AiModel model = resolveChatModel(session, modelId, null);
 		String rid = requireOrCreateRequestId(requestId);
+		return openAssistantStream(session, model, text, rid, knowledgeId, 2, null,
+			() -> insertMessages(session, model, text, rid));
+	}
 
+	private AiMessage insertMessages(AiSession session, AiModel model, String text, String rid) {
+		Long sessionId = session.getId();
 		// user message
 		AiMessage userMsg = new AiMessage();
 		userMsg.sanitizeForInsert();
@@ -240,7 +256,6 @@ public class AiChatBizService {
 		userMsg.setContent(text);
 		userMsg.setStatus(AiConstants.MSG_STATUS_DONE);
 		userMsg.setRequestId(rid);
-		messageMapper.insert(userMsg);
 
 		AiMessage asst = new AiMessage();
 		asst.sanitizeForInsert();
@@ -253,9 +268,7 @@ public class AiChatBizService {
 		asst.setRequestId(rid);
 		asst.setContent("");
 		asst.setThinkContent("");
-		messageMapper.insert(asst);
-
-		return openAssistantStream(session, asst, model, text, rid, knowledgeId, 2);
+		return generations.claim(userMsg, asst);
 	}
 
 	/**
@@ -281,10 +294,6 @@ public class AiChatBizService {
 		if (lastAsst == null || !messageId.equals(lastAsst.getId())) {
 			throw new ServiceException("第一版只能重新生成会话里最后一条助手回复");
 		}
-		if (AiConstants.MSG_STATUS_STREAMING.equals(asst.getStatus())
-			&& asst.getRequestId() != null && stopFlags.containsKey(asst.getRequestId())) {
-			throw new ServiceException("这条回答还在生成。请等它结束或先停止后再重新生成");
-		}
 		AiMessage userMsg = messageMapper.selectOneByQuery(QueryWrapper.create()
 			.eq("session_id", sessionId)
 			.eq("role", AiConstants.ROLE_USER)
@@ -300,7 +309,11 @@ public class AiChatBizService {
 		}
 		AiModel model = resolveChatModel(session, modelId, asst.getModelId());
 		String rid = requireOrCreateRequestId(requestId);
+		return openAssistantStream(session, model, text, rid, knowledgeId, 0, messageId,
+			() -> resetAssistant(asst, model, rid));
+	}
 
+	private AiMessage resetAssistant(AiMessage asst, AiModel model, String rid) {
 		asst.setContent("");
 		asst.setThinkContent("");
 		asst.setStatus(AiConstants.MSG_STATUS_STREAMING);
@@ -310,10 +323,7 @@ public class AiChatBizService {
 		asst.setAmount(BigDecimal.ZERO);
 		asst.setModelId(model.getId());
 		asst.setRequestId(rid);
-		asst.sanitizeForUpdate();
-		messageMapper.update(asst);
-
-		return openAssistantStream(session, asst, model, text, rid, knowledgeId, 0);
+		return generations.claim(null, asst);
 	}
 
 	private AiModel resolveChatModel(AiSession session, Long modelId, Long fallbackModelId) {
@@ -345,23 +355,55 @@ public class AiChatBizService {
 	}
 
 	/**
-	 * 共用 SSE 流：history 基于当前会话消息（空 streaming 助手行会被跳过）。
+	 * 共用 SSE 流：先组装历史与本次提问，再预留额度，最后发布生成代次。
 	 * {@code messageCountDelta}：新对话 +2；重新生成 0（不重复计提问/回复条数）。
 	 */
-	private SseEmitter openAssistantStream(AiSession session, AiMessage asst, AiModel model,
-										   String userText, String rid, Long knowledgeId,
-										   int messageCountDelta) {
-		AtomicBoolean stop = new AtomicBoolean(false);
-		stopFlags.put(rid, stop);
-		// 后面的回调跑在别的线程上，拿不到请求的语言，先在这里记下
-		final Locale locale = I18n.locale();
+	private SseEmitter openAssistantStream(AiSession session, AiModel model, String userText, String rid,
+			Long knowledgeId, int messageCountDelta, Long before, Supplier<AiMessage> prepare) {
+		String tid = sessionTenant(session);
+		var stop = cancellations.register(tid, rid);
+		boolean reserved = false;
+		AiMessage reply = null;
+		try {
+			List<Map<String, String>> history = buildHistory(session.getId(), before);
+			if (before == null) {
+				history.add(Map.of("role", AiConstants.ROLE_USER, "content", userText));
+			}
+			var refs = addReferences(history, knowledgeId, userText);
+			AiUsage estimate = AiUsage.estimate(model, history, 2048);
+			quotas.reserve(tid, rid, estimate.total(), estimate.amount());
+			reserved = true;
+			reply = prepare.get();
+			AiMessage owner = reply;
+			var emitter = new SseEmitter(300_000L);
+			emitter.onCompletion(stop::cancel);
+			emitter.onTimeout(stop::cancel);
+			emitter.onError(error -> stop.cancel());
+			stop.observe(() -> TenantContext.execute(tid, () -> messageMapper.stillRunning(owner) != 1));
+			Locale locale = I18n.locale();
+			Thread.startVirtualThread(() -> TenantContext.execute(tid, () -> {
+				try {
+					runStream(session, owner, model, history, messageCountDelta, estimate, stop, emitter, locale,
+						() -> sendRefs(emitter, refs, knowledgeId, rid));
+				} finally {
+					cancellations.remove(tid, rid, stop);
+					emitter.complete();
+				}
+			}));
+			return emitter;
+		} catch (RuntimeException | Error e) {
+			cancellations.remove(tid, rid, stop);
+			if (reserved) {
+				quotas.release(tid, rid);
+			}
+			if (reply != null) {
+				finishWithoutUsage(reply, AiConstants.MSG_STATUS_FAILED, "", "");
+			}
+			throw e;
+		}
+	}
 
-		SseEmitter emitter = new SseEmitter(300_000L);
-		StringBuilder contentBuf = new StringBuilder();
-		StringBuilder thinkBuf = new StringBuilder();
-		int[] usageHolder = new int[]{0, 0, 0};
-
-		List<Map<String, String>> history = buildHistory(session.getId(), asst.getId());
+	private List<Map<String, Object>> addReferences(List<Map<String, String>> history, Long knowledgeId, String userText) {
 		List<Map<String, Object>> refs = List.of();
 		if (knowledgeId != null) {
 			try {
@@ -376,102 +418,103 @@ public class AiChatBizService {
 						}
 						ctx.append("[").append(i++).append("] ").append(c).append("\n\n");
 					}
-					history = new ArrayList<>(history);
 					history.add(0, Map.of("role", "system", "content", ctx.toString()));
 				}
 			} catch (Exception e) {
 				refs = List.of();
 			}
 		}
-		final List<Map<String, Object>> finalRefs = refs;
-		final List<Map<String, String>> finalHistory = history;
+		return refs;
+	}
 
-		// 异步/Reactor 线程无 Sa-Token 会话，须显式透传租户，否则落库 fail-closed
-		String tenantId = session.getTenantId() != null ? session.getTenantId() : TenantContext.current();
-		if (tenantId == null || tenantId.isBlank()) {
-			tenantId = "000000";
-		}
-		final String tid = tenantId;
-		final Long kbIdForSse = knowledgeId;
-		AtomicBoolean failed = new AtomicBoolean(false);
-		Thread.startVirtualThread(() -> TenantContext.execute(tid, () -> {
-			try {
-				if (!finalRefs.isEmpty()) {
-					List<Map<String, Object>> slim = new ArrayList<>();
-					for (Map<String, Object> r : finalRefs) {
-						Map<String, Object> m = new java.util.HashMap<>();
-						m.put("segmentId", r.get("segmentId"));
-						m.put("score", r.get("score"));
-						m.put("source", r.get("source"));
-						Object c = r.get("content");
-						String preview = c == null ? "" : c.toString();
-						if (preview.length() > 240) {
-							preview = preview.substring(0, 240) + "…";
-						}
-						m.put("content", preview);
-						slim.add(m);
-					}
-					Map<String, Object> refsPayload = new java.util.HashMap<>();
-					refsPayload.put("refs", slim);
-					refsPayload.put("requestId", rid);
-					if (kbIdForSse != null) {
-						refsPayload.put("knowledgeId", kbIdForSse);
-					}
-					send(emitter, AiConstants.SSE_REFS, refsPayload);
+	private void sendRefs(SseEmitter emitter, List<Map<String, Object>> refs, Long knowledgeId, String rid) {
+		if (!refs.isEmpty()) {
+			List<Map<String, Object>> slim = new ArrayList<>();
+			for (Map<String, Object> r : refs) {
+				Map<String, Object> m = new java.util.HashMap<>();
+				m.put("segmentId", r.get("segmentId"));
+				m.put("score", r.get("score"));
+				m.put("source", r.get("source"));
+				Object c = r.get("content");
+				String preview = c == null ? "" : c.toString();
+				if (preview.length() > 240) {
+					preview = preview.substring(0, 240) + "…";
 				}
-				llmClient.stream(model, finalHistory, 2048, data -> TenantContext.execute(tid, () -> {
-					if (stop.get()) {
-						return;
-					}
-					String think = llmClient.extractDeltaThink(data);
-					if (think != null && !think.isEmpty()) {
-						thinkBuf.append(think);
-						send(emitter, AiConstants.SSE_THINK, Map.of("content", think, "requestId", rid));
-					}
-					String delta = llmClient.extractDeltaContent(data);
-					if (delta != null && !delta.isEmpty()) {
-						contentBuf.append(delta);
-						send(emitter, AiConstants.SSE_CHUNK, Map.of("content", delta, "requestId", rid));
-					}
-					int[] u = llmClient.extractUsage(data);
-					if (u != null) {
-						usageHolder[0] = u[0];
-						usageHolder[1] = u[1];
-						usageHolder[2] = u[2];
-					}
-				}), err -> TenantContext.execute(tid,
-						() -> failStream(failed, asst, contentBuf, thinkBuf, emitter, rid, stop, err, locale)),
-					() -> TenantContext.execute(tid, () -> {
-					if (failed.get()) {
-						return;
-					}
-					boolean canceled = stop.get();
-					asst.setContent(contentBuf.toString());
-					asst.setThinkContent(thinkBuf.toString());
-					asst.setPromptTokens(usageHolder[0]);
-					asst.setCompletionTokens(usageHolder[1]);
-					asst.setTotalTokens(usageHolder[2] > 0 ? usageHolder[2] : usageHolder[0] + usageHolder[1]);
-					asst.setStatus(canceled ? AiConstants.MSG_STATUS_CANCELED : AiConstants.MSG_STATUS_DONE);
-					BigDecimal amount = calcAmount(model, asst.getPromptTokens(), asst.getCompletionTokens());
-					asst.setAmount(amount);
-					asst.sanitizeForUpdate();
-					messageMapper.update(asst);
-					saveBill(session, asst, model, amount);
-					touchSession(session, asst.getTotalTokens(), messageCountDelta);
-					send(emitter, AiConstants.SSE_USAGE, Map.of(
-						"promptTokens", asst.getPromptTokens() == null ? 0 : asst.getPromptTokens(),
-						"completionTokens", asst.getCompletionTokens() == null ? 0 : asst.getCompletionTokens(),
-						"totalTokens", asst.getTotalTokens() == null ? 0 : asst.getTotalTokens(),
-						"amount", amount));
-					send(emitter, AiConstants.SSE_DONE, Map.of("requestId", rid, "messageId", asst.getId()));
-					emitter.complete();
-					stopFlags.remove(rid);
-				}));
-			} catch (Exception e) {
-				failStream(failed, asst, contentBuf, thinkBuf, emitter, rid, stop, e, locale);
+				m.put("content", preview);
+				slim.add(m);
 			}
-		}));
-		return emitter;
+			Map<String, Object> refsPayload = new java.util.HashMap<>();
+			refsPayload.put("refs", slim);
+			refsPayload.put("requestId", rid);
+			if (knowledgeId != null) {
+				refsPayload.put("knowledgeId", knowledgeId);
+			}
+			send(emitter, AiConstants.SSE_REFS, refsPayload);
+		}
+	}
+
+	private void runStream(AiSession session, AiMessage reply, AiModel model, List<Map<String, String>> history,
+			int messageDelta, AiUsage estimate, AiStreamCancellation.Handle stop, SseEmitter emitter, Locale locale,
+			Runnable sendReferences) {
+		String tid = sessionTenant(session);
+		String rid = reply.getOwnerRequestId();
+		var result = new AiStreamResult();
+		boolean awaitingProvider = true;
+		try {
+			sendReferences.run();
+			result.read(llmClient, model, history, 2048, stop, (event, delta) -> {
+				if (!send(emitter, event, Map.of("content", delta, "requestId", rid))) {
+					stop.cancel();
+				}
+			});
+			awaitingProvider = false;
+			if (stop.canceled() && result.empty()) {
+				quotas.release(tid, rid);
+				finishWithoutUsage(reply, AiConstants.MSG_STATUS_CANCELED, "", "");
+				return;
+			}
+			AiUsage actual = result.actual(estimate, model);
+			reply.setContent(result.content());
+			reply.setThinkContent(result.thought());
+			reply.setPromptTokens(actual.prompt());
+			reply.setCompletionTokens(actual.completion());
+			reply.setTotalTokens(actual.total());
+			reply.setAmount(actual.amount());
+			reply.setStatus(result.failure() != null ? AiConstants.MSG_STATUS_FAILED
+				: stop.canceled() ? AiConstants.MSG_STATUS_CANCELED : AiConstants.MSG_STATUS_DONE);
+			var bill = actual.bill(tid, rid, model, session.getSource());
+			bill.setMessageId(reply.getId());
+			bill.setSessionId(session.getId());
+			bill.setUserId(session.getUserId());
+			AiSettlementService.settleOrDefer(settlement, quotas, bill, reply, messageDelta);
+			if (result.failure() != null) {
+				throw result.failure();
+			}
+			send(emitter, AiConstants.SSE_USAGE, Map.of("promptTokens", actual.prompt(),
+				"completionTokens", actual.completion(), "totalTokens", actual.total(), "amount", actual.amount()));
+			send(emitter, AiConstants.SSE_DONE, Map.of("requestId", rid, "messageId", reply.getId()));
+		} catch (RuntimeException e) {
+			stop.cancel();
+			String failure = streamFailure(e, locale);
+			if (awaitingProvider && result.empty()) {
+				quotas.release(tid, rid);
+				finishWithoutUsage(reply, AiConstants.MSG_STATUS_FAILED, failure, "");
+			}
+			send(emitter, AiConstants.SSE_ERROR, Map.of("message", failure, "requestId", rid));
+		}
+	}
+
+	private void finishWithoutUsage(AiMessage reply, String status, String text, String thought) {
+		reply.setStatus(status);
+		reply.setContent(text);
+		reply.setThinkContent(thought);
+		reply.setPromptTokens(0);
+		reply.setCompletionTokens(0);
+		reply.setTotalTokens(0);
+		reply.setAmount(BigDecimal.ZERO.setScale(6));
+		if (messageMapper.finishGeneration(reply) != 1) {
+			log.debug("AI 回复代次已变更 id={}", reply.getId());
+		}
 	}
 
 	public String stop(String requestId) {
@@ -483,20 +526,14 @@ public class AiChatBizService {
 		if (!rid.matches("[A-Za-z0-9_-]{8,64}")) {
 			throw new ServiceException("请求编号不对。请重新发送，生成过程中再点停止");
 		}
-		AtomicBoolean flag = stopFlags.get(rid);
-		if (flag != null) {
-			flag.set(true);
-			return "已停止。这条回答不会再继续生成";
-		}
 		AiMessage msg = findAssistantByRequest(rid);
 		if (msg == null) {
 			throw new ServiceException("没有正在生成的回答。请先发送问题，生成过程中再点停止");
 		}
 		requireSession(msg.getSessionId());
-		if (AiConstants.MSG_STATUS_STREAMING.equals(msg.getStatus())) {
-			msg.setStatus(AiConstants.MSG_STATUS_CANCELED);
-			msg.sanitizeForUpdate();
-			messageMapper.update(msg);
+		if (AiConstants.MSG_STATUS_STREAMING.equals(msg.getStatus()) && rid.equals(msg.getOwnerRequestId())
+			&& messageMapper.requestCancel(msg) == 1) {
+			cancellations.publish(msg.getTenantId(), rid);
 			return "已停止。这条回答不会再继续生成";
 		}
 		throw new ServiceException("这次生成已经结束。刷新会话后可以看到结果");
@@ -509,26 +546,21 @@ public class AiChatBizService {
 		moduleService.requireEnabled();
 		String rid = requireRequestId(requestId, "请先发送问题。生成开始后才能确认收到",
 			"请求编号不对。请重新发送后再确认");
-		boolean streaming = stopFlags.containsKey(rid);
 		AiMessage msg = findAssistantByRequest(rid);
-		if (msg == null && !streaming) {
+		if (msg == null) {
 			throw new ServiceException("没有这条生成记录。请重新发送后再确认");
 		}
-		if (msg != null) {
-			requireSession(msg.getSessionId());
-		}
+		requireSession(msg.getSessionId());
+		boolean streaming = AiConstants.MSG_STATUS_STREAMING.equals(msg.getStatus())
+			&& !Integer.valueOf(1).equals(msg.getCancelRequested()) && !cancellations.marked(msg.getTenantId(), rid);
 		Map<String, Object> out = new java.util.HashMap<>();
 		out.put("requestId", rid);
 		out.put("acked", true);
 		out.put("streaming", streaming);
-		if (msg != null) {
-			out.put("messageId", msg.getId());
-			out.put("status", msg.getStatus());
-			out.put("sessionId", msg.getSessionId());
-			out.put("contentLength", msg.getContent() == null ? 0 : msg.getContent().length());
-		} else {
-			out.put("status", AiConstants.MSG_STATUS_STREAMING);
-		}
+		out.put("messageId", msg.getId());
+		out.put("status", msg.getStatus());
+		out.put("sessionId", msg.getSessionId());
+		out.put("contentLength", msg.getContent() == null ? 0 : msg.getContent().length());
 		return out;
 	}
 
@@ -549,9 +581,6 @@ public class AiChatBizService {
 		if (!rid.matches("[A-Za-z0-9_-]{8,64}")) {
 			return errorEmitter("请求编号不对。请重新发送后再续传");
 		}
-		if (stopFlags.containsKey(rid)) {
-			return errorEmitter("这条回答还在生成。请等它结束，或点停止后再续传");
-		}
 		AiMessage msg = findAssistantByRequest(rid);
 		if (msg == null) {
 			return errorEmitter("没有可续传的回答。请重新发送");
@@ -560,6 +589,12 @@ public class AiChatBizService {
 			requireSession(msg.getSessionId());
 		} catch (ServiceException e) {
 			return errorEmitter(e.getMessage());
+		}
+		if (AiConstants.MSG_STATUS_STREAMING.equals(msg.getStatus())) {
+			if (cancellations.marked(msg.getTenantId(), rid) || Integer.valueOf(1).equals(msg.getCancelRequested())) {
+				return errorEmitter("已停止。这条回答不会再继续生成");
+			}
+			return errorEmitter("这条回答还在生成。请等它结束，或点停止后再续传");
 		}
 		String content = msg.getContent() == null ? "" : msg.getContent();
 		String think = msg.getThinkContent() == null ? "" : msg.getThinkContent();
@@ -656,7 +691,7 @@ public class AiChatBizService {
 			query.lt("id", beforeMessageId);
 		}
 		List<AiMessage> msgs = new ArrayList<>(
-			messageMapper.selectListByQuery(query.orderBy("id", false).limit(HISTORY_LIMIT)));
+			messageMapper.selectListByQuery(query.orderBy("id", false).limit(beforeMessageId == null ? HISTORY_LIMIT - 1 : HISTORY_LIMIT)));
 		Collections.reverse(msgs);
 		List<Map<String, String>> history = new ArrayList<>();
 		for (AiMessage m : msgs) {
@@ -669,69 +704,6 @@ public class AiChatBizService {
 			history.add(Map.of("role", m.getRole(), "content", m.getContent() == null ? "" : m.getContent()));
 		}
 		return history;
-	}
-
-	private void touchSession(AiSession session, Integer tokens, int messageCountDelta) {
-		if (messageCountDelta != 0) {
-			session.setMessageCount((session.getMessageCount() == null ? 0 : session.getMessageCount())
-				+ messageCountDelta);
-		}
-		session.setTotalTokens((session.getTotalTokens() == null ? 0 : session.getTotalTokens())
-			+ (tokens == null ? 0 : tokens));
-		session.setLastTime(LocalDateTime.now());
-		session.sanitizeForUpdate();
-		sessionMapper.update(session);
-	}
-
-	private void saveBill(AiSession session, AiMessage msg, AiModel model, BigDecimal amount) {
-		AiBill bill = new AiBill();
-		bill.sanitizeForInsert();
-		bill.setTenantId(session.getTenantId());
-		bill.setMessageId(msg.getId());
-		bill.setSessionId(session.getId());
-		bill.setUserId(session.getUserId());
-		bill.setModelId(model.getId());
-		bill.setModelName(model.getModelName());
-		bill.setPromptTokens(msg.getPromptTokens());
-		bill.setCompletionTokens(msg.getCompletionTokens());
-		bill.setTotalTokens(msg.getTotalTokens());
-		bill.setAmount(amount);
-		bill.setBizType(session.getSource());
-		bill.setCallTime(LocalDateTime.now());
-		billMapper.insert(bill);
-		// 这次调用的消耗同步记进配额（与开放接口同一本账）：否则对话侧花掉的 token 永不入账，
-		// 已用数永远不动，配额闸门对最常用的这条路等于摆设。生成前的闸在 AiLlmClient 入口
-		if (quotaBizService != null) {
-			long total = msg.getTotalTokens() == null ? 0 : msg.getTotalTokens();
-			quotaBizService.consume(session.getTenantId(), total, amount);
-		}
-	}
-
-	private BigDecimal calcAmount(AiModel model, Integer prompt, Integer completion) {
-		BigDecimal pi = model.getPriceInput() == null ? BigDecimal.ZERO : model.getPriceInput();
-		BigDecimal po = model.getPriceOutput() == null ? BigDecimal.ZERO : model.getPriceOutput();
-		BigDecimal p = BigDecimal.valueOf(prompt == null ? 0 : prompt).multiply(pi)
-			.divide(BigDecimal.valueOf(1000), 6, RoundingMode.HALF_UP);
-		BigDecimal c = BigDecimal.valueOf(completion == null ? 0 : completion).multiply(po)
-			.divide(BigDecimal.valueOf(1000), 6, RoundingMode.HALF_UP);
-		return p.add(c);
-	}
-
-	/** 失败的那句话会写进这条回复（是提问人自己的会话内容），也会推给页面，都用提问人的语言 */
-	private void failStream(AtomicBoolean failed, AiMessage asst, StringBuilder contentBuf, StringBuilder thinkBuf,
-							SseEmitter emitter, String rid, AtomicBoolean stop, Throwable err, Locale locale) {
-		if (!failed.compareAndSet(false, true)) {
-			return;
-		}
-		asst.setStatus(stop.get() ? AiConstants.MSG_STATUS_CANCELED : AiConstants.MSG_STATUS_FAILED);
-		String failure = streamFailure(err, locale);
-		asst.setContent(contentBuf.length() == 0 ? failure : contentBuf.toString());
-		asst.setThinkContent(thinkBuf.toString());
-		asst.sanitizeForUpdate();
-		messageMapper.update(asst);
-		send(emitter, AiConstants.SSE_ERROR, Map.of("message", failure, "requestId", rid));
-		emitter.complete();
-		stopFlags.remove(rid);
 	}
 
 	/**
@@ -752,10 +724,12 @@ public class AiChatBizService {
 		return I18n.translate(locale, "模型没有回应。请检查模型地址是否可访问，然后再发送");
 	}
 
-	private void send(SseEmitter emitter, String event, Object data) {
+	private boolean send(SseEmitter emitter, String event, Object data) {
 		try {
 			emitter.send(SseEmitter.event().name(event).data(objectMapper.writeValueAsString(data)));
-		} catch (IOException ignored) {
+			return true;
+		} catch (IOException | IllegalStateException ignored) {
+			return false;
 		}
 	}
 

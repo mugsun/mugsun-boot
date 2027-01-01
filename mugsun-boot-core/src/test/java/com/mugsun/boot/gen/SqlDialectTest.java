@@ -178,4 +178,19 @@ class SqlDialectTest {
 			.contains("MERGE INTO").contains("CASE WHEN t.last_number >= s.last_number").endsWith(";");
 		assertThat(RuntimeSql.insertFlowUser(SqlDialect.SQLSERVER)).contains("SYSDATETIME()");
 	}
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.EnumSource(SqlDialect.class)
+	void workflowQueriesUseDialectAndOneTenantParameter(SqlDialect dialect) {
+		String lock = RuntimeSql.lockRow(dialect, "flow_task", "id = ?");
+		if (dialect == SqlDialect.SQLSERVER) {
+			assertThat(lock).contains("WITH (UPDLOCK, ROWLOCK)").doesNotContain("FOR UPDATE");
+			assertThat(dialect.charLength("node_code")).isEqualTo("LEN(node_code)");
+		} else {
+			assertThat(lock).endsWith("FOR UPDATE");
+			assertThat(dialect.charLength("node_code")).isEqualTo("LENGTH(node_code)");
+		}
+		assertThat(RuntimeSql.flowCreatorInTenant(dialect)).contains("exists", "creator.tenant_id = ?",
+			"creator.is_deleted = 0", dialect.castVarchar("creator.id") + " = i.create_by")
+			.containsOnlyOnce("?").doesNotContain(" in (");
+	}
 }

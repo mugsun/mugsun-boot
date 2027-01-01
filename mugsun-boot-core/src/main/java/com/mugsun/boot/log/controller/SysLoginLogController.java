@@ -1,5 +1,7 @@
 package com.mugsun.boot.log.controller;
 
+import com.mugsun.boot.common.mask.ContactMask;
+
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.mugsun.boot.auth.spi.LoginLockPort;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
@@ -36,6 +38,22 @@ public class SysLoginLogController {
 	public SysLoginLogController(SysLoginLogMapper loginLogMapper, LoginLockPort loginLockService) {
 		this.loginLogMapper = loginLogMapper;
 		this.loginLockService = loginLockService;
+	}
+
+	private List<String> lockKeys(SysLoginLog row) {
+		if (row.getLockKeyHash() != null && !row.getLockKeyHash().isBlank()) {
+			return List.of(row.getLockKeyHash());
+		}
+		return List.of(loginLockService.keyOf(row.getTenantId(), row.getUsername()),
+			loginLockService.keyOf("phone", row.getUsername()));
+	}
+
+	private void mark(SysLoginLog row, Set<String> locked) {
+		row.setLocked(lockKeys(row).stream().anyMatch(locked::contains));
+		// 兼容早期写入的登录记录。
+		if (ContactMask.phoneLike(row.getUsername())) {
+			row.setUsername(ContactMask.phone(row.getUsername()));
+		}
 	}
 
 	@GetMapping("/page")
@@ -94,13 +112,11 @@ public class SysLoginLogController {
 		if (records != null && !records.isEmpty()) {
 			Set<String> keys = new LinkedHashSet<>(records.size() * 2);
 			for (SysLoginLog row : records) {
-				keys.add(loginLockService.keyOf(row.getTenantId(), row.getUsername()));
-				keys.add(loginLockService.keyOf("phone", row.getUsername()));
+				keys.addAll(lockKeys(row));
 			}
 			Set<String> locked = loginLockService.findLockedKeys(keys);
 			for (SysLoginLog row : records) {
-				row.setLocked(locked.contains(loginLockService.keyOf(row.getTenantId(), row.getUsername()))
-					|| locked.contains(loginLockService.keyOf("phone", row.getUsername())));
+				mark(row, locked);
 			}
 		}
 		return R.data(page);
@@ -119,8 +135,7 @@ public class SysLoginLogController {
 		if (row == null) {
 			throw new ServiceException("认证记录不存在，或属于其他租户，请刷新列表后重试");
 		}
-		row.setLocked(loginLockService.isLocked(loginLockService.keyOf(row.getTenantId(), row.getUsername()))
-			|| loginLockService.isLocked(loginLockService.keyOf("phone", row.getUsername())));
+		mark(row, loginLockService.findLockedKeys(lockKeys(row)));
 		return R.data(row);
 	}
 
@@ -144,8 +159,7 @@ public class SysLoginLogController {
 		if (row == null) {
 			throw new ServiceException("这条认证记录不存在，或属于其他租户。请刷新列表后再解锁");
 		}
-		loginLockService.clear(loginLockService.keyOf(row.getTenantId(), row.getUsername()));
-		loginLockService.clear(loginLockService.keyOf("phone", row.getUsername()));
+		lockKeys(row).forEach(loginLockService::clear);
 		return R.success("解锁成功");
 	}
 }

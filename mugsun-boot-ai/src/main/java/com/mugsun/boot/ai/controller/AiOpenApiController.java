@@ -5,10 +5,11 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import com.mugsun.boot.ai.AiConstants;
-import com.mugsun.boot.ai.entity.AiBill;
+import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.ai.entity.AiModel;
 import com.mugsun.boot.ai.entity.AiSecret;
-import com.mugsun.boot.ai.mapper.AiBillMapper;
+import com.mugsun.boot.ai.service.AiSettlementService;
+import com.mugsun.boot.ai.service.AiUsage;
 import com.mugsun.boot.ai.service.AiModelBizService;
 import com.mugsun.boot.ai.service.AiQuotaBizService;
 import com.mugsun.boot.ai.service.AiSecretBizService;
@@ -23,8 +24,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,17 +40,19 @@ public class AiOpenApiController {
 	private final AiSecretBizService secretBizService;
 	private final AiModelBizService modelBizService;
 	private final AiQuotaBizService quotaBizService;
-	private final AiBillMapper billMapper;
+	private final AiSettlementService settlement;
 	private final AiLlmClient llmClient;
 	private final ObjectMapper objectMapper;
+	private final OpenApiGate gate;
 
 	public AiOpenApiController(AiSecretBizService secretBizService, AiModelBizService modelBizService,
-							   AiQuotaBizService quotaBizService, AiBillMapper billMapper,
-							   AiLlmClient llmClient, ObjectMapper objectMapper) {
+							   AiQuotaBizService quotaBizService, AiSettlementService settlement,
+							   AiLlmClient llmClient, ObjectMapper objectMapper, OpenApiGate gate) {
+		this.gate = gate;
 		this.secretBizService = secretBizService;
 		this.modelBizService = modelBizService;
 		this.quotaBizService = quotaBizService;
-		this.billMapper = billMapper;
+		this.settlement = settlement;
 		this.llmClient = llmClient;
 		this.objectMapper = objectMapper;
 	}
@@ -61,8 +62,8 @@ public class AiOpenApiController {
 		AiSecret secret = secretBizService.authenticate(request.getHeader("Authorization"));
 		return TenantContext.execute(secret.getTenantId(), () -> {
 			try {
-				OpenApiGate.checkIpAndRate(secret, request);
-				quotaBizService.assertWithinQuota(secret.getTenantId(), 256);
+				gate.checkIpAndRate(secret, request);
+				quotaBizService.assertWithinQuota(secret.getTenantId(), 0);
 
 				JsonNode root;
 				try {
@@ -95,16 +96,27 @@ public class AiOpenApiController {
 					throw new ServiceException("请提供有效的对话消息");
 				}
 				int maxTokens = Math.min(Math.max(root.path("max_tokens").asInt(1024), 1), 32768);
-				String content = llmClient.chat(model, messages, maxTokens);
-				int promptTokens = estimateTokens(messages);
-				int completionTokens = Math.max(1, content == null ? 0 : content.length() / 4);
-				int total = promptTokens + completionTokens;
-				java.math.BigDecimal amount = calcAmount(model, promptTokens, completionTokens);
-				quotaBizService.consume(secret.getTenantId(), total, amount);
-				saveBill(secret, model, promptTokens, completionTokens, total, amount, OpenApiGate.clientIp(request));
+				String rid = IdUtil.fastSimpleUUID();
+				String tid = secret.getTenantId();
+				AiUsage estimate = AiUsage.estimate(model, messages, maxTokens);
+				quotaBizService.reserve(tid, rid, estimate.total(), estimate.amount());
+				JsonNode response;
+				try {
+					response = llmClient.reservedChat(model, messages, maxTokens);
+				} catch (RuntimeException e) {
+					quotaBizService.release(tid, rid);
+					throw e;
+				}
+				String content = response.path("choices").path(0).path("message").path("content").asText("");
+				JsonNode reported = response.path("usage");
+				AiUsage actual = estimate.actual(model, new int[]{reported.path("prompt_tokens").asInt(0),
+					reported.path("completion_tokens").asInt(0), reported.path("total_tokens").asInt(0)}, content.length());
+				var bill = actual.bill(tid, rid, model, AiConstants.SOURCE_OPENAPI);
+				bill.setIp(OpenApiGate.clientIp(request));
+				AiSettlementService.settleOrDefer(settlement, quotaBizService, bill, null, 0);
 
 				ObjectNode resp = objectMapper.createObjectNode();
-				resp.put("id", "chatcmpl-" + secret.getId() + "-" + System.currentTimeMillis());
+				resp.put("id", "chatcmpl-" + rid);
 				resp.put("object", "chat.completion");
 				resp.put("model", model.getModelCode() != null ? model.getModelCode() : model.getModelName());
 				ArrayNode choices = resp.putArray("choices");
@@ -115,9 +127,9 @@ public class AiOpenApiController {
 				msg.put("content", content);
 				choice.put("finish_reason", "stop");
 				ObjectNode usage = resp.putObject("usage");
-				usage.put("prompt_tokens", promptTokens);
-				usage.put("completion_tokens", completionTokens);
-				usage.put("total_tokens", total);
+				usage.put("prompt_tokens", actual.prompt());
+				usage.put("completion_tokens", actual.completion());
+				usage.put("total_tokens", actual.total());
 				return objectMapper.convertValue(resp, Map.class);
 			} catch (ServiceException e) {
 				throw e;
@@ -132,7 +144,7 @@ public class AiOpenApiController {
 	public Map<String, Object> models(HttpServletRequest request) {
 		AiSecret secret = secretBizService.authenticate(request.getHeader("Authorization"));
 		return TenantContext.execute(secret.getTenantId(), () -> {
-			OpenApiGate.checkIpAndRate(secret, request);
+			gate.checkIpAndRate(secret, request);
 			List<AiModel> list = modelBizService.listActive("chat");
 			ObjectNode resp = objectMapper.createObjectNode();
 			resp.put("object", "list");
@@ -158,40 +170,5 @@ public class AiOpenApiController {
 			}
 		}
 		return modelBizService.requireDefaultChat();
-	}
-
-	private int estimateTokens(List<Map<String, String>> messages) {
-		int n = 0;
-		for (Map<String, String> m : messages) {
-			String c = m.get("content");
-			n += c == null ? 0 : Math.max(1, c.length() / 4);
-		}
-		return Math.max(1, n);
-	}
-
-	private void saveBill(AiSecret secret, AiModel model, int prompt, int completion, int total,
-						  BigDecimal amount, String ip) {
-		AiBill bill = new AiBill();
-		bill.sanitizeForInsert();
-		bill.setTenantId(secret.getTenantId());
-		bill.setModelId(model.getId());
-		bill.setModelName(model.getModelName());
-		bill.setPromptTokens(prompt);
-		bill.setCompletionTokens(completion);
-		bill.setTotalTokens(total);
-		bill.setAmount(amount);
-		bill.setIp(ip);
-		bill.setBizType(AiConstants.SOURCE_OPENAPI);
-		bill.setCallTime(LocalDateTime.now());
-		billMapper.insert(bill);
-	}
-
-	/** 与对话侧同一套单价算法（每千 token）：模型没配价即 0 元，不猜价格 */
-	private BigDecimal calcAmount(AiModel model, int prompt, int completion) {
-		BigDecimal pi = model.getPriceInput() == null ? BigDecimal.ZERO : model.getPriceInput();
-		BigDecimal po = model.getPriceOutput() == null ? BigDecimal.ZERO : model.getPriceOutput();
-		return BigDecimal.valueOf(prompt).multiply(pi).divide(BigDecimal.valueOf(1000), 6, java.math.RoundingMode.HALF_UP)
-			.add(BigDecimal.valueOf(completion).multiply(po)
-				.divide(BigDecimal.valueOf(1000), 6, java.math.RoundingMode.HALF_UP));
 	}
 }

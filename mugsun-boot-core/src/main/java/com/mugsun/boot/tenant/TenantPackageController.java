@@ -76,6 +76,7 @@ public class TenantPackageController {
 	@RepeatSubmit
 	@PostMapping("/submit")
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:tenant-package:save")
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public R<Void> submit(@RequestBody SysTenantPackage param) {
 		TenantContext.requirePlatformSuperAdmin();
 		if (param == null) {
@@ -94,6 +95,8 @@ public class TenantPackageController {
 			upd.setStatus(param.getStatus());
 			upd.setRemark(param.getRemark());
 			packageMapper.update(upd);
+		}
+		if (param.getId() != null) {
 			tenantValidator.evictPackage(param.getId());
 		}
 		return R.success("已保存。列表里可以查看这个套餐包含多少功能");
@@ -102,6 +105,7 @@ public class TenantPackageController {
 	@RepeatSubmit
 	@PostMapping("/remove")
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:tenant-package:remove")
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public R<Void> remove(@RequestBody List<Long> ids) {
 		TenantContext.requirePlatformSuperAdmin();
 		if (ids == null || ids.isEmpty()) {

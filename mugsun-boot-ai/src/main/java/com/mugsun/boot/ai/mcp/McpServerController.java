@@ -28,7 +28,7 @@ import java.util.Map;
 /**
  * 鉴权双向 MCP Server（Streamable-HTTP JSON-RPC 2.0，{@code POST /api/mcp}）：
  * <ul>
- *   <li>前置 {@link McpAuthFilter} 强制校验 API Key / OAuth2 Bearer（须持 {@code ai:mcp:invoke}）+ 租户隔离 + Bucket4j 限流；</li>
+ *   <li>前置 {@link McpAuthFilter} 强制校验 API Key / OAuth2 Bearer（须持 {@code ai:mcp:invoke}）+ 租户隔离 + 共享窗口限流；</li>
  *   <li>仅暴露当前租户下已启用（{@code status=1}）的 {@link AiMcpTool}，绝不泄露密钥/环境变量与跨租户/停用工具；</li>
  *   <li>每次 {@code tools/call} 均通过 {@link OperLogSink} 写入等保审计链，远程工具经 {@link AiMcpBizService#invoke} 过 SSRF 校验。</li>
  * </ul>

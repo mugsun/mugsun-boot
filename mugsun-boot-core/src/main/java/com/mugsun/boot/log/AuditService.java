@@ -1,6 +1,7 @@
 package com.mugsun.boot.log;
 
 import tools.jackson.databind.ObjectMapper;
+import com.mugsun.boot.common.mask.FieldMaskContext;
 import com.mugsun.boot.common.web.ClientIpResolver;
 import com.mugsun.boot.log.spi.DataAuditEntry;
 import com.mugsun.boot.log.spi.DataAuditSink;
@@ -79,9 +80,10 @@ public class AuditService {
 			return null;
 		}
 		try {
-			return objectMapper.writeValueAsString(obj);
+			return FieldMaskContext.maskedRead(() -> objectMapper.writeValueAsString(obj));
 		} catch (Exception e) {
-			return String.valueOf(obj);
+			log.warn("审计快照序列化失败，省略该快照", e);
+			return null;
 		}
 	}
 }

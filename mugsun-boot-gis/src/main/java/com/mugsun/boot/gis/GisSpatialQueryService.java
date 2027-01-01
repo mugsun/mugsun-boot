@@ -1,5 +1,7 @@
 package com.mugsun.boot.gis;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.gis.entity.GisLayer;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -15,7 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 高频空间查询：视野范围（bbox）、半径内、与某几何相交、包含、最近邻、缓冲。
@@ -45,7 +47,8 @@ public class GisSpatialQueryService {
 	static final long SKIP_WARN_INTERVAL_MS = 60_000L;
 	/** WARN 里最多列出的要素 id 数 */
 	private static final int SKIP_LOG_IDS = 10;
-	private static final Map<String, Long> LAST_SKIP_WARN = new ConcurrentHashMap<>();
+	private static final Cache<String, Long> LAST_SKIP_WARN = Caffeine.newBuilder()
+		.maximumSize(4_096).expireAfterWrite(5, TimeUnit.MINUTES).build();
 
 	private final GisSpatialSupport support;
 	private final GisFeatureStore featureStore;
@@ -358,10 +361,16 @@ public class GisSpatialQueryService {
 			}
 			String key = op + ":" + layer.getId();
 			long now = System.currentTimeMillis();
-			boolean warn = LAST_SKIP_WARN.compute(key, (k, last) ->
-				last == null || now - last >= SKIP_WARN_INTERVAL_MS ? now : last) == now;
+			boolean[] warn = {false};
+			LAST_SKIP_WARN.asMap().compute(key, (k, last) -> {
+				if (last == null || now - last >= SKIP_WARN_INTERVAL_MS) {
+					warn[0] = true;
+					return now;
+				}
+				return last;
+			});
 			String fmt = "GIS {} 跳过极区或跨 180° 经线的要素：layerId={} 数量={} 要素id(前{}个)={}";
-			if (warn) {
+			if (warn[0]) {
 				log.warn(fmt, op, layer.getId(), count, SKIP_LOG_IDS, ids);
 			} else if (log.isDebugEnabled()) {
 				log.debug(fmt, op, layer.getId(), count, SKIP_LOG_IDS, ids);

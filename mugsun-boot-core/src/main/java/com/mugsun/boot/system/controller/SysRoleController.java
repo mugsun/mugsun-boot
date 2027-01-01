@@ -350,7 +350,6 @@ public class SysRoleController {
 
 	private void evictPermissionCache() {
 		if (permissionCache != null) {
-			permissionCache.evictAll();
 			com.mugsun.boot.common.tx.AfterCommit.execute(permissionCache::evictAll);
 		}
 	}

@@ -146,8 +146,8 @@ class TrackAlertSourcemapApiTest extends AbstractTrackIntegrationTest {
 		assertThat(row.getLong("create_by")).as("create_by 落上传操作人").isEqualTo(adminId);
 		assertThat(row.getLong("size_bytes")).isEqualTo(mapBytes.length);
 		String storageKey = row.getString("storage_key");
-		assertThat(storageKey).as("对象键规则 sourcemap/{app_key}/{release}/{filename}")
-			.isEqualTo("mugsun/sourcemap/" + APP_SM + "/1.0.0/app.js.map");
+		assertThat(storageKey).as("对象键规则 mugsun/sourcemap/{app_key}/{release}/{uuid}.map")
+			.matches("^mugsun/sourcemap/" + APP_SM + "/1\\.0\\.0/[0-9a-f\\-]{36}\\.map$");
 		assertThat(row.getString("storage_platform")).isNotBlank();
 
 		// 存储真文件存在且字节与上传一致
@@ -155,13 +155,22 @@ class TrackAlertSourcemapApiTest extends AbstractTrackIntegrationTest {
 		assertThat(stored).as("存储文件应真实存在: " + stored.getAbsolutePath()).exists();
 		assertThat(Files.readAllBytes(stored.toPath())).as("读写字节一致").isEqualTo(mapBytes);
 
-		// 同 (app_key, release, filename) 重传 = 覆盖：仍一行，体积/内容刷新
+		// 同 (app_key, release, filename) 重传 = 原子换键覆盖：仍一行，新对象写入 v2，旧对象提交后回收
 		byte[] v2 = MAP_JSON.replace("const a = 1;", "const a = 2;").getBytes(StandardCharsets.UTF_8);
 		JsonNode reup = readBodyAssertOk(uploadSourcemap(adminToken, v2, "app.js.map", APP_SM, "1.0.0"));
 		assertThat(reup.path("id").asLong()).as("同键重传更新同一行").isEqualTo(id);
 		assertThat(trackLong("SELECT count(*) AS c FROM track_sourcemap WHERE app_key = ? AND app_release = '1.0.0'"
 			+ " AND is_deleted = 0", APP_SM)).as("重传不累行").isEqualTo(1L);
-		assertThat(Files.readAllBytes(stored.toPath())).as("对象已同键覆写").isEqualTo(v2);
+		Row updatedRow = trackRow("SELECT storage_key, size_bytes FROM track_sourcemap WHERE id = ? AND is_deleted = 0", id);
+		String newStorageKey = updatedRow.getString("storage_key");
+		assertThat(newStorageKey).as("重传写入独立 UUID 对象键，避免未提交前原地覆写")
+			.matches("^mugsun/sourcemap/" + APP_SM + "/1\\.0\\.0/[0-9a-f\\-]{36}\\.map$")
+			.isNotEqualTo(storageKey);
+		assertThat(updatedRow.getLong("size_bytes")).isEqualTo(v2.length);
+		File storedV2 = new File(STORAGE_ROOT + newStorageKey);
+		assertThat(storedV2).as("新对象应真实存在: " + storedV2.getAbsolutePath()).exists();
+		assertThat(Files.readAllBytes(storedV2.toPath())).as("新对象字节与 v2 一致").isEqualTo(v2);
+		assertThat(stored).as("旧对象应在提交后回收清理").doesNotExist();
 	}
 
 	/** ② 拒绝链：非 .map 后缀 / 超 20MB / 坏 JSON / 缺 mappings 字段 / 应用不存在，一律 400 且不落行 */

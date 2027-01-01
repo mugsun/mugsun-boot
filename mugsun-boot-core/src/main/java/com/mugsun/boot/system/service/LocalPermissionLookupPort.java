@@ -1,5 +1,8 @@
 package com.mugsun.boot.system.service;
 
+import com.mugsun.boot.cache.ReplicaInvalidations;
+import com.mugsun.boot.cache.ReplicaInvalidations.Topic;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mugsun.boot.common.constant.RoleConstants;
@@ -17,7 +20,11 @@ import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import org.springframework.util.function.SingletonSupplier;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -38,22 +45,33 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 	private final SysRoleMenuMapper roleMenuMapper;
 	private final SysMenuMapper menuMapper;
 
-	private final Cache<String, List<String>> permCache = Caffeine.newBuilder()
+	private final Cache<String, Supplier<List<String>>> permCache = Caffeine.newBuilder()
 		.maximumSize(MAX_ENTRIES)
 		.expireAfterWrite(CACHE_TTL)
 		.build();
 
-	private final Cache<String, List<String>> roleCache = Caffeine.newBuilder()
+	private final Cache<String, Supplier<List<String>>> roleCache = Caffeine.newBuilder()
 		.maximumSize(MAX_ENTRIES)
 		.expireAfterWrite(CACHE_TTL)
 		.build();
+
+	private final ReplicaInvalidations invalidations;
 
 	public LocalPermissionLookupPort(SysUserRoleMapper userRoleMapper, SysRoleMapper roleMapper,
 									 SysRoleMenuMapper roleMenuMapper, SysMenuMapper menuMapper) {
+		this(userRoleMapper, roleMapper, roleMenuMapper, menuMapper, ReplicaInvalidations.local());
+	}
+
+	@Autowired
+	public LocalPermissionLookupPort(SysUserRoleMapper userRoleMapper, SysRoleMapper roleMapper,
+									 SysRoleMenuMapper roleMenuMapper, SysMenuMapper menuMapper,
+			ReplicaInvalidations invalidations) {
+		this.invalidations = invalidations;
 		this.userRoleMapper = userRoleMapper;
 		this.roleMapper = roleMapper;
 		this.roleMenuMapper = roleMenuMapper;
 		this.menuMapper = menuMapper;
+		invalidations.subscribe(this::invalidate);
 	}
 
 	@Override
@@ -61,7 +79,8 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 		if (userId == null) {
 			return Collections.emptyList();
 		}
-		return permCache.get(cacheKey(userId), k -> loadPermissions(userId));
+		// 先登记可驱逐的缓存项，再加载数据库。变更通知与加载交错时，旧结果不会重新入缓存。
+		return permCache.get(cacheKey(userId), k -> SingletonSupplier.of(() -> loadPermissions(userId))).get();
 	}
 
 	@Override
@@ -69,7 +88,7 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 		if (userId == null) {
 			return Collections.emptyList();
 		}
-		return roleCache.get(cacheKey(userId), k -> loadRoles(userId));
+		return roleCache.get(cacheKey(userId), k -> SingletonSupplier.of(() -> loadRoles(userId))).get();
 	}
 
 	/** 驱逐指定用户的全部租户维度权限与角色缓存（用户授权/删用户/注册赋角色时调用）。 */
@@ -77,6 +96,22 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 		if (userId == null) {
 			return;
 		}
+		invalidations.publish(Topic.USER, userId.toString());
+	}
+
+	private void invalidate(Topic topic, String id) {
+		switch (topic) {
+			case USER -> invalidateUser(id);
+			case TENANT_ROLES -> invalidateTenant(id);
+			case ROLES, CATCH_UP -> {
+				permCache.invalidateAll();
+				roleCache.invalidateAll();
+			}
+			default -> { }
+		}
+	}
+
+	private void invalidateUser(String userId) {
 		String suffix = ":" + userId;
 		permCache.asMap().keySet().removeIf(k -> k.endsWith(suffix));
 		roleCache.asMap().keySet().removeIf(k -> k.endsWith(suffix));
@@ -87,6 +122,10 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 		if (tenantId == null || tenantId.isBlank()) {
 			return;
 		}
+		invalidations.publish(Topic.TENANT_ROLES, tenantId);
+	}
+
+	private void invalidateTenant(String tenantId) {
 		String prefix = tenantId + ":";
 		permCache.asMap().keySet().removeIf(k -> k.startsWith(prefix));
 		roleCache.asMap().keySet().removeIf(k -> k.startsWith(prefix));
@@ -94,8 +133,7 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 
 	/** 清空全部 RBAC 缓存（角色授权/改角色/改删菜单时调用）。 */
 	public void evictAll() {
-		permCache.invalidateAll();
-		roleCache.invalidateAll();
+		invalidations.publish(Topic.ROLES, "");
 	}
 
 	private static String cacheKey(Long userId) {
@@ -109,16 +147,17 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 			if (roleIds.isEmpty()) {
 				return Collections.emptyList();
 			}
-			List<SysRole> roles = roleMapper.selectListByIds(roleIds);
+			List<SysRole> roles = byIds(roleIds, roleMapper::selectListByIds);
 			if (roles.stream().anyMatch(r -> RoleConstants.ADMIN.equals(r.getRoleCode()))) {
 				return List.of("*");
 			}
-			List<Long> menuIds = roleMenuMapper.selectListByQuery(QueryWrapper.create().in("role_id", roleIds))
+			List<Long> menuIds = byIds(roleIds, batch ->
+				roleMenuMapper.selectListByQuery(QueryWrapper.create().in("role_id", batch)))
 				.stream().map(SysRoleMenu::getMenuId).collect(Collectors.toList());
 			if (menuIds.isEmpty()) {
 				return Collections.emptyList();
 			}
-			return menuMapper.selectListByIds(menuIds).stream()
+			return byIds(menuIds, menuMapper::selectListByIds).stream()
 				.map(SysMenu::getPermission)
 				.filter(p -> p != null && !p.isBlank())
 				.toList();
@@ -131,10 +170,19 @@ public class LocalPermissionLookupPort implements PermissionLookupPort {
 			if (roleIds.isEmpty()) {
 				return Collections.emptyList();
 			}
-			return roleMapper.selectListByIds(roleIds).stream()
+			return byIds(roleIds, roleMapper::selectListByIds).stream()
 				.map(SysRole::getRoleCode)
 				.toList();
 		});
+	}
+
+	private static <T> List<T> byIds(List<Long> ids, Function<List<Long>, List<T>> query) {
+		List<Long> unique = ids.stream().distinct().toList();
+		List<T> results = new ArrayList<>();
+		for (int start = 0; start < unique.size(); start += 500) {
+			results.addAll(query.apply(unique.subList(start, Math.min(start + 500, unique.size()))));
+		}
+		return results;
 	}
 
 	private List<Long> roleIdsOf(Long userId) {

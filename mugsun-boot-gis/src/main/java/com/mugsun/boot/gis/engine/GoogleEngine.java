@@ -1,5 +1,7 @@
 package com.mugsun.boot.gis.engine;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import tools.jackson.databind.JsonNode;
 import com.mugsun.boot.gis.GisConstants;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -8,12 +10,14 @@ import org.springframework.stereotype.Component;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletionException;
 
 /**
  * Google Map Tiles session + Geocoding API；WGS84。瓦片 Key 未开地理编码时统一报检索不可用。
@@ -22,7 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class GoogleEngine implements GisMapEngine {
 
 	private final GisUpstreamHttp http;
-	private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+	// 会话按一天有效期提前一分钟刷新，同一密钥摘要和地图类型只发起一次请求。
+	private final Cache<String, String> sessions = Caffeine.newBuilder()
+		.maximumSize(1_024).expireAfterWrite(Duration.ofDays(1).minusMinutes(1)).build();
 
 	public GoogleEngine(GisUpstreamHttp http) {
 		this.http = http;
@@ -87,11 +93,25 @@ public class GoogleEngine implements GisMapEngine {
 	}
 
 	private String session(String key, String mapType) throws Exception {
-		String cacheKey = key.hashCode() + ":" + mapType;
-		Session cached = sessions.get(cacheKey);
-		if (cached != null && cached.expireAt > System.currentTimeMillis() + 60_000) {
-			return cached.token;
+		byte[] digest = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
+		String cacheKey = HexFormat.of().formatHex(digest) + ":" + mapType;
+		try {
+			return sessions.get(cacheKey, id -> {
+				try {
+					return createSession(key, mapType);
+				} catch (Exception e) {
+					throw new CompletionException(e);
+				}
+			});
+		} catch (CompletionException e) {
+			if (e.getCause() instanceof Exception cause) {
+				throw cause;
+			}
+			throw e;
 		}
+	}
+
+	private String createSession(String key, String mapType) throws Exception {
 		String body = "{\"mapType\":\"" + mapType + "\",\"language\":\"zh-CN\",\"region\":\"US\"}";
 		JsonNode n = http.postJson(
 			URI.create("https://tile.googleapis.com/v1/createSession?key=" + key),
@@ -100,8 +120,6 @@ public class GoogleEngine implements GisMapEngine {
 		if (token == null || token.isBlank()) {
 			throw new ServiceException("Google 会话创建失败");
 		}
-		long expire = System.currentTimeMillis() + Duration.ofDays(1).toMillis();
-		sessions.put(cacheKey, new Session(token, expire));
 		return token;
 	}
 
@@ -160,8 +178,5 @@ public class GoogleEngine implements GisMapEngine {
 			}
 		}
 		return new String[] { province, city, county, poi };
-	}
-
-	private record Session(String token, long expireAt) {
 	}
 }

@@ -25,8 +25,8 @@ final class RedisLoginLockStore implements LoginLockStore {
 
 	private static final String FAIL_KEY = "mugsun:login:fail:";
 	private static final String LOCK_KEY = "mugsun:login:lock:";
-	private static final String META_KEY = "mugsun:login:lock-meta:";
-	private static final String INDEX_KEY = "mugsun:login:lock-index";
+	private static final String META_KEY = "mugsun:login:meta:";
+	private static final String INDEX_KEY = "mugsun:login:lock:index";
 
 	/** 永久锁索引分；远超常见 TTL，且在 double 精确整数范围内。 */
 	static final long PERMANENT_SCORE_MS = 9_999_999_999_999L;
@@ -41,20 +41,13 @@ final class RedisLoginLockStore implements LoginLockStore {
 			+ "return c",
 		Long.class);
 
-	/**
-	 * 达阈落锁一次完成：INCR+PEXPIRE；若 count>=max 则 SET LOCK/META、
-	 * ZADD 索引（先清过期/迁移旧 SET）、DEL FAIL。
-	 * KEYS: fail, lock, meta, index；ARGV: windowMs, maxFails, lockVal, meta,
-	 * lockTtlMs(0=永久), nowMs, indexMax, indexMember, permanentScore。
-	 */
+	/** 同一主体的计数、锁和说明共用一个槽。全局列表索引在脚本完成后单独更新。 */
 	private static final DefaultRedisScript<Long> RECORD_FAIL_OR_LOCK_SCRIPT = new DefaultRedisScript<>(
 		"local count = redis.call('INCR', KEYS[1]) "
 			+ "redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[1])) "
 			+ "local maxFails = tonumber(ARGV[2]) "
 			+ "if count < maxFails then return count end "
 			+ "local ttl = tonumber(ARGV[5]) "
-			+ "local now = tonumber(ARGV[6]) "
-			+ "local perm = tonumber(ARGV[9]) "
 			+ "if ttl > 0 then "
 			+ "  redis.call('SET', KEYS[2], ARGV[3], 'PX', ttl) "
 			+ "  redis.call('SET', KEYS[3], ARGV[4], 'PX', ttl) "
@@ -62,22 +55,15 @@ final class RedisLoginLockStore implements LoginLockStore {
 			+ "  redis.call('SET', KEYS[2], ARGV[3]) "
 			+ "  redis.call('SET', KEYS[3], ARGV[4]) "
 			+ "end "
-			+ "local raw = redis.call('TYPE', KEYS[4]) "
-			+ "local t = type(raw) == 'table' and raw['ok'] or raw "
-			+ "if t == 'set' then redis.call('DEL', KEYS[4]) end "
-			+ "redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now) "
-			+ "local score = (ttl > 0) and (now + ttl) or perm "
-			+ "redis.call('ZADD', KEYS[4], score, ARGV[8]) "
-			+ "local sz = redis.call('ZCARD', KEYS[4]) "
-			+ "local maxSize = tonumber(ARGV[7]) "
-			+ "if sz > maxSize then "
-			+ "  redis.call('ZREMRANGEBYRANK', KEYS[4], 0, sz - maxSize - 1) "
-			+ "end "
 			+ "redis.call('DEL', KEYS[1]) "
 			+ "return count",
 		Long.class);
 
 	private final StringRedisTemplate redis;
+
+	private static String tag(String subject) {
+		return "{" + subject.replace("%", "%25").replace("}", "%7D") + "}";
+	}
 
 	RedisLoginLockStore(StringRedisTemplate redis) {
 		this.redis = redis;
@@ -85,7 +71,7 @@ final class RedisLoginLockStore implements LoginLockStore {
 
 	@Override
 	public boolean hasLock(String lockKey) {
-		return Boolean.TRUE.equals(redis.hasKey(LOCK_KEY + lockKey));
+		return Boolean.TRUE.equals(redis.hasKey(LOCK_KEY + tag(lockKey)));
 	}
 
 	@Override
@@ -99,7 +85,7 @@ final class RedisLoginLockStore implements LoginLockStore {
 		for (String key : lockKeys) {
 			if (key != null && seen.add(key)) {
 				distinct.add(key);
-				redisKeys.add(LOCK_KEY + key);
+				redisKeys.add(LOCK_KEY + tag(key));
 			}
 		}
 		if (redisKeys.isEmpty()) {
@@ -121,35 +107,35 @@ final class RedisLoginLockStore implements LoginLockStore {
 
 	@Override
 	public Long getLockTtlSeconds(String lockKey) {
-		return redis.getExpire(LOCK_KEY + lockKey, TimeUnit.SECONDS);
+		return redis.getExpire(LOCK_KEY + tag(lockKey), TimeUnit.SECONDS);
 	}
 
 	@Override
 	public String getMeta(String lockKey) {
-		return redis.opsForValue().get(META_KEY + lockKey);
+		return redis.opsForValue().get(META_KEY + tag(lockKey));
 	}
 
 	@Override
 	public void setLock(String lockKey, String value, Duration ttlOrNull) {
 		if (ttlOrNull == null) {
-			redis.opsForValue().set(LOCK_KEY + lockKey, value);
+			redis.opsForValue().set(LOCK_KEY + tag(lockKey), value);
 		} else {
-			redis.opsForValue().set(LOCK_KEY + lockKey, value, ttlOrNull);
+			redis.opsForValue().set(LOCK_KEY + tag(lockKey), value, ttlOrNull);
 		}
 	}
 
 	@Override
 	public void setMeta(String lockKey, String meta, Duration ttlOrNull) {
 		if (ttlOrNull == null) {
-			redis.opsForValue().set(META_KEY + lockKey, meta);
+			redis.opsForValue().set(META_KEY + tag(lockKey), meta);
 		} else {
-			redis.opsForValue().set(META_KEY + lockKey, meta, ttlOrNull);
+			redis.opsForValue().set(META_KEY + tag(lockKey), meta, ttlOrNull);
 		}
 	}
 
 	@Override
 	public Long incrementFail(String failKey, Duration window) {
-		Long count = redis.execute(INCR_EXPIRE_SCRIPT, List.of(FAIL_KEY + failKey),
+		Long count = redis.execute(INCR_EXPIRE_SCRIPT, List.of(FAIL_KEY + tag(failKey)),
 			String.valueOf(window.toMillis()));
 		return count;
 	}
@@ -158,34 +144,29 @@ final class RedisLoginLockStore implements LoginLockStore {
 	public long recordFailOrLock(String lockKey, Duration failWindow, int maxFails, String lockValue,
 		String meta, Duration lockTtlOrNull) {
 		long ttlMs = lockTtlOrNull == null ? 0L : Math.max(1L, lockTtlOrNull.toMillis());
-		long now = System.currentTimeMillis();
 		Long count = redis.execute(RECORD_FAIL_OR_LOCK_SCRIPT,
-			List.of(FAIL_KEY + lockKey, LOCK_KEY + lockKey, META_KEY + lockKey, INDEX_KEY),
-			String.valueOf(failWindow.toMillis()),
-			String.valueOf(maxFails),
-			lockValue,
-			meta == null ? "" : meta,
-			String.valueOf(ttlMs),
-			String.valueOf(now),
-			String.valueOf(INDEX_MAX_SIZE),
-			lockKey,
-			String.valueOf(PERMANENT_SCORE_MS));
+			List.of(FAIL_KEY + tag(lockKey), LOCK_KEY + tag(lockKey), META_KEY + tag(lockKey)),
+			String.valueOf(failWindow.toMillis()), String.valueOf(maxFails),
+			lockValue, meta == null ? "" : meta, String.valueOf(ttlMs));
+		if (count != null && count >= maxFails) {
+			addIndex(lockKey, lockTtlOrNull);
+		}
 		return count == null ? 0L : count;
 	}
 
 	@Override
 	public void deleteFail(String failKey) {
-		redis.delete(FAIL_KEY + failKey);
+		redis.delete(FAIL_KEY + tag(failKey));
 	}
 
 	@Override
 	public void deleteLock(String lockKey) {
-		redis.delete(LOCK_KEY + lockKey);
+		redis.delete(LOCK_KEY + tag(lockKey));
 	}
 
 	@Override
 	public void deleteMeta(String lockKey) {
-		redis.delete(META_KEY + lockKey);
+		redis.delete(META_KEY + tag(lockKey));
 	}
 
 	@Override

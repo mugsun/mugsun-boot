@@ -1,5 +1,7 @@
 package com.mugsun.boot.common.web;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mybatisflex.core.BaseMapper;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
@@ -8,7 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -26,10 +28,8 @@ public final class HighVolumePageHelper {
 	public static final long DEFERRED_JOIN_OFFSET = 1_000L;
 	private static final int MAX_CACHE_ENTRIES = 2_048;
 
-	private record CachedCount(long value, long expiresAtMs) {
-	}
-
-	private static final ConcurrentHashMap<String, CachedCount> COUNT_CACHE = new ConcurrentHashMap<>();
+	private static final Cache<String, Long> COUNT_CACHE = Caffeine.newBuilder()
+		.maximumSize(MAX_CACHE_ENTRIES).expireAfterWrite(COUNT_CACHE_TTL_MS, TimeUnit.MILLISECONDS).build();
 
 	private HighVolumePageHelper() {
 	}
@@ -37,19 +37,13 @@ public final class HighVolumePageHelper {
 	/** 仅当大表（>=10,000 行）时启用短 TTL 总数缓存，避免小表或测试读到陈旧总数。 */
 	public static long resolveTotalCount(String table, String tenantKey, String filterKey, LongSupplier counter) {
 		String key = cacheKey(table, tenantKey, filterKey);
-		long now = System.currentTimeMillis();
-		CachedCount hit = COUNT_CACHE.get(key);
-		if (hit != null && hit.expiresAtMs > now) {
-			return hit.value;
+		Long hit = COUNT_CACHE.getIfPresent(key);
+		if (hit != null) {
+			return hit;
 		}
 		long count = counter.getAsLong();
 		if (count >= COUNT_CACHE_THRESHOLD) {
-			if (COUNT_CACHE.size() >= MAX_CACHE_ENTRIES) {
-				COUNT_CACHE.clear();
-			}
-			COUNT_CACHE.put(key, new CachedCount(count, now + COUNT_CACHE_TTL_MS));
-		} else if (hit != null) {
-			COUNT_CACHE.remove(key);
+			COUNT_CACHE.put(key, count);
 		}
 		return count;
 	}
@@ -57,12 +51,12 @@ public final class HighVolumePageHelper {
 	/** 写/删操作发生时主动失效指定表与租户的总数缓存。 */
 	public static void evict(String table, String tenantKey) {
 		String prefix = (table == null ? "" : table) + "|" + (tenantKey == null ? "*" : tenantKey) + "|";
-		COUNT_CACHE.keySet().removeIf(k -> k.startsWith(prefix));
+		COUNT_CACHE.asMap().keySet().removeIf(k -> k.startsWith(prefix));
 	}
 
 	/** 清空全部缓存（供测试隔离使用）。 */
 	public static void clearAll() {
-		COUNT_CACHE.clear();
+		COUNT_CACHE.invalidateAll();
 	}
 
 	/** 当偏移量 >= 1,000 行时启用两阶段延迟关联，避免深分页丢弃大量堆表行。 */

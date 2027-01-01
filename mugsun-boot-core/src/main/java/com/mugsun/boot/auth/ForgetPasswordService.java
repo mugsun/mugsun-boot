@@ -1,6 +1,5 @@
 package com.mugsun.boot.auth;
 
-import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.auth.spi.AuthAccount;
 import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.common.constant.AuthConstants;
@@ -71,6 +70,7 @@ public class ForgetPasswordService {
 	}
 
 	/** 凭验证码重置密码：复杂度/历史防重 + BCrypt 落库 + 密码历史记录 + 全端下线（旧会话一律作废） */
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public void resetPassword(String username, String tenantId, String code, String rawPassword) {
 		// 复杂度校验前置：不消耗验证码（复杂度失败可修正后原码重试）
 		securityPolicyService.validateComplexity(rawPassword);
@@ -103,7 +103,7 @@ public class ForgetPasswordService {
 		authAccountPort.updatePassword(user.id(), encoded, 0);
 		securityPolicyService.logPassword(user.id(), encoded);
 		// 重置即全端下线（与改密同口径：旧密码签发的会话一律作废）
-		StpUtil.kickout(user.id());
+		authAccountPort.invalidateSessions(user.id());
 		log.info("忘记密码重置成功 tenant={} username={}", tenantId, username);
 	}
 

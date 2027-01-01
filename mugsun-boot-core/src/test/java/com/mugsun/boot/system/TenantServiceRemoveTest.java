@@ -28,6 +28,8 @@ import com.mybatisflex.core.query.QueryWrapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +65,7 @@ class TenantServiceRemoveTest {
 	private SysTenantDatasourceMapper datasourceMapper;
 	private TenantDataSourceRegistry registry;
 	private TenantService service;
+	private final com.mugsun.boot.tenant.TenantValidator validator = mock(com.mugsun.boot.tenant.TenantValidator.class);
 
 	@BeforeEach
 	@SuppressWarnings("unchecked")
@@ -81,7 +84,7 @@ class TenantServiceRemoveTest {
 		when(provider.getIfAvailable()).thenReturn(registry);
 		service = new TenantService(tenantMapper, deptMapper, postMapper, roleMapper, userMapper, userRoleMapper,
 			roleMenuMapper, roleDeptMapper, new TenantDatasourceService(datasourceMapper, provider),
-			null, mock(com.mugsun.boot.tenant.TenantValidator.class), null, null,
+			null, validator, null, null,
 			null, null, mock(ObjectProvider.class), new java.util.Random(), null);
 	}
 
@@ -151,20 +154,27 @@ class TenantServiceRemoveTest {
 		verify(datasourceMapper).deleteByQuery(any(QueryWrapper.class));
 	}
 
-	@Test
-	@DisplayName("事务中：独立数据源等提交后才注销，回滚不注销")
-	void unregisterWaitsForCommit() {
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	@DisplayName("租户缓存失效和独立数据源注销均等待提交，回滚不执行")
+	void unregisterWaitsForCommit(boolean commit) {
 		when(tenantMapper.selectListByIds(anyList())).thenReturn(List.of(tenant(1L, "700001")));
 		TransactionSynchronizationManager.initSynchronization();
 		try {
 			service.remove(List.of(1L));
 			verify(registry, never()).unregister(any());
 			List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
-			assertThat(syncs).hasSize(1);
-			syncs.forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
-			verify(registry, never()).unregister(any());
-			syncs.forEach(TransactionSynchronization::afterCommit);
-			verify(registry).unregister("700001");
+			verify(validator, never()).evict(any());
+			if (commit) {
+				syncs.forEach(TransactionSynchronization::afterCommit);
+				syncs.forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
+				verify(registry).unregister("700001");
+				verify(validator).evict("700001");
+			} else {
+				syncs.forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+				verify(registry, never()).unregister(any());
+				verify(validator, never()).evict(any());
+			}
 		} finally {
 			TransactionSynchronizationManager.clearSynchronization();
 		}

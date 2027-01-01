@@ -152,6 +152,10 @@ public enum SqlDialect {
 		return "LEFT(" + col + ", " + n + ")";
 	}
 
+	public String charLength(String expr) {
+		return (sqlServerFamily() ? "LEN(" : "LENGTH(") + expr + ")";
+	}
+
 	/**
 	 * 将表达式转为短字符串。达梦 {@code CAST(... AS VARCHAR)} 无长度非法；
 	 * MySQL 须用 {@code CHAR(64)}；SQL Server 用 {@code NVARCHAR(64)}；PG/金仓/达梦/Oracle 用 {@code VARCHAR(64)}。

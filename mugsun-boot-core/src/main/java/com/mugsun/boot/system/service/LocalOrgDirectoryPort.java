@@ -1,6 +1,7 @@
 package com.mugsun.boot.system.service;
 
 import com.mugsun.boot.common.constant.RoleConstants;
+import com.mugsun.boot.common.mask.FieldMaskConfig;
 import com.mugsun.boot.config.BizTables;
 import com.mugsun.boot.system.entity.SysDept;
 import com.mugsun.boot.system.entity.SysRole;
@@ -230,7 +231,8 @@ public class LocalOrgDirectoryPort implements OrgDirectoryPort {
 		}
 		return new UserProfile(
 			u.getId(), u.getUsername(), u.getNickname(), u.getDeptId(),
-			u.getPhone(), u.getEmail(), u.getStatus(), u.getTenantId(), u.getMustChangePassword());
+			FieldMaskConfig.USER_PHONE.mask(u.getPhone()), u.getEmail(), u.getStatus(),
+			u.getTenantId(), u.getMustChangePassword());
 	}
 
 	private static String likeOf(String raw) {

@@ -144,7 +144,7 @@ class TotpServiceTest {
 	void fullLifecycleReplayBlockAndRecoveryBurn() {
 		Instant t0 = Instant.ofEpochSecond(1_700_000_010L);
 		Clock clock0 = Clock.fixed(t0, ZoneOffset.UTC);
-		TotpService service = new TotpService(mfaMapper, redis, passwordEncoder, TestJson.prodObjectMapper(), clock0);
+		TotpService service = new TotpService(mfaMapper, redis, passwordEncoder, TestJson.prodJsonMapper(), clock0);
 
 		assertThat(service.isTotpActive()).isTrue();
 		assertThat(service.isTotpEnabled(null)).isFalse();
@@ -235,7 +235,7 @@ class TotpServiceTest {
 		// 下一个 30 秒步长再往后 +1 步（t0+60s）的新码正常通过，再次重放仍被拒
 		Instant t1 = t0.plusSeconds(30);
 		TotpService serviceNextStep = new TotpService(
-			mfaMapper, redis, passwordEncoder, TestJson.prodObjectMapper(), Clock.fixed(t1, ZoneOffset.UTC));
+			mfaMapper, redis, passwordEncoder, TestJson.prodJsonMapper(), Clock.fixed(t1, ZoneOffset.UTC));
 		assertThat(serviceNextStep.verifyForLogin(42L, tooNew)).isTrue();
 		assertThat(serviceNextStep.verifyForLogin(42L, tooNew)).isFalse();
 
@@ -256,6 +256,8 @@ class TotpServiceTest {
 		String[] challenge = twoFactor.challenge(42L, null);
 		assertThat(challenge[2]).isEqualTo("totp");
 		assertThat(challenge[1]).isNull();
+		when(redis.execute(org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<String>>any(),
+			any(java.util.List.class), any(Object[].class))).thenReturn("verify:42", "ok:42");
 		Long verifiedUserId = twoFactor.verify(challenge[0], recoveryCodes.get(1));
 		assertThat(verifiedUserId).isEqualTo(42L);
 		assertThat(serviceNextStep.status(42L).get("remainingRecoveryCodes")).isEqualTo(8);
@@ -275,8 +277,8 @@ class TotpServiceTest {
 	@DisplayName("异常分支、边界步长（step=0）、默认构造与恢复码边界全覆盖")
 	void edgeCasesErrorBranchesAndBoundaries() {
 		// 4 参构造与 null clock 回落
-		TotpService defaultClockSvc = new TotpService(mfaMapper, redis, passwordEncoder, TestJson.prodObjectMapper());
-		TotpService nullClockSvc = new TotpService(mfaMapper, redis, passwordEncoder, TestJson.prodObjectMapper(), null);
+		TotpService defaultClockSvc = new TotpService(mfaMapper, redis, passwordEncoder, TestJson.prodJsonMapper());
+		TotpService nullClockSvc = new TotpService(mfaMapper, redis, passwordEncoder, TestJson.prodJsonMapper(), null);
 		assertThat(defaultClockSvc.isTotpEnabled(1L)).isFalse();
 		assertThat(nullClockSvc.isTotpEnabled(1L)).isFalse();
 
@@ -330,7 +332,7 @@ class TotpServiceTest {
 
 		// step = 0 边界（epoch=0）：minStep 钳制到 0 不触发负步长异常，step=0 必须放行
 		TotpService epochZeroSvc = new TotpService(
-			mfaMapper, redis, passwordEncoder, TestJson.prodObjectMapper(), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+			mfaMapper, redis, passwordEncoder, TestJson.prodJsonMapper(), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
 		byte[] rfcSeed = "12345678901234567890".getBytes(StandardCharsets.US_ASCII);
 		String secret = TotpService.encodeBase32(rfcSeed);
 		assertThat(epochZeroSvc.verifyAndBurnTotp(9L, secret, "755224")).isTrue();

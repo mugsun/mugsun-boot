@@ -1,6 +1,6 @@
 package com.mugsun.boot.arch;
 
-import com.mugsun.boot.tenant.TenantPackageModules;
+import com.mugsun.boot.security.EndpointSecurityPolicies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -11,7 +11,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -23,17 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 必须在 {@link TenantPackageModules} 显式归类，或在经过安全评审后登记到白名单。
  */
 class TenantSurfaceGuardTest {
-
-	/** 经安全评审确认的 /system 豁免前缀（个人域/富文本上传/顶栏检索或控制器内自行校验平台超管） */
-	static final Set<String> REVIEWED_UNREGULATED_SYSTEM_PREFIXES = Set.of(
-		"/system/workbench",       // 个人工作台（已在 SHARED_PREFIXES 豁免）
-		"/system/richtext/image",  // 富文本图片上传（按公告/帮助/更新日志权限码控制）
-		"/system/search",          // 顶栏全局搜索（按当前会话租户与权限过滤）
-		"/system/table-column",    // 当前用户个人表格列偏好
-		"/system/api-scope",       // 接口权限规则（控制器内校验平台超管）
-		"/system/data-scope",      // 数据权限规则（控制器内校验平台超管）
-		"/system/rule"             // 规则编排（控制器内校验平台超管）
-	);
 
 	private static final Pattern CONTROLLER_ANN = Pattern.compile("@(?:RestController|Controller)\\b");
 	private static final Pattern MAPPING_ANN = Pattern.compile(
@@ -49,7 +37,7 @@ class TenantSurfaceGuardTest {
 		assertThat(violations)
 			.as("发现未归类的 /system 控制器。请将其归类到 TenantPackageModules 的 PLATFORM_ONLY_PREFIXES / "
 				+ "PLATFORM_WRITE_PREFIXES / PLATFORM_TENANT_WRITE_PREFIXES / GATED，或经安全评审后加入 "
-				+ "TenantSurfaceGuardTest.REVIEWED_UNREGULATED_SYSTEM_PREFIXES")
+				+ "EndpointSecurityPolicies.REVIEWED_UNREGULATED_SYSTEM_PREFIXES")
 			.isEmpty();
 	}
 
@@ -112,7 +100,7 @@ class TenantSurfaceGuardTest {
 					Matcher pathMatcher = SYSTEM_PATH_LITERAL.matcher(ann.group(1));
 					while (pathMatcher.find()) {
 						String path = pathMatcher.group(1);
-						if (!isClassified(path)) {
+					if (!EndpointSecurityPolicies.isSystemClassified(path)) {
 							String rel = root.relativize(file).toString().replace('\\', '/');
 							violations.add(rel + " -> " + path + " 未在 TenantPackageModules 归类");
 						}
@@ -128,23 +116,6 @@ class TenantSurfaceGuardTest {
 			String g = m.group();
 			return (g.startsWith("\"") || g.startsWith("'")) ? Matcher.quoteReplacement(g) : " ";
 		});
-	}
-
-	private static boolean isClassified(String path) {
-		return TenantPackageModules.isPlatformOnly(path)
-			|| TenantPackageModules.isPlatformWrite(path)
-			|| TenantPackageModules.isPlatformTenantWrite(path)
-			|| TenantPackageModules.gatedRouteNames(path) != null
-			|| matchesReviewedPrefix(path);
-	}
-
-	private static boolean matchesReviewedPrefix(String path) {
-		for (String prefix : REVIEWED_UNREGULATED_SYSTEM_PREFIXES) {
-			if (path.equals(prefix) || path.startsWith(prefix + "/")) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	private static Path repoRoot() {

@@ -1,6 +1,10 @@
 package com.mugsun.boot.websocket;
 
+import com.mugsun.boot.auth.spi.SessionEpochPort;
+
 import tools.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -17,6 +21,8 @@ import java.util.Map;
 @Service
 public class WsTicketService {
 
+	private static final Logger log = LoggerFactory.getLogger(WsTicketService.class);
+
 	/** 票据有效期（秒）：仅覆盖「换票 → 浏览器建连」窗口 */
 	public static final long TICKET_TTL_SECONDS = 300L;
 
@@ -26,14 +32,16 @@ public class WsTicketService {
 
 	private final StringRedisTemplate redis;
 	private final ObjectMapper objectMapper;
+	private final SessionEpochPort sessions;
 
-	public WsTicketService(StringRedisTemplate redis, ObjectMapper objectMapper) {
+	public WsTicketService(StringRedisTemplate redis, ObjectMapper objectMapper, SessionEpochPort sessions) {
+		this.sessions = sessions;
 		this.redis = redis;
 		this.objectMapper = objectMapper;
 	}
 
 	/** 票据元数据（绑定签发时的登录会话） */
-	public record TicketMeta(Long userId, String tenantId, String deviceType, String accessToken) {
+	public record TicketMeta(Long userId, String tenantId, String deviceType, String accessToken, long sessionEpoch) {
 	}
 
 	/** 签发一次性票据（登录态调用；同一会话可多次换票，各自独立一次性、互不影响） */
@@ -41,10 +49,12 @@ public class WsTicketService {
 		String ticket = randomStr(40);
 		Map<String, Object> meta = new LinkedHashMap<>();
 		meta.put("userId", userId);
+		meta.put("epoch", sessions.currentEpoch(userId));
 		meta.put("tenantId", tenantId);
 		meta.put("deviceType", deviceType);
 		meta.put("accessToken", accessToken);
 		redis.opsForValue().set(TICKET_PREFIX + ticket, writeJson(meta), Duration.ofSeconds(TICKET_TTL_SECONDS));
+		log.debug("WS ticket action=issued tenantId={} ttlSeconds={}", tenantId, TICKET_TTL_SECONDS);
 		return ticket;
 	}
 
@@ -67,11 +77,13 @@ public class WsTicketService {
 		}
 		Map<String, Object> meta = readJsonQuietly(json);
 		Long userId = toLong(meta.get("userId"));
-		if (userId == null) {
+		Long epoch = toLong(meta.get("epoch"));
+		if (userId == null || epoch == null || epoch < 1) {
 			return null;
 		}
+		log.debug("WS ticket action=consumed tenantId={}", meta.get("tenantId"));
 		return new TicketMeta(userId, toStr(meta.get("tenantId")), toStr(meta.get("deviceType")),
-			toStr(meta.get("accessToken")));
+			toStr(meta.get("accessToken")), epoch);
 	}
 
 	/** 兼容生产全局 ObjectMapper（Long 序列化为 String 防 JS 精度丢失）与默认 ObjectMapper（Number） */

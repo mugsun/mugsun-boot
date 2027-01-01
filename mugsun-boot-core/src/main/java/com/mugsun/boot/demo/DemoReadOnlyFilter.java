@@ -1,5 +1,7 @@
 package com.mugsun.boot.demo;
 
+import com.mugsun.boot.security.RequestPathPolicy;
+
 import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.common.web.DirectResponse;
 import com.mugsun.core.tool.api.R;
@@ -71,15 +73,7 @@ public class DemoReadOnlyFilter extends OncePerRequestFilter {
 	}
 
 	static String pathWithinApp(HttpServletRequest request) {
-		String uri = request.getRequestURI();
-		String ctx = request.getContextPath();
-		if (uri == null) {
-			return "/";
-		}
-		if (ctx != null && !ctx.isEmpty() && uri.startsWith(ctx)) {
-			uri = uri.substring(ctx.length());
-		}
-		return uri;
+		return RequestPathPolicy.withinApp(request);
 	}
 
 	static boolean hasMethodOverride(HttpServletRequest request) {

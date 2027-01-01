@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 
@@ -21,8 +20,6 @@ public final class DataScopeRuleIndex {
 	private static volatile Map<String, Hit> hits = Map.of();
 	/** 是否已成功加载过至少一轮启用规则（语义同 ApiScopeIndex.loaded）：未加载时引擎拒绝放行 */
 	private static volatile boolean loaded = false;
-	private static final Object LOCK = new Object();
-	private static final Set<String> managed = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	private DataScopeRuleIndex() {
 	}
@@ -55,25 +52,14 @@ public final class DataScopeRuleIndex {
 
 	/** 用当前启用规则重建受控表。同一张表保留更严的范围。 */
 	public static void replace(List<Hit> enabled) {
-		synchronized (LOCK) {
-			Map<String, Hit> next = strictest(enabled, Hit::table, Hit::scopeType);
-			next.replaceAll((table, hit) -> new Hit(table, hit.deptColumn(), hit.userColumn(), hit.scopeType()));
-			for (String old : Set.copyOf(managed)) {
-				if (!next.containsKey(old) && !"sys_user".equals(old)) {
-					DataScopeTables.unregister(old);
-				}
-			}
-			managed.clear();
-			for (Hit hit : next.values()) {
-				DataScopeTables.register(hit.table(), hit.deptColumn(), hit.userColumn());
-				managed.add(hit.table());
-			}
-			if (!next.containsKey("sys_user")) {
-				DataScopeTables.register("sys_user", "dept_id", "id");
-			}
-			hits = Map.copyOf(next);
-			loaded = true;
-		}
+		Map<String, Hit> next = strictest(enabled, Hit::table, Hit::scopeType);
+		next.replaceAll((table, hit) -> {
+			DataScopeTables.validate(table, hit.deptColumn(), hit.userColumn());
+			return new Hit(table, hit.deptColumn(), hit.userColumn(), hit.scopeType());
+		});
+		// 受控表列和规则范围由同一次 volatile 写发布。
+		hits = Map.copyOf(next);
+		loaded = true;
 	}
 
 	/** 规则是否至少成功加载过一轮；false 时引擎按拒绝处理（见 DataScopeEngine.apply） */

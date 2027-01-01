@@ -39,6 +39,28 @@ public class TrackReplayBlock {
 	/** 落储重试计数（消费器内部使用） */
 	private int attempts;
 
+	/** 仅由队列中的持有者完成，重试沿用同一次预占。 */
+	TrackDedupLease lease = TrackDedupLease.NONE;
+	Runnable refund = () -> {};
+	String pendingStorageKey;
+	long claimId;
+	private final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+
+	void finish(boolean published) {
+		if (!finished.compareAndSet(false, true)) {
+			return;
+		}
+		if (published) {
+			lease.finish(com.mugsun.boot.common.constant.TrackConstants.REPLAY_KEY_TTL_SECONDS);
+		} else {
+			try {
+				refund.run();
+			} finally {
+				lease.release();
+			}
+		}
+	}
+
 	public String getAppKey() {
 		return appKey;
 	}

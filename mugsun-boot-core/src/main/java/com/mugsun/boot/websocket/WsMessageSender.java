@@ -7,6 +7,11 @@ import java.util.Collection;
  */
 public interface WsMessageSender {
 
+	/** 版本失效通知允许延迟重试，不能关闭在该版本及之后建立的新连接。 */
+	interface EpochAware extends WsMessageSender {
+		void closeBeforeEpoch(Long userId, long epoch, String reason);
+	}
+
 	/** 推给指定用户（全部在线端） */
 	void sendToUser(Long userId, WsFrame frame);
 

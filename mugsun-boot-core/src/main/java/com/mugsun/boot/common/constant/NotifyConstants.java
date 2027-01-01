@@ -14,6 +14,9 @@ public interface NotifyConstants {
 
 	/** 流水状态：初始（已落库待投递） */
 	String STATUS_INIT = "INIT";
+	String STATUS_PROCESSING = "PROCESSING";
+	long INIT_GRACE_SECONDS = 60L;
+	long LEASE_SECONDS = 120L;
 	/** 流水状态：忽略（渠道停用/未配置，或接收人缺联系方式；终态） */
 	String STATUS_IGNORE = "IGNORE";
 	/** 流水状态：发送成功（终态） */

@@ -1,6 +1,8 @@
 package com.mugsun.boot.security;
 
+import com.mugsun.boot.auth.AuthTokenSessionService;
 import com.mugsun.boot.config.DeployProfiles;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
@@ -18,14 +20,21 @@ public class LoginAuthConfig implements WebMvcConfigurer {
 	public static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 3;
 
 	private final Environment environment;
+	private final AuthTokenSessionService sessions;
 
 	public LoginAuthConfig(Environment environment) {
+		this(environment, null);
+	}
+
+	@Autowired
+	public LoginAuthConfig(Environment environment, AuthTokenSessionService sessions) {
 		this.environment = environment;
+		this.sessions = sessions;
 	}
 
 	@Override
 	public void addInterceptors(InterceptorRegistry registry) {
-		registry.addInterceptor(new LoginAuthInterceptor(DeployProfiles.isProduction(environment)))
+		registry.addInterceptor(new LoginAuthInterceptor(DeployProfiles.isProduction(environment), sessions))
 			.addPathPatterns("/**")
 			.order(ORDER);
 	}

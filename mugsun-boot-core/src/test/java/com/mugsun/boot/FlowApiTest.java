@@ -7,9 +7,12 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,9 +30,17 @@ class FlowApiTest extends AbstractIntegrationTest {
 	private long taskId;
 	private final String businessId = "it-leave-" + System.currentTimeMillis();
 
+	@Autowired
+	private StringRedisTemplate redis;
+
 	@BeforeAll
 	void login() {
 		adminToken = loginAdmin();
+		// 清除前序工作流集成测试可能留下的同用户部署防重锁，确保跨类顺序无关
+		Set<String> keys = redis.keys("mugsun:repeat:*FlowController.deploy*");
+		if (keys != null && !keys.isEmpty()) {
+			redis.delete(keys);
+		}
 	}
 
 	@Test

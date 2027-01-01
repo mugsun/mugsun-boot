@@ -26,6 +26,15 @@ public class TrackSourcemap extends BaseEntity {
 	private String storageBasePath;
 	/** 文件大小（字节） */
 	private Long sizeBytes;
+	private String contentSha256;
+
+	public String getContentSha256() {
+		return contentSha256;
+	}
+
+	public void setContentSha256(String contentSha256) {
+		this.contentSha256 = contentSha256;
+	}
 	/** 归属租户（服务端裁定，取上传操作人会话租户） */
 	private String tenantId;
 	/** 上传操作人用户 id */

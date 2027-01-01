@@ -84,8 +84,8 @@ public class TrackReplayQueryService {
 	}
 
 	/** 旧块沿用原目录。新块按录制段的最早事件时间、段内序号排列，不为跳号生成虚假对象。 */
-	public Map<String, Object> detail(String sessionId) {
-		TrackReplay replay = requireReplay(sessionId);
+	public Map<String, Object> detail(String appKey, String sessionId) {
+		TrackReplay replay = requireReplay(appKey, sessionId);
 		int legacyLastSeq = replay.getLegacyLastSeq() == null ? -1 : replay.getLegacyLastSeq();
 		List<Map<String, Object>> blocks = new ArrayList<>();
 		for (int seq = 0; seq <= legacyLastSeq; seq++) {
@@ -118,8 +118,8 @@ public class TrackReplayQueryService {
 	 * 读取块内容：rrweb 事件数组 JSON 明文字节（服务端已解压）。
 	 * 对象不存在/平台下线/解压失败一律说明这一段读不出来（不暴露存储内部错误形态）。
 	 */
-	public byte[] blockJson(String sessionId, int seq, String segmentId) {
-		TrackReplay replay = requireReplay(sessionId);
+	public byte[] blockJson(String appKey, String sessionId, int seq, String segmentId) {
+		TrackReplay replay = requireReplay(appKey, sessionId);
 		int legacyLastSeq = replay.getLegacyLastSeq() == null ? -1 : replay.getLegacyLastSeq();
 		String segment = segmentId == null ? "" : segmentId;
 		List<Location> locations = jdbc.query("SELECT storage_platform, storage_base_path, storage_key"
@@ -196,10 +196,17 @@ public class TrackReplayQueryService {
 		return sessionId.trim();
 	}
 
-	/** 按 session_id 取元数据（租户插件自动隔离；跨租户/已删 → 「不存在」） */
-	private TrackReplay requireReplay(String sessionId) {
-		sessionId = requireSessionId(sessionId);
-		TrackReplay replay = replayMapper.selectOneByQuery(QueryWrapper.create().eq("session_id", sessionId));
+	/** 兼容只传会话号的旧端。租户内出现同名会话时要求指定应用，禁止任选一行。 */
+	private TrackReplay requireReplay(String appKey, String sessionId) {
+		QueryWrapper query = QueryWrapper.create().eq("session_id", requireSessionId(sessionId));
+		if (appKey != null && !appKey.isBlank()) {
+			query.eq("app_key", requireAppKey(appKey));
+		}
+		List<TrackReplay> matches = replayMapper.selectListByQuery(query.limit(2));
+		if (matches.size() > 1) {
+			throw new ServiceException("请先选择应用。回放是按应用分开的");
+		}
+		TrackReplay replay = matches.isEmpty() ? null : matches.getFirst();
 		if (replay == null || replay.getStorageKey() == null) {
 			throw new ServiceException("该会话回放记录不存在或已过期，请返回列表刷新查看");
 		}

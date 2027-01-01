@@ -165,7 +165,8 @@ class NotifyApiTest extends AbstractIntegrationTest {
 		long userId = findUserId(FANOUT_USERNAME);
 
 		// 等待异步 fan-out 完成（短间隔轮询，非长时间 sleep）
-		await(() -> recordsOf(userId).stream().noneMatch(r -> NotifyConstants.STATUS_INIT.equals(r.getStatus())),
+		await(() -> recordsOf(userId).stream().noneMatch(r -> NotifyConstants.STATUS_INIT.equals(r.getStatus())
+				|| NotifyConstants.STATUS_PROCESSING.equals(r.getStatus())),
 			"fan-out 流水全部离开 INIT 态");
 		Map<String, SysNotifyRecord> byChannel = new HashMap<>();
 		recordsOf(userId).forEach(r -> byChannel.put(r.getChannel(), r));

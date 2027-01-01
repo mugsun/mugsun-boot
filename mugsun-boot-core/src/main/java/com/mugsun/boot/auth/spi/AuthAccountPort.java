@@ -43,6 +43,12 @@ public interface AuthAccountPort {
 	/** 更新密码及强制改密标记（忽略租户过滤） */
 	void updatePassword(Long userId, String encodedPassword, int mustChangePassword);
 
+	/** 在当前事务递增版本，提交后通知会话和权限缓存。 */
+	void invalidateSessions(Long userId);
+
+	record SessionEpochAdvanced(Long userId, long epoch, boolean cancelled) {
+	}
+
 	/** 查用户头像地址（忽略租户过滤） */
 	String findAvatarById(Long userId);
 

@@ -27,7 +27,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
+import reactor.core.publisher.Flux;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -63,7 +63,11 @@ class AiChatHistoryWindowTest {
 		messageMapper = mock(AiMessageMapper.class);
 		llmClient = mock(AiLlmClient.class);
 		service = new AiChatBizService(mock(AiModuleService.class), sessionMapper, messageMapper, mock(AiBillMapper.class),
-			modelBizService, mock(AiKnowledgeBizService.class), llmClient, new ObjectMapper());
+			modelBizService, mock(AiKnowledgeBizService.class), llmClient, new ObjectMapper(),
+			mock(AiQuotaBizService.class), mock(AiSettlementService.class),
+			new AiStreamCancellation(com.mugsun.boot.cache.ReplicaInvalidations.local(), java.util.Optional.empty(), true),
+			new AiGenerationService(messageMapper));
+		when(messageMapper.claimGeneration(any())).thenReturn(1);
 		stp = mockStatic(StpUtil.class);
 		stp.when(StpUtil::isLogin).thenReturn(true);
 		stp.when(StpUtil::getLoginIdAsLong).thenReturn(UID);
@@ -88,6 +92,7 @@ class AiChatHistoryWindowTest {
 
 		when(messageMapper.insert(any(AiMessage.class))).thenAnswer(inv -> {
 			AiMessage m = inv.getArgument(0);
+			m.setGenerationVersion(1L);
 			m.setId(table.size() + 1L);
 			table.add(m);
 			return 1;
@@ -165,13 +170,9 @@ class AiChatHistoryWindowTest {
 		doAnswer(inv -> {
 			List<Map<String, String>> history = inv.getArgument(1);
 			sent.set(List.copyOf(history));
-			Consumer<String> onData = inv.getArgument(3);
-			Runnable onComplete = inv.getArgument(5);
-			onData.accept("{}");
-			onComplete.run();
 			done.countDown();
-			return null;
-		}).when(llmClient).stream(any(), any(), anyInt(), any(), any(), any());
+			return Flux.just("v1");
+		}).when(llmClient).reservedStream(any(), any(), anyInt());
 
 		assertThat(call.call()).isNotNull();
 		assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
@@ -192,6 +193,7 @@ class AiChatHistoryWindowTest {
 
 	private AiMessage add(String role, String status, String content) {
 		AiMessage m = new AiMessage();
+		m.setGenerationVersion(1L);
 		m.setId(table.size() + 1L);
 		m.setSessionId(SID);
 		m.setUserId(UID);

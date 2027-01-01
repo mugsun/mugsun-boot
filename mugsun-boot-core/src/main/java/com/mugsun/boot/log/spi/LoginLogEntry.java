@@ -17,6 +17,7 @@ public record LoginLogEntry(
 	Integer status,
 	String msg,
 	String grantType,
-	LocalDateTime loginTime
+	LocalDateTime loginTime,
+	String lockKeyHash
 ) {
 }

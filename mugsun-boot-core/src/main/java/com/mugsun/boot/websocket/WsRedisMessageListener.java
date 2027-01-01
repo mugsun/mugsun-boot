@@ -42,7 +42,7 @@ public class WsRedisMessageListener implements MessageListener {
 				case WsConstants.TARGET_TENANT -> sessionManager.sendToTenantUsers(msg.getTenantId(), msg.getFrame());
 				case WsConstants.TARGET_ALL -> sessionManager.sendToAll(msg.getFrame());
 				case WsConstants.TARGET_CLOSE ->
-					sessionManager.closeUserSessions(msg.getUserId(), msg.getTokenValue(), msg.getReason());
+					sessionManager.closeUserSessions(msg.getUserId(), msg.getTokenValue(), msg.getReason(), msg.getBeforeEpoch());
 				default -> log.warn("未知推送广播目标类型 {}", msg.getTargetType());
 			}
 		} catch (Exception e) {

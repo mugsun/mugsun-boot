@@ -2,6 +2,9 @@ package com.mugsun.boot.app;
 
 import tools.jackson.databind.JsonNode;
 import com.mugsun.boot.AbstractIntegrationTest;
+import com.mugsun.boot.captcha.CaptchaProperties;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +23,19 @@ class AppAuthApiTest extends AbstractIntegrationTest {
 
 	@Autowired
 	private AppSliderCaptchaService sliderCaptchaService;
+
+	@Autowired
+	private CaptchaProperties captchaProperties;
+
+	@BeforeEach
+	void enableCaptcha() {
+		captchaProperties.setEnabled(true);
+	}
+
+	@AfterEach
+	void restoreCaptcha() {
+		captchaProperties.setEnabled(false);
+	}
 
 	@Test
 	void generateDoesNotEchoAnswer() {

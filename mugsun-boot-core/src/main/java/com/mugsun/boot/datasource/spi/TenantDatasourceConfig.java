@@ -9,6 +9,15 @@ public record TenantDatasourceConfig(
 	String dsUrl,
 	String dsUsername,
 	String dsPassword,
-	String schemaName
+	String schemaName,
+	Revision revision
 ) {
+	/** 配置删除后重新建立时，即使版本同为 1 也能识别新记录。 */
+	public record Revision(Long id, Long version) {
+	}
+
+	public TenantDatasourceConfig(String tenantCode, Integer isolationType, String dsUrl,
+			String dsUsername, String dsPassword, String schemaName) {
+		this(tenantCode, isolationType, dsUrl, dsUsername, dsPassword, schemaName, new Revision(null, 1L));
+	}
 }

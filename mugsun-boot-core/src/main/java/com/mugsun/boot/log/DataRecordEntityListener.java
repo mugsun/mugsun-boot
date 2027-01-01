@@ -1,15 +1,15 @@
 package com.mugsun.boot.log;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.mugsun.boot.common.mask.FieldMaskConfig;
 import com.mugsun.boot.common.mask.FieldMaskContext;
+import com.mugsun.boot.common.mask.MaskField;
 import com.mugsun.core.mybatis.base.BaseEntity;
 import com.mybatisflex.annotation.Column;
-import com.mybatisflex.annotation.ColumnMask;
 import com.mybatisflex.annotation.InsertListener;
 import com.mybatisflex.annotation.Table;
 import com.mybatisflex.annotation.UpdateListener;
 import com.mybatisflex.core.FlexGlobalConfig;
-import com.mybatisflex.core.mask.MaskManager;
 import com.mybatisflex.core.row.Db;
 import com.mybatisflex.core.row.Row;
 import org.slf4j.Logger;
@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  * 声明式 {@link DataRecord} MyBatis-Flex 实体变更监听器：
  * <ul>
  *   <li>拦截标注 {@link DataRecord} 的核心实体（用户/角色/部门/租户/参数/对象存储/API 密钥）的新增与更新；</li>
- *   <li>更新前在 {@link FieldMaskContext#maskedRead(Supplier)} 作用域内读取并脱敏前后镜像，确保敏感字段永不落明文；</li>
+ *   <li>在 {@link FieldMaskContext#maskedRead(Supplier)} 作用域内构造脱敏副本，确保差异和快照均不含明文；</li>
  *   <li>强制剥离口令、密钥、盲索引列以及敏感系统参数值，再交由 {@link AuditService} 与 {@link AuditDiffService} 落库；</li>
  *   <li>内置重入保护（防递归）与 {@link #runSuppressed(Runnable)}（兼容已有显式手工审计的写路径，避免重复记账）。</li>
  * </ul>
@@ -73,7 +73,13 @@ public class DataRecordEntityListener implements InsertListener, UpdateListener,
 	private static final ThreadLocal<Boolean> IN_AUDIT = new ThreadLocal<>();
 	private static final ThreadLocal<Integer> SUPPRESS_DEPTH = new ThreadLocal<>();
 
-	/** 变更前快照加载器（生产走 Flex Db 按表与主键读取，单测可注入内存桩） */
+	/** 由业务模块为含类型处理器的实体提供映射后的前镜像。 */
+	public interface TypedBeforeSnapshotLoader<T> {
+		Class<T> entityType();
+		T load(Long id);
+	}
+
+	/** 变更前快照加载器，单测可注入内存桩。 */
 	@FunctionalInterface
 	public interface BeforeSnapshotLoader {
 		Object load(String tableName, Class<?> entityClass, Long id);
@@ -85,8 +91,19 @@ public class DataRecordEntityListener implements InsertListener, UpdateListener,
 	private final Supplier<String> operatorSupplier;
 
 	@Autowired
-	public DataRecordEntityListener(AuditService auditService, AuditDiffService auditDiffService) {
-		this(auditService, auditDiffService, DataRecordEntityListener::loadFromDb, DataRecordEntityListener::defaultOperator);
+	public DataRecordEntityListener(AuditService auditService, AuditDiffService auditDiffService,
+									List<TypedBeforeSnapshotLoader<?>> loaders) {
+		this(auditService, auditDiffService, beforeLoader(loaders), DataRecordEntityListener::defaultOperator);
+	}
+
+	private static BeforeSnapshotLoader beforeLoader(List<TypedBeforeSnapshotLoader<?>> loaders) {
+		var byType = loaders.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+			loader -> loader.entityType(), loader -> loader));
+		return (table, type, id) -> {
+			var loader = byType.get(type);
+			// 类型化查询返回 null 表示行不存在，禁止回退到未解密的原始行。
+			return loader == null ? loadFromDb(table, type, id) : loader.load(id);
+		};
 	}
 
 	DataRecordEntityListener(AuditService auditService, AuditDiffService auditDiffService,
@@ -162,7 +179,7 @@ public class DataRecordEntityListener implements InsertListener, UpdateListener,
 		}
 		IN_AUDIT.set(Boolean.TRUE);
 		try {
-			Object rawBefore = FieldMaskContext.maskedRead(() -> beforeLoader.load(table, entity.getClass(), id));
+			Object rawBefore = beforeLoader.load(table, entity.getClass(), id);
 			Object before = rawBefore == null ? null : maskedCopy(rawBefore, meta);
 			Object after = mergeAndMaskAfter(before, entity, meta);
 			List<Map<String, String>> diff = auditDiffService.diff(before, after);
@@ -206,7 +223,12 @@ public class DataRecordEntityListener implements InsertListener, UpdateListener,
 		return null;
 	}
 
-	/** 构造实体快照副本：在恒脱敏读模式下应用 @ColumnMask 处理器，并剥离敏感/忽略字段 */
+	/** 显式审计与实体监听共用，先脱敏再计算差异，保留原始实体供业务继续使用。 */
+	public static Object auditSnapshot(Object source) {
+		return source == null ? null : maskedCopy(source, source.getClass().getAnnotation(DataRecord.class));
+	}
+
+	/** 构造快照时应用 @MaskField，并剥离忽略字段。 */
 	static Object maskedCopy(Object source, DataRecord meta) {
 		if (source == null) {
 			return null;
@@ -229,7 +251,7 @@ public class DataRecordEntityListener implements InsertListener, UpdateListener,
 						if (sensitiveParam && "paramValue".equals(f.getName()) && val != null) {
 							val = "***";
 						} else if (val != null) {
-							val = applyColumnMask(f, val);
+							val = applyMask(f, val);
 						}
 						f.set(copy, val);
 					} catch (IllegalAccessException ignoredEx) {
@@ -283,13 +305,9 @@ public class DataRecordEntityListener implements InsertListener, UpdateListener,
 		}
 	}
 
-	private static Object applyColumnMask(Field field, Object value) {
-		ColumnMask mask = field.getAnnotation(ColumnMask.class);
-		if (mask == null) {
-			return value;
-		}
-		Object masked = MaskManager.mask(mask.value(), value);
-		return masked != null ? masked : value;
+	private static Object applyMask(Field field, Object value) {
+		MaskField mask = field.getAnnotation(MaskField.class);
+		return mask == null ? value : FieldMaskConfig.processor(mask.type()).mask((String) value);
 	}
 
 	private static Set<String> ignoredFieldSet(DataRecord meta) {

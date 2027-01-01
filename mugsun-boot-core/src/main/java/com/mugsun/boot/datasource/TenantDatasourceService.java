@@ -4,8 +4,7 @@ import com.mugsun.boot.datasource.mapper.SysTenantDatasourceMapper;
 import com.mybatisflex.core.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import com.mugsun.boot.common.tx.AfterCommit;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -44,16 +43,6 @@ public class TenantDatasourceService {
 			return;
 		}
 		List<String> codes = new ArrayList<>(tenantCodes);
-		Runnable unregister = () -> codes.forEach(reg::unregister);
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-				@Override
-				public void afterCommit() {
-					unregister.run();
-				}
-			});
-		} else {
-			unregister.run();
-		}
+		AfterCommit.execute(() -> codes.forEach(reg::unregister));
 	}
 }

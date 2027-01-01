@@ -8,8 +8,8 @@ import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.common.constant.AuthConstants;
 import com.mugsun.boot.common.constant.ClientConstants;
 import com.mugsun.boot.common.constant.MonitorConstants;
-import com.mugsun.boot.common.constant.RoleConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
+import com.mugsun.boot.security.EndpointSecurityPolicies;
 import com.mugsun.boot.security.SecurityPolicyService;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -138,7 +138,7 @@ public class AuthController {
 		}
 		com.mugsun.boot.client.spi.ClientPolicy client = clientService.loadClient(dto.getClientId());
 		// 行为验证码：按服务端解析的租户/客户端判定（全局开关 AND 租户开关，客户端开关不参与），需要时核销一次性 captchaToken
-		captchaGate.check(com.mugsun.boot.captcha.CaptchaGate.SCENE_LOGIN, client,
+		captchaGate.check(EndpointSecurityPolicies.captchaScene("/auth/login"), client,
 			com.mugsun.boot.captcha.CaptchaGate.normalizeTenant(dto.getTenantId()), dto.getCaptchaToken(), request);
 		// 与验证码判定使用同一规范化结果（trim），避免判定租户与登录租户不一致
 		String tenantId = com.mugsun.boot.captcha.CaptchaGate.normalizeTenant(dto.getTenantId());
@@ -186,12 +186,8 @@ public class AuthController {
 	/** 双因子二次校验：验证码正确才发 token */
 	@PostMapping("/two-factor")
 	public R<Map<String, Object>> twoFactor(@RequestBody Map<String, String> body, HttpServletRequest request) {
-		Long userId = twoFactorService.verify(body.get("twoFactorToken"), body.get("code"));
-		AuthAccount user = authAccountPort.findById(userId);
-		assertUserLoginable(user, user.username(), request, ClientConstants.DEFAULT_CLIENT_ID);
-		Map<String, Object> session = finishLogin(user, ClientConstants.DEFAULT_CLIENT_ID, request);
-		authLoginService.saveLoginLog(user.username(), request, ClientConstants.DEFAULT_CLIENT_ID, user.tenantId(), 1, "双因子登录成功", "password");
-		return R.data(session);
+		var client = clientService.loadClient(ClientConstants.DEFAULT_CLIENT_ID);
+		return R.data(authLoginService.completeTwoFactor(body.get("twoFactorToken"), body.get("code"), client, request));
 	}
 
 	/**
@@ -262,7 +258,7 @@ public class AuthController {
 			throw new ServiceException("用户名和密码不能为空。请填上用户名和密码后再注册");
 		}
 		// 验证码前置（防批量注册/手机号冒注）
-		captchaGate.check(com.mugsun.boot.captcha.CaptchaGate.SCENE_REGISTER, captchaGate.resolveClient(null),
+		captchaGate.check(EndpointSecurityPolicies.captchaScene("/auth/register"), captchaGate.resolveClient(null),
 			TenantConstants.DEFAULT_TENANT_ID, dto.getCaptchaToken(), request);
 		// 手机号格式校验（短信登录按号取人，脏号即冒注/混淆面）
 		if (dto.getPhone() != null && !dto.getPhone().isBlank() && !dto.getPhone().matches("^1\\d{10}$")) {
@@ -293,7 +289,7 @@ public class AuthController {
 		}
 		String tenantId = (dto.tenantId() == null || dto.tenantId().isBlank())
 			? TenantConstants.DEFAULT_TENANT_ID : dto.tenantId().trim();
-		captchaGate.check(com.mugsun.boot.captcha.CaptchaGate.SCENE_FORGET, captchaGate.resolveClient(null),
+		captchaGate.check(EndpointSecurityPolicies.captchaScene("/auth/forget-code"), captchaGate.resolveClient(null),
 			tenantId, dto.captchaToken(), request);
 		forgetPasswordService.sendCode(dto.username().trim(), tenantId);
 		return R.success("如账号存在，验证码已发送至绑定邮箱");
@@ -319,15 +315,7 @@ public class AuthController {
 	@PostMapping("/sms-code")
 	public R<Map<String, Object>> smsCode(@RequestBody(required = false) Map<String, String> body,
 										  HttpServletRequest request) {
-		String rawPurpose = body == null ? null : body.get("purpose");
-		String purpose = (rawPurpose == null || rawPurpose.isBlank())
-			? com.mugsun.boot.common.sms.SmsGateway.PURPOSE_LOGIN
-			: rawPurpose.trim().toLowerCase(java.util.Locale.ROOT);
-		if (!com.mugsun.boot.common.sms.SmsGateway.PURPOSE_LOGIN.equals(purpose)
-			&& !com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
-			throw new ServiceException("不支持的短信验证码用途");
-		}
-		if (com.mugsun.boot.common.sms.SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
+		if (EndpointSecurityPolicies.isCancelSms(body)) {
 			StpUtil.checkLogin();
 			AuthAccount user = authAccountPort.findById(StpUtil.getLoginIdAsLong());
 			if (user == null) {
@@ -367,7 +355,7 @@ public class AuthController {
 		// ① 只读查配额（不计数）：已超额时不消耗 captchaToken
 		captchaGate.checkSmsQuota(phone, request);
 		// ② 原子核销 captchaToken（防短信轰炸）；是否需要只看全局开关，不采信请求里的 tenantId。无/无效 token 不计数
-		captchaGate.check(com.mugsun.boot.captcha.CaptchaGate.SCENE_SMS,
+		captchaGate.check(EndpointSecurityPolicies.captchaScene("/auth/sms-code"),
 			captchaGate.resolveClient(body == null ? null : body.get("clientId")),
 			com.mugsun.boot.captcha.CaptchaGate.NO_TENANT, body == null ? null : body.get("captchaToken"), request);
 		// ②' 手机号短窗口：仅在 token 核销成功后计数（无/无效 token 不计入，防止锁住受害号码）
@@ -402,7 +390,7 @@ public class AuthController {
 		loginLockService.assertNotLocked(lockKey);
 		if (!smsService.verifyCode(phone, code)) {
 			loginLockService.recordFail(lockKey);
-			authLoginService.saveLoginLog(phone, request, ClientConstants.DEFAULT_CLIENT_ID, TenantConstants.DEFAULT_TENANT_ID, 0, "短信验证码错误", "sms");
+			authLoginService.saveSmsFailure(phone, request, ClientConstants.DEFAULT_CLIENT_ID, "短信验证码错误");
 			throw new ServiceException("手机号或验证码错误。请核对手机号和验证码后再登录");
 		}
 		// 带了租户就按 tenant_id+phone 定位：同一手机号在多个租户都有账号时不许「最新建号的独占短信登录」。
@@ -415,7 +403,7 @@ public class AuthController {
 		// 话术归一：未注册/其他失败同质，防手机号枚举
 		if (user == null) {
 			loginLockService.recordFail(lockKey);
-			authLoginService.saveLoginLog(phone, request, ClientConstants.DEFAULT_CLIENT_ID, TenantConstants.DEFAULT_TENANT_ID, 0, "手机号未注册", "sms");
+			authLoginService.saveSmsFailure(phone, request, ClientConstants.DEFAULT_CLIENT_ID, "手机号未注册");
 			throw new ServiceException("手机号或验证码错误。请核对手机号和验证码后再登录");
 		}
 		// 登录层租户生命周期校验：停用/过期的租户禁止短信登录
@@ -590,47 +578,31 @@ public class AuthController {
 	@GetMapping("/info")
 	@SaCheckLogin
 	public R<Map<String, Object>> info() {
-		AuthAccount user = authAccountPort.findById(StpUtil.getLoginIdAsLong());
-		if (user == null) {
-			StpUtil.logout();
-			throw new ServiceException("登录已失效，请重新登录");
-		}
+		CurrentUserProfile user = CurrentUserProfile.load(authAccountPort);
 		Map<String, Object> data = new java.util.HashMap<>();
 		data.put("userId", user.id());
 		data.put("userName", user.username());
 		data.put("nickName", user.nickname() == null ? user.username() : user.nickname());
-		// 真实角色/权限下发（经 MugsunStpInterface 从 用户→角色→菜单权限 派生）
-		java.util.List<String> realRoles = StpUtil.getRoleList();
-		java.util.LinkedHashSet<String> roles = new java.util.LinkedHashSet<>(realRoles);
-		// 前端菜单门控伪角色按真实身份派生（不再对所有人无条件注入，杜绝普通用户菜单越权可见）：
-		// 平台超管(000000+admin)→R_SUPER+R_ADMIN；租户管理员(admin 角色)→R_ADMIN；普通用户→均无（仅见未门控页）
-		if (TenantContext.isPlatformSuperAdmin()) {
-			roles.add(RoleConstants.FRONT_SUPER);
-			roles.add(RoleConstants.FRONT_ADMIN);
-		} else if (realRoles.contains(RoleConstants.ADMIN)) {
-			roles.add(RoleConstants.FRONT_ADMIN);
-		}
-		data.put("roles", new java.util.ArrayList<>(roles));
-		data.put("buttons", StpUtil.getPermissionList());
+		data.put("roles", user.roles());
+		data.put("buttons", user.permissions());
 		data.put("needChangePassword", SecurityPolicyService.isMustChangePassword(user.mustChangePassword())
 			|| securityPolicyService.needChangePassword(user.id()));
 		data.put("watermark", securityPolicyService.isWatermarkEnabled());
 		data.put("gisEnabled", gisModuleStatus.enabled());
 		data.put("trackEnabled", trackModuleStatus.enabled());
 		data.put("aiEnabled", aiModuleStatus.enabled());
-		// 个人中心展示：邮箱明文（无脱敏注记列），手机号由 @ColumnMask 既有裁决（明文/脱敏/不可见）
+		// Map 值没有字段注解，CurrentUserProfile 在投影时已按权限处理手机号。
 		data.put("email", user.email());
 		data.put("phone", user.phone());
 		// 头像列经认证账号端口读取（微服务版不直连 sys_user）
-		data.put("avatar", authAccountPort.findAvatarById(user.id()));
+		data.put("avatar", user.avatar());
 		// 租户套餐：非超管租户按套餐限定可用菜单（null 表示不限）
-		data.put("menus", resolveTenantMenus(user.tenantId()));
+		data.put("menus", resolveTenantMenus(user.accountTenantId()));
 		// 当前会话租户信息（支持超管切换租户 / 查看全部视图）
 		String activeTenantId = TenantContext.current();
 		boolean tenantViewAll = activeTenantId == null && TenantContext.isPlatformSuperAdmin();
-		String effectiveTenantId = activeTenantId != null ? activeTenantId : user.tenantId();
-		data.put("tenantId", effectiveTenantId);
-		data.put("tenantName", resolveTenantName(effectiveTenantId));
+		data.put("tenantId", user.tenantId());
+		data.put("tenantName", resolveTenantName(user.tenantId()));
 		data.put("tenantViewAll", tenantViewAll);
 		return R.data(data);
 	}
@@ -709,13 +681,7 @@ public class AuthController {
 		String encoded = passwordEncoder.encode(newPassword);
 		authAccountPort.updatePassword(user.id(), encoded, 0);
 		securityPolicyService.logPassword(user.id(), encoded);
-		try {
-			StpUtil.getSession().set(AuthConstants.MUST_CHANGE_PASSWORD_SESSION_KEY, false);
-		} catch (Exception ignore) {
-			// 会话可能已失效，kickout 仍会清掉
-		}
-		// 改密即全端下线（旧密码签发的会话一律作废）
-		StpUtil.kickout(user.id());
+		authAccountPort.invalidateSessions(user.id());
 		return R.success("密码修改成功，请重新登录");
 	}
 

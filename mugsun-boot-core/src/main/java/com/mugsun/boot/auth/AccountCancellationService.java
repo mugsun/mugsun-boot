@@ -1,5 +1,7 @@
 package com.mugsun.boot.auth;
 
+import com.mugsun.boot.common.tx.AfterCommit;
+
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.auth.spi.AuthAccount;
@@ -130,6 +132,8 @@ public class AccountCancellationService {
 		}
 		assertNotProtectedAdmin(userId, user);
 		verifyIdentityIfNeeded(user, passwordCipher, smsCode);
+		log.debug("Account cancellation stage=identity-checked tenantId={} smsVerified={}",
+			user.tenantId(), smsCode != null && !smsCode.isBlank());
 
 		String anonymizedUsername = buildAnonymizedUsername(userId, Instant.now().getEpochSecond());
 		String encodedRandomPassword = passwordEncoder.encode(
@@ -138,7 +142,7 @@ public class AccountCancellationService {
 		executeCancelTransaction(userId, anonymizedUsername, encodedRandomPassword);
 
 		// DB 事务提交成功后，再关闭全端 WebSocket 连接并立即踢出全部在线会话
-		terminateSessions(userId);
+		AfterCommit.execute(() -> terminateSessions(userId));
 
 		// 记录脱敏审计日志（只记匿名化标识与截断后的原因，绝不落明文手机号/密码）
 		String safeReason = sanitizeReason(reason);
@@ -204,11 +208,15 @@ public class AccountCancellationService {
 				try {
 					wsMessageSender.closeUser(userId, token, "账号已注销");
 				} catch (Exception e) {
-					log.warn("注销时关闭 WebSocket 失败 userId={}：{}", userId, e.getMessage());
+					log.warn("注销时关闭 WebSocket 失败 userId={} error={}", userId, e.getClass().getSimpleName());
 				}
 			}
 		}
-		kickoutAll(userId);
+		try {
+			wsMessageSender.closeUser(userId, null, "账号已注销");
+		} finally {
+			kickoutAll(userId);
+		}
 	}
 
 	static String buildAnonymizedUsername(long userId, long epochSeconds) {

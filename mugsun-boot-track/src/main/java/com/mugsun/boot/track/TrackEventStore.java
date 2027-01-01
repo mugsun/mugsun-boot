@@ -1,6 +1,8 @@
 package com.mugsun.boot.track;
 
 import cn.hutool.core.util.IdUtil;
+import com.mugsun.boot.cache.ReplicaInvalidations;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.mugsun.boot.common.constant.TrackConstants;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,7 +24,7 @@ import java.util.Map;
 /**
  * 埋点事件存储（PG 实现，{@code @TrackDS} 路由埋点独立库）：消费侧批量落库的唯一出口。
  * <p>刻意用 JdbcTemplate 原生批量 SQL 而非 MyBatis-Flex mapper：
- * ① 分区表批量 INSERT 需显式 {@code ON CONFLICT (event_id, received_at) DO NOTHING} 同接收窗兜底；
+ * ① 分区表批量 INSERT 需显式 {@code ON CONFLICT (app_key, event_id, received_at) DO NOTHING} 同接收窗兜底；
  * ② 消费批跨租户混合，原生 SQL 不经 MyBatis 拦截器，天然绕开租户行级插件对混合批写的条件改写
  * （配合调用方 {@code TenantContext.ignore} 双保险，每行 tenant_id 显式自带）；
  * ③ 会话 upsert 写死 LEAST/GREATEST/CASE WHEN/累加/置位语义（乱序安全，绝不用裸 EXCLUDED 覆盖）。
@@ -38,7 +40,7 @@ public class TrackEventStore {
 
 	/**
 	 * 会话增量聚合（消费侧批内同 session 先聚合的参数对象）：
-	 * 聚合一口径——startTime/endTime 取批内校时后 ts 极值，entryPath/exitPath 取极值事件的 urlPath，
+	 * startTime/endTime 取批内校时后 ts 极值，entryPath 取最早事件的路径，exitPath 取最近的非空路径，
 	 * pageviews/eventCount 为批内计数（落库累加），hasError/settled 为批内置位（落库 GREATEST 不回退）。
 	 */
 	public record SessionAggregate(String sessionId, String appKey, String tenantId, String distinctId, Long userId,
@@ -56,28 +58,39 @@ public class TrackEventStore {
 	public record EventDefSeen(String appKey, String eventName, String tenantId) {
 	}
 
+	private record SessionKey(String appKey, String sessionId) {}
+	private record IdentityKey(String appKey, String distinctId) {}
+	private record EventDefKey(String appKey, String eventName) {}
+
 	/** 事件批量 INSERT（ON CONFLICT 同接收窗兜底） */
 	private static final String EVENT_INSERT = "INSERT INTO track_event (id, event_id, app_key, event_name,"
 		+ " client_ts, ts, received_at, clock_skewed, distinct_id, user_id, session_id, tenant_id,"
 		+ " url_path, route_path, page_title, referrer_domain, utm_source, utm_medium, utm_campaign,"
 		+ " browser, os, device, ip, ip_region, duration_ms, error_fingerprint, geo_lon, geo_lat, props)"
 		+ " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)"
-		+ " ON CONFLICT (event_id, received_at) DO NOTHING";
+		+ " ON CONFLICT (app_key, event_id, received_at) DO NOTHING";
 
 	/** 会话增量 upsert：乱序安全语义写死（LEAST/GREATEST/CASE WHEN/累加/置位不回退） */
-	private static final String SESSION_UPSERT = "INSERT INTO track_session (id, session_id, app_key, tenant_id,"
+	static final String SESSION_UPSERT = "INSERT INTO track_session (id, session_id, app_key, tenant_id,"
 		+ " distinct_id, user_id, start_time, end_time, duration_ms, pageviews, event_count, is_bounce,"
 		+ " entry_path, exit_path, referrer_domain, utm_source, browser, os, device, ip_region,"
 		+ " has_error, has_replay, settled, create_time, update_time, is_deleted)"
 		+ " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, now(), now(), 0)"
-		+ " ON CONFLICT (session_id) WHERE is_deleted = 0 DO UPDATE SET"
-		+ " start_time = LEAST(track_session.start_time, EXCLUDED.start_time),"
-		+ " end_time = GREATEST(track_session.end_time, EXCLUDED.end_time),"
-		+ " duration_ms = CAST(EXTRACT(EPOCH FROM (GREATEST(track_session.end_time, EXCLUDED.end_time)"
-		+ " - LEAST(track_session.start_time, EXCLUDED.start_time))) * 1000 AS INT),"
-		+ " entry_path = CASE WHEN EXCLUDED.entry_path IS NOT NULL AND EXCLUDED.start_time < track_session.start_time"
-		+ " THEN EXCLUDED.entry_path ELSE track_session.entry_path END,"
-		+ " exit_path = CASE WHEN EXCLUDED.exit_path IS NOT NULL AND EXCLUDED.end_time > track_session.end_time"
+		+ " ON CONFLICT (app_key, session_id) WHERE is_deleted = 0 DO UPDATE SET"
+		+ " distinct_id = CASE WHEN track_session.distinct_id = '' THEN EXCLUDED.distinct_id ELSE track_session.distinct_id END,"
+		// 回放占位行的时间来自上传请求，不能影响真实会话的起止、时长和结算状态。
+		+ " start_time = CASE WHEN track_session.event_count = 0 THEN EXCLUDED.start_time"
+		+ " ELSE LEAST(track_session.start_time, EXCLUDED.start_time) END,"
+		+ " end_time = CASE WHEN track_session.event_count = 0 THEN EXCLUDED.end_time"
+		+ " ELSE GREATEST(track_session.end_time, EXCLUDED.end_time) END,"
+		+ " duration_ms = CASE WHEN track_session.event_count = 0 THEN EXCLUDED.duration_ms"
+		+ " ELSE LEAST(GREATEST(EXTRACT(EPOCH FROM (GREATEST(track_session.end_time, EXCLUDED.end_time)"
+		+ " - LEAST(track_session.start_time, EXCLUDED.start_time))) * 1000, 0), 2147483647)::INT END,"
+		+ " entry_path = CASE WHEN track_session.event_count = 0 THEN EXCLUDED.entry_path"
+		+ " WHEN EXCLUDED.entry_path IS NOT NULL AND (NULLIF(track_session.entry_path, '') IS NULL"
+		+ " OR EXCLUDED.start_time < track_session.start_time) THEN EXCLUDED.entry_path ELSE track_session.entry_path END,"
+		+ " exit_path = CASE WHEN track_session.event_count = 0 THEN EXCLUDED.exit_path"
+		+ " WHEN EXCLUDED.exit_path IS NOT NULL AND EXCLUDED.end_time >= track_session.end_time"
 		+ " THEN EXCLUDED.exit_path ELSE track_session.exit_path END,"
 		// 会话来源规则（referrer_domain / utm_source）：跟随会话最早的事件，与 entry_path 同口径。
 		// - 本批起点更早（入口事件晚到，如离线补发、多标签并发、重试）且带来源 → 覆盖为本批的来源；
@@ -90,9 +103,15 @@ public class TrackEventStore {
 		+ " pageviews = track_session.pageviews + EXCLUDED.pageviews,"
 		+ " event_count = track_session.event_count + EXCLUDED.event_count,"
 		+ " has_error = GREATEST(track_session.has_error, EXCLUDED.has_error),"
-		+ " settled = GREATEST(track_session.settled, EXCLUDED.settled),"
+		+ " settled = CASE WHEN track_session.event_count = 0 THEN EXCLUDED.settled"
+		+ " ELSE GREATEST(track_session.settled, EXCLUDED.settled) END,"
+		+ " is_bounce = CASE WHEN track_session.event_count = 0 THEN EXCLUDED.is_bounce ELSE track_session.is_bounce END,"
+		+ " browser = COALESCE(track_session.browser, EXCLUDED.browser),"
+		+ " os = COALESCE(track_session.os, EXCLUDED.os),"
+		+ " device = COALESCE(track_session.device, EXCLUDED.device),"
+		+ " ip_region = COALESCE(track_session.ip_region, EXCLUDED.ip_region),"
 		+ " user_id = COALESCE(track_session.user_id, EXCLUDED.user_id),"
-		+ " update_time = now()";
+		+ " update_time = now() WHERE track_session.tenant_id IS NOT DISTINCT FROM EXCLUDED.tenant_id";
 
 	/** identity upsert：user_id 首绑写入后绝不覆盖（共享设备防串号），冲突只刷 last_seen_time */
 	private static final String IDENTITY_UPSERT = "INSERT INTO track_identity (id, app_key, distinct_id, user_id,"
@@ -119,8 +138,16 @@ public class TrackEventStore {
 	/** 事件 + 会话/身份/事件定义四写一个事务的模板（绑的是路由数据源本身，@TrackDS 压栈后取连接即埋点库） */
 	private final org.springframework.transaction.support.TransactionTemplate txTemplate;
 
-	public TrackEventStore(DataSource dataSource,
+	private final ReplicaInvalidations invalidations;
+
+	TrackEventStore(DataSource dataSource, boolean demo) {
+		this(dataSource, ReplicaInvalidations.local(), demo);
+	}
+
+	@Autowired
+	public TrackEventStore(DataSource dataSource, ReplicaInvalidations invalidations,
 			@org.springframework.beans.factory.annotation.Value("${mugsun.demo.enabled:false}") boolean demo) {
+		this.invalidations = invalidations;
 		this.jdbc = new JdbcTemplate(dataSource);
 		this.txTemplate = new org.springframework.transaction.support.TransactionTemplate(
 			new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource));
@@ -145,33 +172,16 @@ public class TrackEventStore {
 			return List.of();
 		}
 		return txTemplate.execute(status -> {
-			int[] marked = jdbc.batchUpdate(DEDUP_INSERT, new BatchPreparedStatementSetter() {
-				@Override
-				public void setValues(PreparedStatement ps, int i) throws SQLException {
-					TrackIngestEvent e = events.get(i);
-					ps.setLong(1, IdUtil.getSnowflakeNextId());
-					ps.setString(2, e.getAppKey());
-					ps.setString(3, e.getEventId());
-					ps.setString(4, e.getTenantId());
-					ps.setObject(5, offsetTs(e.getReceivedAtMs()));
-				}
-
-				@Override
-				public int getBatchSize() {
-					return events.size();
-				}
+			var marked = insertReturning(DEDUP_INSERT, events, 5, (ps, offset, e) -> {
+				ps.setString(offset + 2, e.getAppKey());
+				ps.setString(offset + 3, e.getEventId());
+				ps.setString(offset + 4, e.getTenantId());
+				ps.setObject(offset + 5, offsetTs(e.getReceivedAtMs()));
 			});
-			List<TrackIngestEvent> fresh = new ArrayList<>(events.size());
-			for (int i = 0; i < events.size(); i++) {
-				// pgjdbc 对 ON CONFLICT DO NOTHING 的跳过行回 0、插入行回 1
-				if (marked[i] > 0) {
-					fresh.add(events.get(i));
-				}
-			}
+			var fresh = insertEvents(marked);
 			if (fresh.isEmpty()) {
 				return fresh;
 			}
-			insertEvents(fresh);
 			upsertSessions(aggregateSessions(fresh));
 			upsertIdentities(bindingsOf(fresh));
 			upsertEventDefs(eventDefsOf(fresh));
@@ -181,14 +191,15 @@ public class TrackEventStore {
 
 	/** 批内同 session 聚合（appKey+sessionId 分组；极值/计数/置位口径与会话 upsert 语义咬合。原在消费侧，迁来与去重同一事务） */
 	static List<SessionAggregate> aggregateSessions(List<TrackIngestEvent> batch) {
-		Map<String, List<TrackIngestEvent>> bySession = new java.util.LinkedHashMap<>();
+		Map<SessionKey, List<TrackIngestEvent>> bySession = new LinkedHashMap<>();
 		for (TrackIngestEvent e : batch) {
-			bySession.computeIfAbsent(e.getAppKey() + "" + e.getSessionId(), k -> new ArrayList<>()).add(e);
+			bySession.computeIfAbsent(new SessionKey(e.getAppKey(), e.getSessionId()), k -> new ArrayList<>()).add(e);
 		}
 		List<SessionAggregate> out = new ArrayList<>(bySession.size());
 		for (List<TrackIngestEvent> group : bySession.values()) {
 			TrackIngestEvent earliest = null;
-			TrackIngestEvent latest = null;
+			long maxTs = Long.MIN_VALUE;
+			TrackIngestEvent exit = null;
 			int pageviews = 0;
 			int hasError = 0;
 			int settled = 0;
@@ -197,8 +208,10 @@ public class TrackEventStore {
 				if (earliest == null || e.getTsMs() < earliest.getTsMs()) {
 					earliest = e;
 				}
-				if (latest == null || e.getTsMs() >= latest.getTsMs()) {
-					latest = e;
+				maxTs = Math.max(maxTs, e.getTsMs());
+				// 无路径的事件仍推进结束时间。同毫秒保留最后到达的非空出口。
+				if (sessionPath(e) != null && (exit == null || e.getTsMs() >= exit.getTsMs())) {
+					exit = e;
 				}
 				if (com.mugsun.boot.common.constant.TrackConstants.EVENT_PAGEVIEW.equals(e.getEventName())) {
 					pageviews++;
@@ -214,34 +227,40 @@ public class TrackEventStore {
 				}
 			}
 			TrackIngestEvent first = group.get(0);
-			long duration = latest.getTsMs() - earliest.getTsMs();
+			long duration = maxTs - earliest.getTsMs();
 			out.add(new SessionAggregate(
 				first.getSessionId(), first.getAppKey(), first.getTenantId(), first.getDistinctId(), userId,
-				localTs(earliest.getTsMs()), localTs(latest.getTsMs()),
+				localTs(earliest.getTsMs()), localTs(maxTs),
 				(int) Math.min(duration, Integer.MAX_VALUE), pageviews, group.size(),
-				earliest.getUrlPath(), latest.getUrlPath(),
+				sessionPath(earliest), exit == null ? null : exit.getUrlPath(),
 				earliest.getReferrerDomain(), earliest.getUtmSource(), earliest.getBrowser(), earliest.getOs(),
 				earliest.getDevice(), earliest.getIpRegion(), hasError, settled));
 		}
 		return out;
 	}
 
-	private static List<IdentityBinding> bindingsOf(List<TrackIngestEvent> batch) {
-		Map<String, IdentityBinding> bindings = new java.util.LinkedHashMap<>();
+	/** 空白路径统一绑定为 SQL NULL，避免跨批更新时覆盖已有路径。 */
+	private static String sessionPath(TrackIngestEvent event) {
+		String path = event.getUrlPath();
+		return path == null || path.isBlank() ? null : path;
+	}
+
+	static List<IdentityBinding> bindingsOf(List<TrackIngestEvent> batch) {
+		Map<IdentityKey, IdentityBinding> bindings = new LinkedHashMap<>();
 		for (TrackIngestEvent e : batch) {
 			if (e.getIdentifyUserId() == null) {
 				continue;
 			}
-			bindings.putIfAbsent(e.getAppKey() + "" + e.getDistinctId(),
+			bindings.putIfAbsent(new IdentityKey(e.getAppKey(), e.getDistinctId()),
 				new IdentityBinding(e.getAppKey(), e.getDistinctId(), e.getIdentifyUserId(), e.getTenantId()));
 		}
 		return new ArrayList<>(bindings.values());
 	}
 
-	private static List<EventDefSeen> eventDefsOf(List<TrackIngestEvent> batch) {
-		Map<String, EventDefSeen> defs = new java.util.LinkedHashMap<>();
+	static List<EventDefSeen> eventDefsOf(List<TrackIngestEvent> batch) {
+		Map<EventDefKey, EventDefSeen> defs = new LinkedHashMap<>();
 		for (TrackIngestEvent e : batch) {
-			defs.putIfAbsent(e.getAppKey() + "" + e.getEventName(),
+			defs.putIfAbsent(new EventDefKey(e.getAppKey(), e.getEventName()),
 				new EventDefSeen(e.getAppKey(), e.getEventName(), e.getTenantId()));
 		}
 		return new ArrayList<>(defs.values());
@@ -251,64 +270,88 @@ public class TrackEventStore {
 		return java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(epochMs), java.time.ZoneOffset.UTC);
 	}
 
-	/** 批量 INSERT 事件流水（ON CONFLICT (event_id, received_at) DO NOTHING 同接收窗幂等兜底） */
-	public void insertEvents(List<TrackIngestEvent> events) {
-		jdbc.batchUpdate(EVENT_INSERT, new BatchPreparedStatementSetter() {
-			@Override
-			public void setValues(PreparedStatement ps, int i) throws SQLException {
-				TrackIngestEvent e = events.get(i);
-				ps.setLong(1, IdUtil.getSnowflakeNextId());
-				ps.setString(2, e.getEventId());
-				ps.setString(3, e.getAppKey());
-				ps.setString(4, e.getEventName());
-				ps.setObject(5, offsetTs(e.getClientTsMs()));
-				ps.setObject(6, offsetTs(e.getTsMs()));
-				ps.setObject(7, offsetTs(e.getReceivedAtMs()));
-				ps.setInt(8, e.getClockSkewed());
-				ps.setString(9, e.getDistinctId());
-				if (e.getUserId() == null) {
-					ps.setNull(10, Types.BIGINT);
-				} else {
-					ps.setLong(10, e.getUserId());
-				}
-				ps.setString(11, e.getSessionId());
-				ps.setString(12, e.getTenantId());
-				ps.setString(13, e.getUrlPath());
-				ps.setString(14, e.getRoutePath());
-				ps.setString(15, e.getPageTitle());
-				ps.setString(16, e.getReferrerDomain());
-				ps.setString(17, e.getUtmSource());
-				ps.setString(18, e.getUtmMedium());
-				ps.setString(19, e.getUtmCampaign());
-				ps.setString(20, e.getBrowser());
-				ps.setString(21, e.getOs());
-				ps.setString(22, e.getDevice());
-				ps.setString(23, e.getIp());
-				ps.setString(24, e.getIpRegion());
-				if (e.getDurationMs() == null) {
-					ps.setNull(25, Types.INTEGER);
-				} else {
-					ps.setInt(25, e.getDurationMs());
-				}
-				ps.setString(26, e.getErrorFingerprint());
-				if (e.getGeoLon() == null) {
-					ps.setNull(27, Types.NUMERIC);
-				} else {
-					ps.setDouble(27, e.getGeoLon());
-				}
-				if (e.getGeoLat() == null) {
-					ps.setNull(28, Types.NUMERIC);
-				} else {
-					ps.setDouble(28, e.getGeoLat());
-				}
-				// jsonb 列：Types.OTHER 传 JSON 文本（PG 驱动按 jsonb 绑定）
-				ps.setObject(29, e.getPropsJson() == null ? "{}" : e.getPropsJson(), Types.OTHER);
-			}
+	@FunctionalInterface
+	private interface RowBinder<T> {
+		void bind(PreparedStatement ps, int offset, T row) throws SQLException;
+	}
 
-			@Override
-			public int getBatchSize() {
-				return events.size();
+	/**
+	 * 每行分配独立 id，用 RETURNING 回传的主键筛选真实插入行并保留输入顺序。
+	 * 分块限制绑定参数数量，避免依赖 JDBC 重写批次后不确定的更新计数。
+	 */
+	private <T> List<T> insertReturning(String sql, List<T> rows, int width, RowBinder<T> binder) {
+		int start = sql.indexOf(" VALUES ") + " VALUES ".length();
+		int end = sql.indexOf(" ON CONFLICT ");
+		String tuple = sql.substring(start, end);
+		List<T> inserted = new ArrayList<>(rows.size());
+		for (int from = 0; from < rows.size(); from += TrackConstants.CONSUME_BATCH_SIZE) {
+			var chunk = rows.subList(from, Math.min(from + TrackConstants.CONSUME_BATCH_SIZE, rows.size()));
+			String statement = sql.substring(0, start) + String.join(", ", java.util.Collections.nCopies(chunk.size(), tuple))
+				+ sql.substring(end) + " RETURNING id";
+			long[] ids = new long[chunk.size()];
+			var returned = new java.util.HashSet<>(jdbc.query(statement, ps -> {
+				for (int i = 0; i < chunk.size(); i++) {
+					ids[i] = IdUtil.getSnowflakeNextId();
+					ps.setLong(i * width + 1, ids[i]);
+					binder.bind(ps, i * width, chunk.get(i));
+				}
+			}, (rs, n) -> rs.getLong(1)));
+			for (int i = 0; i < ids.length; i++) {
+				if (returned.contains(ids[i])) {
+					inserted.add(chunk.get(i));
+				}
 			}
+		}
+		return inserted;
+	}
+
+	public List<TrackIngestEvent> insertEvents(List<TrackIngestEvent> events) {
+		return insertReturning(EVENT_INSERT, events, 29, (ps, offset, e) -> {
+			ps.setString(offset + 2, e.getEventId());
+			ps.setString(offset + 3, e.getAppKey());
+			ps.setString(offset + 4, e.getEventName());
+			ps.setObject(offset + 5, offsetTs(e.getClientTsMs()));
+			ps.setObject(offset + 6, offsetTs(e.getTsMs()));
+			ps.setObject(offset + 7, offsetTs(e.getReceivedAtMs()));
+			ps.setInt(offset + 8, e.getClockSkewed());
+			ps.setString(offset + 9, e.getDistinctId());
+			if (e.getUserId() == null) {
+				ps.setNull(offset + 10, Types.BIGINT);
+			} else {
+				ps.setLong(offset + 10, e.getUserId());
+			}
+			ps.setString(offset + 11, e.getSessionId());
+			ps.setString(offset + 12, e.getTenantId());
+			ps.setString(offset + 13, e.getUrlPath());
+			ps.setString(offset + 14, e.getRoutePath());
+			ps.setString(offset + 15, e.getPageTitle());
+			ps.setString(offset + 16, e.getReferrerDomain());
+			ps.setString(offset + 17, e.getUtmSource());
+			ps.setString(offset + 18, e.getUtmMedium());
+			ps.setString(offset + 19, e.getUtmCampaign());
+			ps.setString(offset + 20, e.getBrowser());
+			ps.setString(offset + 21, e.getOs());
+			ps.setString(offset + 22, e.getDevice());
+			ps.setString(offset + 23, e.getIp());
+			ps.setString(offset + 24, e.getIpRegion());
+			if (e.getDurationMs() == null) {
+				ps.setNull(offset + 25, Types.INTEGER);
+			} else {
+				ps.setInt(offset + 25, e.getDurationMs());
+			}
+			ps.setString(offset + 26, e.getErrorFingerprint());
+			if (e.getGeoLon() == null) {
+				ps.setNull(offset + 27, Types.NUMERIC);
+			} else {
+				ps.setDouble(offset + 27, e.getGeoLon());
+			}
+			if (e.getGeoLat() == null) {
+				ps.setNull(offset + 28, Types.NUMERIC);
+			} else {
+				ps.setDouble(offset + 28, e.getGeoLat());
+			}
+			// jsonb 列：Types.OTHER 传 JSON 文本（PG 驱动按 jsonb 绑定）
+			ps.setObject(offset + 29, e.getPropsJson() == null ? "{}" : e.getPropsJson(), Types.OTHER);
 		});
 	}
 
@@ -374,21 +417,15 @@ public class TrackEventStore {
 
 	/** 未见事件名自动注册（冲突只刷 last_seen_time；status 停用语义由采集端后续波次接） */
 	public void upsertEventDefs(List<EventDefSeen> defs) {
-		jdbc.batchUpdate(eventDefUpsertSql, new BatchPreparedStatementSetter() {
-			@Override
-			public void setValues(PreparedStatement ps, int i) throws SQLException {
-				EventDefSeen d = defs.get(i);
-				ps.setLong(1, IdUtil.getSnowflakeNextId());
-				ps.setString(2, d.appKey());
-				ps.setString(3, d.eventName());
-				ps.setString(4, d.tenantId());
-			}
-
-			@Override
-			public int getBatchSize() {
-				return defs.size();
-			}
+		var created = insertReturning(eventDefUpsertSql, defs, 4, (ps, offset, d) -> {
+			ps.setString(offset + 2, d.appKey());
+			ps.setString(offset + 3, d.eventName());
+			ps.setString(offset + 4, d.tenantId());
 		});
+		// 已存在的定义只更新最后出现时间，返回旧 id，不触发配置失效。
+		for (var def : created) {
+			invalidations.publish(ReplicaInvalidations.Topic.TRACK_EVENT_DEF, def.appKey() + '\0' + def.eventName());
+		}
 	}
 
 	/** epoch 毫秒 → TIMESTAMPTZ 绑定值（UTC，无时区歧义） */

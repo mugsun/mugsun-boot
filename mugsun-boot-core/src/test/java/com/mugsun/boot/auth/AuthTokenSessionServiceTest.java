@@ -1,246 +1,510 @@
 package com.mugsun.boot.auth;
 
-import cn.dev33.satoken.session.SaSession;
+import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.stp.StpUtil;
-import cn.dev33.satoken.stp.parameter.SaLoginParameter;
-import tools.jackson.databind.ObjectMapper;
-import com.mugsun.boot.support.TestJson;
+import com.mugsun.boot.MugsunApplication;
 import com.mugsun.boot.auth.spi.AuthAccount;
 import com.mugsun.boot.auth.spi.AuthAccountPort;
+import com.mugsun.boot.auth.spi.AuthAccountPort.SessionEpochAdvanced;
+import com.mugsun.boot.common.constant.WsConstants;
+import com.mugsun.boot.common.tx.JdbcTransactionFixture;
+import com.mugsun.boot.security.LoginAuthInterceptor;
+import com.mugsun.boot.support.RedisFixture;
+import com.mugsun.boot.support.TestJson;
 import com.mugsun.boot.tenant.TenantValidator;
+import com.mugsun.boot.websocket.RedisWsMessageSender;
+import com.mugsun.boot.websocket.WsMessageSender;
+import com.mugsun.boot.websocket.WsRedisMessageListener;
+import com.mugsun.boot.websocket.WsSessionManager;
 import com.mugsun.core.tool.exception.ServiceException;
-import jakarta.servlet.http.HttpServletRequest;
-import org.junit.jupiter.api.AfterEach;
+import com.mugsun.core.web.handler.ErrorLogListener;
+import com.mugsun.core.web.handler.GlobalExceptionHandler;
+import io.lettuce.core.cluster.SlotHash;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.MockedStatic;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.quality.Strictness;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.data.redis.connection.DefaultMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.WebSocketSession;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/**
- * 主登录双令牌轮换：旧 refresh 用后失效、新对可用、grace 内同对返回、超窗重用整族撤销、踢线回收不反噬。
- */
-@ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.LENIENT)
 class AuthTokenSessionServiceTest {
-
-	private static final String R_PREFIX = "mugsun:auth:refresh:";
-	private static final String A_PREFIX = "mugsun:auth:refresh:access:";
-	private static final String F_PREFIX = "mugsun:auth:refresh:family:";
-	private static final String U_PREFIX = "mugsun:auth:refresh:used:";
-
-	@Mock
-	private StringRedisTemplate redis;
-	@Mock
-	private ValueOperations<String, String> values;
-	@Mock
-	private AuthAccountPort authAccountPort;
-	@Mock
-	private TenantValidator tenantValidator;
-	@Mock
-	private HttpServletRequest request;
-	@Mock
-	private SaSession saSession;
-
-	private final Map<String, String> store = new HashMap<>();
-	private final AtomicInteger seq = new AtomicInteger();
-	private final AtomicReference<String> currentAccess = new AtomicReference<>("access-0");
-	private final AtomicReference<Object> graceLoginId = new AtomicReference<>();
-
-	private MockedStatic<StpUtil> stp;
+	private static RedisFixture db;
+	private final AuthAccountPort accounts = mock(AuthAccountPort.class);
+	private final TenantValidator tenants = mock(TenantValidator.class);
+	private final SaAccessSessions access = mock(SaAccessSessions.class);
+	private final MockHttpServletRequest request = new MockHttpServletRequest();
+	private RefreshFamilyStore store;
 	private AuthTokenSessionService service;
 
+	@BeforeAll
+	static void prepare() throws Exception {
+		db = new RedisFixture();
+	}
+
+	@AfterAll
+	static void close() {
+		if (db != null) db.close();
+	}
+
 	@BeforeEach
-	void setUp() {
-		store.clear();
-		seq.set(0);
-		currentAccess.set("access-0");
-		graceLoginId.set(null);
-		when(redis.opsForValue()).thenReturn(values);
-		when(values.get(anyString())).thenAnswer(inv -> store.get(inv.getArgument(0)));
-		doAnswer(inv -> {
-			store.put(inv.getArgument(0), inv.getArgument(1));
-			return null;
-		}).when(values).set(anyString(), anyString(), any(Duration.class));
-		when(redis.delete(anyString())).thenAnswer(inv -> store.remove(inv.getArgument(0)) != null);
-		when(authAccountPort.findById(1L)).thenReturn(enabledUser());
-		when(tenantValidator.validate(anyString())).thenReturn(null);
-
-		stp = mockStatic(StpUtil.class);
-		// loginNewAccess 每次登录后恰取一次 getTokenValue 模拟新 access 递增（login 本身空转）
-		stp.when(StpUtil::getTokenValue).thenAnswer(inv -> "access-" + seq.incrementAndGet());
-		stp.when(StpUtil::getSession).thenReturn(saSession);
-		stp.when(() -> StpUtil.getLoginIdByToken(anyString())).thenAnswer(inv -> graceLoginId.get());
-
-		service = new AuthTokenSessionService(redis, TestJson.prodObjectMapper(), authAccountPort, tenantValidator);
+	void setup() {
+		db.redis.delete("mugsun:auth:epoch:{7}");
+		db.redis.delete("mugsun:auth:retired:tok-a");
+		store = spy(new RefreshFamilyStore(db.redis));
+		service = new AuthTokenSessionService(store, accounts, tenants, access);
+		when(accounts.findById(anyLong())).thenAnswer(i -> account(i.getArgument(0), 1, 1));
+		when(access.remaining(anyString(), anyLong())).thenReturn(42L);
 	}
 
-	@AfterEach
-	void tearDown() {
-		stp.close();
+	private AuthAccount account(Long id, int status, long epoch) {
+		return new AuthAccount(id, "v1", "v1", null, null, null, status, "s1", 0, epoch);
 	}
 
-	private AuthAccount enabledUser() {
-		return enabledUser(1L);
+	private String issue() {
+		return service.issueRefresh(7L, "s1", "v1", "tok-a", 7200, 1);
 	}
 
-	private AuthAccount enabledUser(long id) {
-		return new AuthAccount(id, "admin", "管理员", "hash", null, null, 1, "000000", 0);
+	private static String family(String refresh) {
+		return refresh.substring(0, RefreshFamilyStore.FAMILY_LENGTH);
 	}
 
-	@Test
-	void rotateHandlesSnowflakeUserIdSerializedAsStringBySafeNumberModule() {
-		long snowflakeId = 190011537009000132L;
-		when(authAccountPort.findById(snowflakeId)).thenReturn(enabledUser(snowflakeId));
-		String refresh = service.issueRefresh(snowflakeId, "000000", "web", "access-0", 7200L);
-
-		AuthTokenSessionService.TokenPair pair = service.rotate(refresh, request);
-		assertThat(pair.token()).isEqualTo("access-1");
-		assertThat(pair.refreshToken()).isNotBlank().isNotEqualTo(refresh);
-	}
-
-	private String issueInitial() {
-		return service.issueRefresh(1L, "000000", "web", "access-0", 7200L);
+	private void expired(String refresh) {
+		assertThatThrownBy(() -> service.rotate(refresh, request)).isInstanceOf(ServiceException.class)
+			.hasMessage(AuthTokenSessionService.EXPIRED_MESSAGE);
 	}
 
 	@Test
 	void clampBoundaries() {
-		assertThat(AuthTokenSessionService.clampAccessTimeout(null)).isEqualTo(7200L);
-		assertThat(AuthTokenSessionService.clampAccessTimeout(30)).isEqualTo(60L);
-		assertThat(AuthTokenSessionService.clampAccessTimeout(600)).isEqualTo(600L);
-		assertThat(AuthTokenSessionService.clampAccessTimeout(7200)).isEqualTo(7200L);
-		assertThat(AuthTokenSessionService.clampAccessTimeout(2592000)).isEqualTo(7200L);
+		assertThat(AuthTokenSessionService.clampAccessTimeout(null)).isEqualTo(7200);
+		assertThat(AuthTokenSessionService.clampAccessTimeout(-1)).isEqualTo(60);
+		assertThat(AuthTokenSessionService.clampAccessTimeout(600)).isEqualTo(600);
+		assertThat(AuthTokenSessionService.clampAccessTimeout(7201)).isEqualTo(7200);
 	}
 
 	@Test
-	void rotateOnceDeletesOldAndIssuesNewPair() {
-		String oldRefresh = issueInitial();
-		AuthTokenSessionService.TokenPair pair = service.rotate(oldRefresh, request);
-
-		assertThat(pair.token()).isEqualTo("access-1");
-		assertThat(pair.refreshToken()).isNotEqualTo(oldRefresh);
-		assertThat(pair.expiresIn()).isEqualTo(7200L);
-		// 旧主记录与旧 access 索引已删，新记录与家族索引指向新值，墓碑留存
-		assertThat(store).doesNotContainKey(R_PREFIX + oldRefresh);
-		assertThat(store).containsKey(R_PREFIX + pair.refreshToken());
-		assertThat(store.get(F_PREFIX + familyOf(pair.refreshToken()))).isEqualTo(pair.refreshToken());
-		assertThat(store).containsKey(U_PREFIX + oldRefresh);
-		stp.verify(() -> StpUtil.logoutByTokenValue("access-0"));
+	void singleSlotRotationKeepsLargeIdentifiersAndReportsActualGraceTtl() {
+		long uid = Long.MAX_VALUE;
+		String first = service.issueRefresh(uid, "s1", "v1", "tok-a", 7200, 1);
+		var keys = RefreshFamilyStore.keys(family(first), first);
+		assertThat(keys.stream().map(SlotHash::getSlot).distinct().count()).isOne();
+		var pair = service.rotate(first, request);
+		assertThat(store.current(family(first), first)).isFalse();
+		assertThat(store.lookup(pair.token())).isEqualTo(family(first));
+		assertThat(db.redis.getExpire(keys.get(3))).isBetween(1L, 60L);
+		var replay = service.rotate(first, request);
+		assertThat(replay.token()).isEqualTo(pair.token());
+		assertThat(replay.refreshToken()).isEqualTo(pair.refreshToken());
+		assertThat(replay.expiresIn()).isEqualTo(42);
+		assertThat(service.rotate(pair.refreshToken(), request).token()).isNotEqualTo(pair.token());
+		verify(access).logout("tok-a");
 	}
 
 	@Test
-	void rotatedNewRefreshCanRotateAgain() {
-		String first = issueInitial();
-		AuthTokenSessionService.TokenPair second = service.rotate(first, request);
-		AuthTokenSessionService.TokenPair third = service.rotate(second.refreshToken(), request);
-		assertThat(third.token()).isEqualTo("access-2");
-		assertThat(store).containsKey(R_PREFIX + third.refreshToken());
-	}
-
-	@Test
-	void reuseWithinGraceReturnsSamePair() {
-		String oldRefresh = issueInitial();
-		AuthTokenSessionService.TokenPair pair = service.rotate(oldRefresh, request);
-		graceLoginId.set(1L);
-
-		AuthTokenSessionService.TokenPair again = service.rotate(oldRefresh, request);
-		assertThat(again.token()).isEqualTo(pair.token());
-		assertThat(again.refreshToken()).isEqualTo(pair.refreshToken());
-	}
-
-	@Test
-	void reuseBeyondGraceRevokesFamily() throws Exception {
-		String oldRefresh = issueInitial();
-		AuthTokenSessionService.TokenPair pair = service.rotate(oldRefresh, request);
-		// 把墓碑时间回拨到宽限外再重用 → 盗用判定
-		ObjectMapper mapper = TestJson.prodObjectMapper();
-		@SuppressWarnings("unchecked")
-		Map<String, Object> tomb = mapper.readValue(store.get(U_PREFIX + oldRefresh), Map.class);
-		Map<String, Object> aged = new LinkedHashMap<>(tomb);
-		aged.put("rotatedAt", System.currentTimeMillis() - 120_000L);
-		store.put(U_PREFIX + oldRefresh, mapper.writeValueAsString(aged));
-		graceLoginId.set(1L);
-
-		assertThatThrownBy(() -> service.rotate(oldRefresh, request))
-			.isInstanceOf(ServiceException.class)
-			.hasMessage(AuthTokenSessionService.EXPIRED_MESSAGE);
-		// 整族撤销：当前新 refresh 记录被删、其 access 被注销
-		assertThat(store).doesNotContainKey(R_PREFIX + pair.refreshToken());
-		stp.verify(() -> StpUtil.logoutByTokenValue(pair.token()));
-	}
-
-	@Test
-	void unknownRefreshRejected() {
-		assertThatThrownBy(() -> service.rotate("no-such-refresh", request))
-			.isInstanceOf(ServiceException.class)
-			.hasMessage(AuthTokenSessionService.EXPIRED_MESSAGE);
-		assertThatThrownBy(() -> service.rotate(null, request))
-			.isInstanceOf(ServiceException.class);
-	}
-
-	@Test
-	void disabledUserRotateRejectedAndFamilyRevoked() {
-		String refresh = issueInitial();
-		when(authAccountPort.findById(1L)).thenReturn(
-			new AuthAccount(1L, "admin", "管理员", "hash", null, null, 0, "000000", 0));
-
-		assertThatThrownBy(() -> service.rotate(refresh, request))
-			.isInstanceOf(ServiceException.class)
-			.hasMessage(AuthTokenSessionService.EXPIRED_MESSAGE);
-		assertThat(store).doesNotContainKey(R_PREFIX + refresh);
-	}
-
-	@Test
-	void revokeByAccessTokenCleansRecordsWithoutLogoutCall() {
-		String refresh = issueInitial();
-		service.revokeByAccessToken("access-0");
-
-		assertThat(store).doesNotContainKey(R_PREFIX + refresh);
-		assertThat(store).doesNotContainKey(A_PREFIX + "access-0");
-		assertThat(store).values().noneMatch(v -> v.equals(refresh));
-		// 监听回收路径禁止反调注销 API（防事件递归）
-		stp.verify(() -> StpUtil.logoutByTokenValue(anyString()), never());
-	}
-
-	@Test
-	void revokeByRefreshDeletesRecordAndLogsOutAccess() {
-		String refresh = issueInitial();
-		service.revokeByRefresh(refresh);
-
-		assertThat(store).doesNotContainKey(R_PREFIX + refresh);
-		stp.verify(() -> StpUtil.logoutByTokenValue("access-0"));
-	}
-
-	private String familyOf(String refresh) {
-		try {
-			@SuppressWarnings("unchecked")
-			Map<String, Object> meta = TestJson.prodObjectMapper().readValue(store.get(R_PREFIX + refresh), Map.class);
-			return String.valueOf(meta.get("familyId"));
-		} catch (Exception e) {
-			throw new IllegalStateException(e);
+	void tenConcurrentRotationsOnlyIssueOneAccess() throws Exception {
+		String refresh = issue();
+		var start = new CountDownLatch(1);
+		try (var pool = Executors.newFixedThreadPool(10)) {
+			var futures = new ArrayList<java.util.concurrent.Future<String>>();
+			for (int n = 0; n < 10; n++) {
+				futures.add(pool.submit(() -> {
+					start.await();
+					try {
+						return service.rotate(refresh, request).token();
+					} catch (ServiceException busy) {
+						return null;
+					}
+				}));
+			}
+			start.countDown();
+			var results = new ArrayList<String>();
+			for (var future : futures) {
+				String token = future.get(10, TimeUnit.SECONDS);
+				if (token != null) results.add(token);
+			}
+			assertThat(results).isNotEmpty();
+			assertThat(results.stream().distinct().count()).isOne();
 		}
+		verify(access).login(anyString(), any(), any(), any(), anyLong(), any());
+	}
+
+	private enum LogoutBy { REFRESH, ACCESS, FAMILY }
+
+	@ParameterizedTest
+	@EnumSource(LogoutBy.class)
+	void logoutDuringRotationCancelsReservationAndRetiresCandidate(LogoutBy by) {
+		String refresh = issue();
+		doAnswer(inv -> {
+			switch (by) {
+				case ACCESS -> service.revokeByAccessToken("tok-a");
+				case FAMILY -> service.revokeFamily(family(refresh));
+				case REFRESH -> service.revokeByRefresh(refresh);
+			}
+			return null;
+		}).when(access).login(anyString(), any(), any(), any(), anyLong(), any());
+		expired(refresh);
+		expired(refresh);
+		verify(access).logout(argThat(t -> !"tok-a".equals(t)));
+		assertThat(store.families(7L)).doesNotContain(family(refresh));
+	}
+
+	@Test
+	void failedIssuanceReleasesReservationAndRetiresPartialAccess() {
+		String refresh = issue();
+		doThrow(new IllegalStateException()).doNothing().when(access)
+			.login(anyString(), any(), any(), any(), anyLong(), any());
+		assertThatThrownBy(() -> service.rotate(refresh, request)).isInstanceOf(IllegalStateException.class);
+		verify(access).logout(argThat(t -> !"tok-a".equals(t)));
+		assertThat(service.rotate(refresh, request)).isNotNull();
+	}
+
+	@Test
+	void commitFailureIsRetryableAndMissingAcknowledgementIsReconciled() {
+		String refresh = issue();
+		doReturn(false).doAnswer(i -> {
+			i.callRealMethod();
+			throw new IllegalStateException();
+		}).when(store).commit(any(), any(), any(), any(), any());
+		expired(refresh);
+		var pair = service.rotate(refresh, request);
+		assertThat(store.current(family(refresh), pair.refreshToken())).isTrue();
+	}
+
+	@Test
+	void expiredReservationCannotPublishOverNewOwner() {
+		String refresh = issue();
+		String id = family(refresh);
+		var old = store.reserve(id, refresh, "s1");
+		db.redis.delete(RefreshFamilyStore.keys(id, refresh).get(1));
+		var next = store.reserve(id, refresh, "v1");
+		assertThat(store.commit(id, old, "s1", "v1", "tok-a")).isFalse();
+		store.release(id, "s1");
+		assertThat(store.commit(id, next, "v1", "v1", "tok-a")).isTrue();
+	}
+
+	@Test
+	void revocationAfterAccessExpirySurvivesMissingIndexesAndCache() {
+		String refresh = issue();
+		store.forget("tok-a");
+		db.redis.delete("mugsun:auth:user_families:{7}");
+		service.revokeBefore(7L, 2);
+		expired(refresh);
+		verify(access, never()).login(any(), any(), any(), any(), anyLong(), any());
+		assertThat(store.current(family(refresh), refresh)).isFalse();
+		db.redis.delete("mugsun:auth:epoch:{7}");
+		when(accounts.findById(7L)).thenReturn(account(7L, 1, 2));
+		assertThat(service.currentEpoch(7L)).isEqualTo(2);
+	}
+
+	@Test
+	void orderedEpochPublicationKeepsNewerLoginAndRevokesOldFamilies() {
+		String refresh = issue();
+		service.revokeBefore(7L, 3);
+		expired(refresh);
+		when(accounts.findById(7L)).thenReturn(account(7L, 1, 3));
+		String next = service.issueRefresh(7L, "s1", "v1", "tok-a", 7200, 3);
+		service.revokeBefore(7L, 2);
+		assertThat(service.currentEpoch(7L)).isEqualTo(3);
+		assertThat(service.rotate(next, request)).isNotNull();
+	}
+
+	@Test
+	void staleDatabaseVersionRejectsGraceEvenWhenCacheIsOld() {
+		String refresh = issue();
+		var pair = service.rotate(refresh, request);
+		when(accounts.findById(7L)).thenReturn(account(7L, 1, 2));
+		expired(refresh);
+		expired(pair.refreshToken());
+		verify(access).logout(pair.token());
+	}
+
+	@Test
+	void invalidFormatsAndUnknownValuesCannotRevokeFamily() {
+		String refresh = issue();
+		for (String invalid : List.of("tok-a", "v1:s1", family(refresh) + "v".repeat(48))) {
+			expired(invalid);
+			service.revokeByRefresh(invalid);
+		}
+		assertThat(service.rotate(refresh, request)).isNotNull();
+	}
+
+	@Test
+	void freshTenantAndAccountRevalidationRetireInvalidFamily() {
+		String first = issue();
+		when(tenants.validateFresh("s1")).thenReturn("v1");
+		expired(first);
+		verify(access).logout("tok-a");
+		when(accounts.findById(7L)).thenReturn(account(7L, 0, 1));
+		String second = issue();
+		expired(second);
+		assertThat(store.current(family(second), second)).isFalse();
+	}
+
+	@Test
+	void failedRetirementFencesHttpAndLateLogoutLeavesReplacementIntact() throws Exception {
+		var first = issue();
+		doThrow(new IllegalStateException("v1")).doThrow(new IllegalStateException("v1"))
+			.doNothing().when(access).logout("tok-a");
+		var next = service.rotate(first, request);
+		assertThat(store.lookup("tok-a")).isEqualTo(family(first));
+		assertThat(db.redis.getExpire("mugsun:auth:retired:tok-a")).isBetween(1L, AuthTokenSessionService.ACCESS_TIMEOUT_MAX);
+		new AuthTokenListener(service, mock(WsMessageSender.class)).doLogout("login", 7L, "tok-a");
+		assertThat(store.current(family(first), next.refreshToken())).isTrue();
+		try (var stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::getTokenValue).thenReturn("tok-a");
+			stp.when(StpUtil::getLoginType).thenReturn("login");
+			var guard = new LoginAuthInterceptor(false, service);
+			var protectedRequest = new MockHttpServletRequest("GET", "/system/user/page");
+			var handler = mock(HandlerMethod.class);
+			assertThatThrownBy(() -> guard.preHandle(protectedRequest, null, handler))
+				.isInstanceOf(NotLoginException.class);
+			assertThat(store.lookup("tok-a")).isEqualTo(family(first));
+			var mvc = MockMvcBuilders.standaloneSetup(mock(OnlineController.class))
+				.addInterceptors(guard)
+				.setControllerAdvice(new GlobalExceptionHandler(new StaticListableBeanFactory()
+					.getBeanProvider(ErrorLogListener.class))).build();
+			mvc.perform(get("/system/online/list")).andExpect(status().isUnauthorized());
+			stp.verify(StpUtil::checkLogin, times(2));
+			stp.when(StpUtil::getTokenValue).thenReturn(next.token());
+			assertThat(guard.preHandle(protectedRequest, null, handler)).isTrue();
+		}
+		verify(access, times(3)).logout("tok-a");
+		assertThat(store.lookup("tok-a")).isNull();
+		assertThat(store.current(family(first), next.refreshToken())).isTrue();
+	}
+
+	@Test
+	void retirementHealsWithoutAnotherHttpRequestAndDoesNotUnindexOnFailure() {
+		var first = issue();
+		doThrow(new IllegalStateException("v1")).doThrow(new IllegalStateException("v1"))
+			.doNothing().when(access).logout("tok-a");
+		var next = service.rotate(first, request);
+		assertThat(store.retired("tok-a")).isTrue();
+		service.retryPendingRetirements();
+		assertThat(store.lookup("tok-a")).isEqualTo(family(first));
+		service.retryPendingRetirements();
+		service.retryPendingRetirements();
+		verify(access, times(3)).logout("tok-a");
+		assertThat(store.lookup("tok-a")).isNull();
+		assertThat(store.current(family(first), next.refreshToken())).isTrue();
+	}
+
+	@Test
+	void bothMarkerFailuresAndLogoutFailurePreserveOriginalIssuanceError() {
+		var primary = new IllegalStateException("v1");
+		doThrow(primary).when(store).create(anyString(), anyLong(), any(), any(), any(), anyLong(), anyLong(), any());
+		doThrow(new IllegalStateException("s1")).doThrow(new IllegalStateException("s1"))
+			.doCallRealMethod().when(store).markRetired("tok-a");
+		doThrow(new IllegalStateException("s1")).doNothing().when(access).logout("tok-a");
+		assertThatThrownBy(this::issue).isSameAs(primary);
+		assertThat(store.lookup("tok-a")).isNotNull();
+		service.retryPendingRetirements();
+		verify(store, times(3)).markRetired("tok-a");
+		assertThat(store.retired("tok-a")).isTrue();
+		assertThat(store.lookup("tok-a")).isNull();
+	}
+
+	@Test
+	void rotationCleanupPreservesLoginFailureWhenRedisIsUnavailable() {
+		var first = issue();
+		var primary = new IllegalStateException("v1");
+		doThrow(primary).when(access).login(any(), any(), any(), any(), anyLong(), any());
+		doThrow(new IllegalStateException("s1")).when(store).markRetired(anyString());
+		doThrow(new IllegalStateException("s1")).when(access).logout(anyString());
+		doThrow(new IllegalStateException("s1")).when(store).release(anyString(), anyString());
+		assertThatThrownBy(() -> service.rotate(first, request)).isSameAs(primary);
+		verify(store, times(2)).markRetired(anyString());
+		assertThat(store.current(family(first), first)).isTrue();
+	}
+
+	@Test
+	void bootEntryEnablesBothFiveSecondRetries() throws Exception {
+		assertThat(MugsunApplication.class.isAnnotationPresent(EnableScheduling.class)).isTrue();
+		assertThat(AuthTokenListener.class.getMethod("retryPendingEpochs").getAnnotation(Scheduled.class).fixedDelay())
+			.isEqualTo(5000);
+		assertThat(AuthTokenSessionService.class.getMethod("retryPendingRetirements").getAnnotation(Scheduled.class).fixedDelay())
+			.isEqualTo(5000);
+	}
+
+	@Test
+	void epochCacheHasBoundedLifetimeAndBothRedisFailuresFallBackToDatabase() {
+		String key = "mugsun:auth:epoch:{7}";
+		assertThat(service.currentEpoch(7L)).isOne();
+		assertThat(db.redis.getExpire(key)).isBetween(1L, 30L);
+		db.redis.expire(key, java.time.Duration.ofDays(30));
+		assertThat(service.currentEpoch(7L)).isOne();
+		assertThat(db.redis.getExpire(key)).isBetween(1L, 30L);
+		when(accounts.findById(7L)).thenReturn(account(7L, 1, 2));
+		doThrow(new IllegalStateException("v1")).doReturn(null).when(store).cachedEpoch(7L);
+		doThrow(new IllegalStateException("v1")).when(store).publish(7L, 2L);
+		assertThat(service.currentEpoch(7L)).isEqualTo(2);
+		assertThat(service.currentEpoch(7L)).isEqualTo(2);
+	}
+
+	@Test
+	void epochRetryReachesRemoteReplicaAndPreservesNewSocket() throws Exception {
+		try (var sql = new JdbcTransactionFixture(); var stp = mockStatic(StpUtil.class)) {
+			useDatabaseEpoch(sql);
+			var first = issue();
+			var remoteStore = spy(new RefreshFamilyStore(db.redis));
+			var remote = new AuthTokenSessionService(remoteStore, accounts, tenants, access);
+			var json = TestJson.prodJsonMapper();
+			var manager = new WsSessionManager(json, remote);
+			var stale = socket("s1", 1L);
+			manager.add(stale);
+			var subscriber = new WsRedisMessageListener(json, manager);
+			var transport = mock(StringRedisTemplate.class);
+			when(transport.convertAndSend(eq(WsConstants.REDIS_CHANNEL), anyString()))
+				.thenThrow(new IllegalStateException("s1")).thenAnswer(inv -> {
+					String body = inv.getArgument(1);
+					subscriber.onMessage(new DefaultMessage(new byte[0], body.getBytes(StandardCharsets.UTF_8)), null);
+					return 1L;
+				});
+			var sender = spy(new RedisWsMessageSender(transport, json));
+			var listener = new AuthTokenListener(service, sender);
+			doThrow(new IllegalStateException("s1")).doCallRealMethod().when(store).publish(7L, 2L);
+			sql.jdbc.update("update sys_user set session_epoch=2 where id=7");
+			listener.onEpochAdvanced(new SessionEpochAdvanced(7L, 2L, false));
+			assertThat(store.cachedEpoch(7L)).isOne();
+			verify(stale, never()).close(any());
+			// 远端在 Redis 不可用时回源数据库，允许新版本接入。
+			doThrow(new IllegalStateException("s1")).doCallRealMethod().when(remoteStore).cachedEpoch(7L);
+			var fresh = socket("s2", 2L);
+			manager.add(fresh);
+			listener.retryPendingEpochs();
+			listener.retryPendingEpochs();
+			verify(sender, times(2)).closeBeforeEpoch(eq(7L), eq(2L), anyString());
+			assertThat(remote.currentEpoch(7L)).isEqualTo(2);
+			assertThat(store.current(family(first), first)).isFalse();
+			verify(stale).close(CloseStatus.NORMAL);
+			manager.pong("s2");
+			verify(fresh).sendMessage(any());
+			verify(fresh, never()).close(any());
+			stp.verify(() -> StpUtil.kickout(7L));
+		}
+	}
+
+	@Test
+	void remotePongReloadsCommittedEpochAfterCacheExpiresWithoutBroadcast() throws Exception {
+		try (var sql = new JdbcTransactionFixture(); var stp = mockStatic(StpUtil.class)) {
+			useDatabaseEpoch(sql);
+			var remote = new AuthTokenSessionService(new RefreshFamilyStore(db.redis), accounts, tenants, access);
+			var manager = new WsSessionManager(TestJson.prodJsonMapper(), remote);
+			var stale = socket("s1", 1L);
+			manager.add(stale);
+			var sender = mock(WsMessageSender.EpochAware.class);
+			doThrow(new IllegalStateException("s1")).when(sender).closeBeforeEpoch(eq(7L), eq(2L), anyString());
+			doThrow(new IllegalStateException("s1")).when(store).publish(7L, 2L);
+			sql.jdbc.update("update sys_user set session_epoch=2 where id=7");
+			new AuthTokenListener(service, sender).onEpochAdvanced(new SessionEpochAdvanced(7L, 2L, false));
+			String key = "mugsun:auth:epoch:{7}";
+			assertThat(db.redis.getExpire(key)).isBetween(1L, 30L);
+			manager.pong("s1");
+			verify(stale, never()).close(any());
+			// 加速真实 Redis 的过期，无广播、无源端定时重试。
+			db.redis.expire(key, Duration.ZERO);
+			manager.pong("s1");
+			verify(stale).close(CloseStatus.NORMAL);
+			assertThat(store.cachedEpoch(7L)).isEqualTo(2);
+		}
+	}
+
+	private void useDatabaseEpoch(JdbcTransactionFixture sql) {
+		sql.jdbc.execute("create table sys_user(id bigint primary key, session_epoch bigint not null)");
+		sql.jdbc.update("insert into sys_user values (7,1)");
+		when(accounts.findById(7L)).thenAnswer(inv -> account(7L, 1,
+			sql.jdbc.queryForObject("select session_epoch from sys_user where id=7", Long.class)));
+	}
+
+	private WebSocketSession socket(String id, long epoch) {
+		var socket = mock(WebSocketSession.class);
+		when(socket.getId()).thenReturn(id);
+		when(socket.isOpen()).thenReturn(true);
+		when(socket.getAttributes()).thenReturn(Map.of(WsConstants.ATTR_USER_ID, 7L, WsConstants.ATTR_SESSION_EPOCH, epoch));
+		return socket;
+	}
+
+	@Test
+	void retriesHighestFailedEpochThenRetriesFailedCloseWithoutGlobalKickout() {
+		var first = issue();
+		var ws = mock(WsMessageSender.class);
+		var listener = new AuthTokenListener(service, ws);
+		doThrow(new IllegalStateException("v1")).doThrow(new IllegalStateException("v1"))
+			.doCallRealMethod().when(store).publish(eq(7L), anyLong());
+		try (var stp = mockStatic(StpUtil.class)) {
+			listener.onEpochAdvanced(new SessionEpochAdvanced(7L, 3, false));
+			listener.onEpochAdvanced(new SessionEpochAdvanced(7L, 2, false));
+			assertThat(store.current(family(first), first)).isTrue();
+			doThrow(new IllegalStateException("v1")).doNothing().when(ws).closeUser(eq(7L), isNull(), anyString());
+			listener.retryPendingEpochs();
+			assertThat(store.current(family(first), first)).isFalse();
+			assertThat(service.currentEpoch(7L)).isEqualTo(3);
+			listener.retryPendingEpochs();
+			listener.retryPendingEpochs();
+			verify(ws, times(4)).closeUser(eq(7L), isNull(), anyString());
+			stp.verify(() -> StpUtil.kickout(7L), times(2));
+		}
+	}
+
+	@Test
+	void rotationListenerCannotRevokeItsReplacementButExplicitLogoutCan() {
+		String refresh = issue();
+		doAnswer(i -> {
+			service.revokeByAccessToken("tok-a");
+			return null;
+		}).when(access).logout("tok-a");
+		var pair = service.rotate(refresh, request);
+		assertThat(store.current(family(refresh), pair.refreshToken())).isTrue();
+		service.revokeByRefresh(refresh);
+		expired(pair.refreshToken());
+		expired(refresh);
+		verify(access).logout(pair.token());
+	}
+
+	@Test
+	void accessLogoutDoesNotLogoutAgain() {
+		String refresh = issue();
+		service.revokeByAccessToken("tok-a");
+		expired(refresh);
+		verify(access, never()).logout("tok-a");
+	}
+
+	@Test
+	void expiredGraceOrInactiveAccessRetiresCurrentPair() {
+		String first = issue();
+		var pair = service.rotate(first, request);
+		db.redis.delete(RefreshFamilyStore.keys(family(first), first).get(3));
+		expired(first);
+		expired(pair.refreshToken());
+		verify(access).logout(pair.token());
+		String second = issue();
+		var next = service.rotate(second, request);
+		when(access.remaining(next.token(), 7L)).thenReturn(0L);
+		expired(second);
+		expired(next.refreshToken());
 	}
 }

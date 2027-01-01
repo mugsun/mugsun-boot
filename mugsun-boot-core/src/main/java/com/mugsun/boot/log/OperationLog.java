@@ -16,4 +16,6 @@ public @interface OperationLog {
 
 	/** 操作描述 */
 	String value() default "";
+
+	String[] ignoreParams() default {};
 }

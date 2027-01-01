@@ -73,19 +73,8 @@ public class TrackReplayStorage {
 		return firstBlockKey.substring(0, firstBlockKey.lastIndexOf('/') + 1) + blockFilename(seq);
 	}
 
-	/** FileStorage 接口没有统一的根路径方法。优先使用本地配置，其他适配器读取公开的 basePath 属性。 */
 	private String basePath(String platform) {
-		for (var config : properties.getLocalPlus()) {
-			if (platform.equals(config.getPlatform())) {
-				return java.util.Objects.toString(config.getBasePath(), "");
-			}
-		}
-		var adapter = org.springframework.beans.PropertyAccessorFactory.forBeanPropertyAccess(
-			fileStorageService.getFileStorage(platform));
-		if (!adapter.isReadableProperty("basePath")) {
-			throw new IllegalStateException("存储平台未提供可预留的回放根路径");
-		}
-		return java.util.Objects.toString(adapter.getPropertyValue("basePath"), "");
+		return TrackStoragePaths.basePath(fileStorageService, properties, platform);
 	}
 
 	/** 先确定带不可变随机后缀的完整对象坐标，预留提交后才在事务外上传。 */

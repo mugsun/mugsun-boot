@@ -27,11 +27,15 @@ public final class DataScopeTables {
 
 	/** 登记受控表（业务模块启动期调用；重复登记覆盖，幂等） */
 	public static void register(String tableName, String deptColumn, String userColumn) {
+		validate(tableName, deptColumn, userColumn);
+		TABLES.put(tableName.toLowerCase(), new Columns(deptColumn, userColumn));
+	}
+
+	static void validate(String tableName, String deptColumn, String userColumn) {
 		if (tableName == null || tableName.isBlank() || deptColumn == null || deptColumn.isBlank()
 			|| userColumn == null || userColumn.isBlank()) {
 			throw new IllegalArgumentException("受控表登记参数不完整：" + tableName);
 		}
-		TABLES.put(tableName.toLowerCase(), new Columns(deptColumn, userColumn));
 	}
 
 	/** 注销受控表（测试/热更场景） */
@@ -43,11 +47,20 @@ public final class DataScopeTables {
 
 	/** 已注册表名集（审计/排障用，快照拷贝） */
 	public static java.util.Set<String> registered() {
-		return java.util.Set.copyOf(TABLES.keySet());
+		var tables = new java.util.HashSet<>(TABLES.keySet());
+		tables.addAll(DataScopeRuleIndex.tables());
+		return java.util.Set.copyOf(tables);
 	}
 
 	/** 取受控表列；{@code null} 表示该表不受控（不注入） */
 	public static Columns of(String tableName) {
+		return columns(tableName, DataScopeRuleIndex.find(tableName));
+	}
+
+	static Columns columns(String tableName, DataScopeRuleIndex.Hit hit) {
+		if (hit != null) {
+			return new Columns(hit.deptColumn(), hit.userColumn());
+		}
 		return tableName == null ? null : TABLES.get(tableName.toLowerCase());
 	}
 }

@@ -15,6 +15,8 @@ public class WsBroadcastMessage {
 	private String tenantId;
 	/** 目标令牌（close 按单端时） */
 	private String tokenValue;
+	/** 有值时仅关闭旧版本会话，兼容没有此字段的普通下线消息。 */
+	private Long beforeEpoch;
 	/** 关闭原因（targetType=close） */
 	private String reason;
 	/** 推送帧（targetType=close 时为空） */
@@ -50,6 +52,14 @@ public class WsBroadcastMessage {
 		msg.setTokenValue(tokenValue);
 		msg.setReason(reason);
 		return msg;
+	}
+
+	public Long getBeforeEpoch() {
+		return beforeEpoch;
+	}
+
+	public void setBeforeEpoch(Long beforeEpoch) {
+		this.beforeEpoch = beforeEpoch;
 	}
 
 	public String getTargetType() {

@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 
 @Table("ai_bill")
 public class AiBill extends BaseEntity {
+	private String requestId;
 
 	private String tenantId;
 	private Long messageId;
@@ -126,5 +127,13 @@ public class AiBill extends BaseEntity {
 
 	public void setCallTime(LocalDateTime callTime) {
 		this.callTime = callTime;
+	}
+
+	public String getRequestId() {
+		return requestId;
+	}
+
+	public void setRequestId(String requestId) {
+		this.requestId = requestId;
 	}
 }

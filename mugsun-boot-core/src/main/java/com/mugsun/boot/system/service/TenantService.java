@@ -275,13 +275,13 @@ public class TenantService {
 		tenantMapper.deleteBatchByIds(idList);
 		List<String> codes = new ArrayList<>();
 		for (SysTenant tenant : tenants) {
-			tenantValidator.evict(tenant.getTenantCode());
 			purgeTenantData(tenant.getTenantCode());
 			if (tenant.getTenantCode() != null && !"000000".equals(tenant.getTenantCode())) {
 				codes.add(tenant.getTenantCode());
 			}
 		}
-		unregisterDatasourcesAfterCommit(tenants);
+		AfterCommit.execute(() -> codes.forEach(tenantValidator::evict));
+		datasourceService.unregisterAfterCommit(codes);
 		revokeOauthTokensAfterCommit(codes);
 		return tenants.size();
 	}
@@ -373,20 +373,8 @@ public class TenantService {
 			credentialPurgers.orderedStream().forEach(p -> p.purgeByTenantCode(code));
 		}
 		if (permissionCache != null) {
-			permissionCache.evictTenant(code);
 			com.mugsun.boot.common.tx.AfterCommit.execute(() -> permissionCache.evictTenant(code));
 		}
-	}
-
-	/** 已注册的租户独立数据源在事务提交后注销（回滚时保持原样），与「删除数据源」接口的效果一致 */
-	private void unregisterDatasourcesAfterCommit(List<SysTenant> tenants) {
-		List<String> codes = new ArrayList<>();
-		for (SysTenant tenant : tenants) {
-			if (tenant.getTenantCode() != null && !"000000".equals(tenant.getTenantCode())) {
-				codes.add(tenant.getTenantCode());
-			}
-		}
-		datasourceService.unregisterAfterCommit(codes);
 	}
 
 	/** 事务提交后撤销该租户 Redis 中的 OAuth access/refresh 令牌（回滚时保留） */

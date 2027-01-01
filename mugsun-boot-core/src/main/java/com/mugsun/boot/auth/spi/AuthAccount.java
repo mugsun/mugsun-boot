@@ -12,6 +12,11 @@ public record AuthAccount(
 	String email,
 	Integer status,
 	String tenantId,
-	Integer mustChangePassword
+	Integer mustChangePassword,
+	long sessionEpoch
 ) {
+	public AuthAccount(Long id, String username, String nickname, String password, String phone, String email,
+					   Integer status, String tenantId, Integer mustChangePassword) {
+		this(id, username, nickname, password, phone, email, status, tenantId, mustChangePassword, 1L);
+	}
 }

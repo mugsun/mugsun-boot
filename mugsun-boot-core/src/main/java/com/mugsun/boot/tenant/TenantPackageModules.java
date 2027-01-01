@@ -207,6 +207,14 @@ public final class TenantPackageModules {
 	}
 
 	/**
+	 * 是否命中显式归类的系统模块。助手后缀只影响套餐授权，不能单独使未知模块通过审计。
+	 */
+	public static boolean isClassified(String path) {
+		return isPlatformOnly(path) || isPlatformWrite(path) || isPlatformTenantWrite(path)
+			|| GATED.keySet().stream().anyMatch(prefix -> matchesPrefix(path, prefix));
+	}
+
+	/**
 	 * 该路径受套餐管控所需的授权路由 name 集合：
 	 * {@code null} 表示不受管控（豁免的助手/个人/共享路径，或未注册的公共模块）→ 放行。
 	 */

@@ -1,5 +1,7 @@
 package com.mugsun.boot.system.controller;
 
+import com.mugsun.boot.auth.spi.AuthAccountPort;
+
 import com.mugsun.boot.common.crypto.BlindIndexService;
 import com.mugsun.boot.common.web.PageBounds;
 
@@ -7,6 +9,7 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.FieldMaskConstants;
+import com.mugsun.boot.common.mask.FieldMaskConfig;
 import com.mugsun.boot.common.repeat.RepeatSubmit;
 import com.mugsun.boot.common.constant.UserConstants;
 import com.mugsun.boot.datascope.DataScope;
@@ -45,6 +48,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import com.mugsun.boot.tenant.TenantContext;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -81,6 +85,12 @@ public class SysUserController {
 	private BlindIndexService blindIndexService;
 	private com.mugsun.boot.system.service.LocalPermissionLookupPort permissionCache;
 	private EffectivePermissionService effectivePermissionService;
+	private AuthAccountPort authAccountPort;
+
+	@org.springframework.beans.factory.annotation.Autowired
+	void setAuthAccountPort(AuthAccountPort authAccountPort) {
+		this.authAccountPort = authAccountPort;
+	}
 
 	@org.springframework.beans.factory.annotation.Autowired
 	void setEffectivePermissionService(EffectivePermissionService effectivePermissionService) {
@@ -497,6 +507,10 @@ public class SysUserController {
 		}
 		// 回写防护（编辑场景）：脱敏串（含 *）或密文形态值一律视为「未修改」置 null 交 Flex 忽略，
 		// 杜绝脱敏值污染入库与密文二次加密（读管线任何回显形态都不会毁数据）
+		if (user.getEmail() != null && (user.getEmail().contains("*")
+			|| !StpUtil.hasPermission(FieldMaskConstants.PERM_USER_EMAIL_PLAIN))) {
+			user.setEmail(null);
+		}
 		if (user.getPhone() != null && user.getPhone().contains("*")) {
 			user.setPhone(null);
 		}
@@ -515,8 +529,7 @@ public class SysUserController {
 			roleAssignGuard.assertAssignable(null, user.getRoleIds());
 			oneTimePassword = userManageService.create(user, scope);
 		} else {
-			// 审计前镜像恒脱敏读：与操作者角色无关，敏感字段永不落明文入审计
-			SysUser before = com.mugsun.boot.common.mask.FieldMaskContext.maskedRead(() -> userMapper.selectOneById(user.getId()));
+			SysUser before = userMapper.selectOneById(user.getId());
 			if (before == null) {
 				throw new com.mugsun.core.tool.exception.ServiceException("用户不存在，或属于其他租户，请刷新列表后重试");
 			}
@@ -571,7 +584,7 @@ public class SysUserController {
 	/**
 	 * 导出用户（与 page 同查询条件，受 @DataScope 行级范围约束）。
 	 * 独立导出码 sys:user:export：只有列表读权（sys:user:list）不能整表导出。
-	 * 手机号导出形态由字段级权限裁决（@ColumnMask 读管线自动生效）：无查看权→空、无明文权→脱敏、有明文权→明文。
+	 * 导出行按请求权限显式处理手机号，再中和公式。身份证不在导出列中。
 	 */
 	@OperationLog("导出用户")
 	@GetMapping("/export")
@@ -588,6 +601,8 @@ public class SysUserController {
 			throw new com.mugsun.core.tool.exception.ServiceException(
 				I18n.get("单次导出最多支持 {0} 条记录，当前匹配 {1} 条，请先缩小筛选条件后再导出", MAX_EXPORT_ROWS, total));
 		}
+		UnaryOperator<String> phoneMask = FieldMaskConfig.USER_PHONE.snapshot();
+		UnaryOperator<String> emailMask = FieldMaskConfig.USER_EMAIL.snapshot();
 		Iterable<SysUserExportExcel> stream = () -> new java.util.Iterator<>() {
 			private Long lastId = null;
 			private long emitted = 0;
@@ -625,7 +640,7 @@ public class SysUserController {
 				}
 				emitted += records.size();
 				enrichOrg(records);
-				List<SysUserExportExcel> mapped = records.stream().map(SysUserController::toExportRow).toList();
+				List<SysUserExportExcel> mapped = records.stream().map(user -> toExportRow(user, phoneMask, emailMask)).toList();
 				if (records.size() < EXPORT_BATCH_SIZE) {
 					exhausted = true;
 				}
@@ -653,14 +668,15 @@ public class SysUserController {
 		}
 	}
 
-	private static SysUserExportExcel toExportRow(SysUser user) {
+	private static SysUserExportExcel toExportRow(SysUser user, UnaryOperator<String> phoneMask,
+											 UnaryOperator<String> emailMask) {
 		SysUserExportExcel row = new SysUserExportExcel();
 		row.setUsername(neutralizeFormula(user.getUsername()));
 		row.setNickname(neutralizeFormula(user.getNickname()));
 		row.setDeptName(neutralizeFormula(user.getDeptName()));
 		row.setRoleNames(neutralizeFormula(user.getRoleNames()));
-		row.setEmail(neutralizeFormula(user.getEmail()));
-		row.setPhone(neutralizeFormula(user.getPhone()));
+		row.setEmail(neutralizeFormula(emailMask.apply(user.getEmail())));
+		row.setPhone(neutralizeFormula(phoneMask.apply(user.getPhone())));
 		row.setStatus(user.getStatus());
 		row.setCreateTime(user.getCreateTime());
 		return row;
@@ -765,6 +781,9 @@ public class SysUserController {
 			throw new com.mugsun.core.tool.exception.ServiceException("昵称请控制在 64 个字以内");
 		}
 		String email = trimToNull(row.getEmail());
+		if (email != null && (email.contains("*") || !StpUtil.hasPermission(FieldMaskConstants.PERM_USER_EMAIL_PLAIN))) {
+			email = null;
+		}
 		if (email != null && (email.length() > 128 || !email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))) {
 			throw new com.mugsun.core.tool.exception.ServiceException("邮箱格式不正确。请填写类似 name@example.com 的地址，不需要可以留空");
 		}
@@ -887,7 +906,7 @@ public class SysUserController {
 			user.setMustChangePassword(1);
 			userMapper.update(user);
 			securityPolicyService.logPassword(id, encoded);
-			StpUtil.kickout(id);
+			authAccountPort.invalidateSessions(id);
 			java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
 			row.put("id", id);
 			row.put("username", existing.getUsername());
@@ -944,7 +963,7 @@ public class SysUserController {
 			body.get("reason") == null ? null : String.valueOf(body.get("reason")),
 			minutes,
 			String.valueOf(StpUtil.getLoginId()));
-		StpUtil.kickout(id);
+		authAccountPort.invalidateSessions(id);
 		String reason = body.get("reason") == null ? "" : String.valueOf(body.get("reason")).trim();
 		usualLogService.record("warn", user.getUsername(), "锁定账号：" + reason, user.getTenantId());
 		return R.success("账号已锁定");
@@ -1014,6 +1033,7 @@ public class SysUserController {
 	@SaCheckPermission("sys:user:edit")
 	@RepeatSubmit
 	@OperationLog("变更用户状态")
+	@Transactional(rollbackFor = Exception.class)
 	public R<Void> status(@RequestBody StatusParam param) {
 		if (param == null || param.id() == null) {
 			throw new com.mugsun.core.tool.exception.ServiceException("请选择要改状态的用户");
@@ -1027,7 +1047,7 @@ public class SysUserController {
 		user.setStatus(param.status());
 		userMapper.update(user);
 		if (param.status() == 0) {
-			StpUtil.kickout(param.id());
+			authAccountPort.invalidateSessions(param.id());
 			return R.success("已停用。这名用户会被踢下线，启用前不能登录");
 		}
 		return R.success("已启用。这名用户可以重新登录");
@@ -1072,7 +1092,6 @@ public class SysUserController {
 			}
 		}
 		if (permissionCache != null) {
-			permissionCache.evictUser(param.userId());
 			com.mugsun.boot.common.tx.AfterCommit.execute(() -> permissionCache.evictUser(param.userId()));
 		}
 		return R.success("授权成功");

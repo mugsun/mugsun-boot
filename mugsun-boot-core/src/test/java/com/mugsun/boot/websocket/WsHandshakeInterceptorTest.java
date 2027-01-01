@@ -68,7 +68,7 @@ class WsHandshakeInterceptorTest {
 	}
 
 	private WsTicketService.TicketMeta validMeta() {
-		return new WsTicketService.TicketMeta(42L, "000000", "web", "access-xyz");
+		return new WsTicketService.TicketMeta(42L, "000000", "web", "access-xyz", 1L);
 	}
 
 	@Test
@@ -80,6 +80,7 @@ class WsHandshakeInterceptorTest {
 		boolean ok = interceptor.beforeHandshake(requestWithQuery("ticket=good-ticket"), response, handler, attrs);
 
 		assertThat(ok).isTrue();
+		assertThat(attrs.get(WsConstants.ATTR_SESSION_EPOCH)).isEqualTo(1L);
 		assertThat(attrs.get(WsConstants.ATTR_USER_ID)).isEqualTo(42L);
 		assertThat(attrs.get(WsConstants.ATTR_TENANT_ID)).isEqualTo("000000");
 		// 属性放真实 access（按端踢线/登出断连仍按 token 匹配），不再是 URL 里的长效令牌

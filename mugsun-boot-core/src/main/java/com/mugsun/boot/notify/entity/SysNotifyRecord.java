@@ -39,6 +39,24 @@ public class SysNotifyRecord implements Serializable {
 	private String contentSummary;
 	/** 状态：INIT/IGNORE/SUCCESS/FAILURE/DEAD */
 	private String status;
+	private String leaseOwner;
+	private LocalDateTime leaseUntil;
+
+	public String getLeaseOwner() {
+		return leaseOwner;
+	}
+
+	public void setLeaseOwner(String leaseOwner) {
+		this.leaseOwner = leaseOwner;
+	}
+
+	public LocalDateTime getLeaseUntil() {
+		return leaseUntil;
+	}
+
+	public void setLeaseUntil(LocalDateTime leaseUntil) {
+		this.leaseUntil = leaseUntil;
+	}
 	/** 失败/忽略原因 */
 	private String errorMsg;
 	/** 单次投递耗时（毫秒） */

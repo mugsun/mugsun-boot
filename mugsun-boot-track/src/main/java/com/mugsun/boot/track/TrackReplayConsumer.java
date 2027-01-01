@@ -9,11 +9,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.concurrent.DelayQueue;
+import java.util.concurrent.Delayed;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -23,8 +22,7 @@ import java.util.concurrent.TimeUnit;
  * 落库全程 {@link TenantContext#ignore} + {@link TrackDS}（在 {@link TrackReplayStore} 类级）包裹。
  * <p><b>逐块处理不攒批</b>：回放量级远低于事件流（场景 B 约 0.1 块/秒），单线程保会话内块按到达序落储，
  * 首块建行语义（start_time/存储坐标取首块）因此确定。
- * <p><b>失败重试</b>：指数退避后重入队，耗尽只丢弃内存任务。预留继续保留，重送仅允许同摘要恢复；
- * 清理任务会回收超时未发布的预留。已发布分片不再上传或累加。
+ * <p>即到任务和退避任务共用容量与消费线程。终止时按对象键取消未发布预留并归还配额。
  * <p><b>背压</b>：队列满 offer 失败 = 丢新（摄入侧已删幂等键并回 503，SDK 会重发整块）。
  */
 @Component
@@ -33,8 +31,19 @@ public class TrackReplayConsumer {
 
 	private static final Logger log = LoggerFactory.getLogger(TrackReplayConsumer.class);
 
-	private final LinkedBlockingQueue<TrackReplayBlock> queue =
-		new LinkedBlockingQueue<>(TrackConstants.REPLAY_QUEUE_CAPACITY);
+	private record Pending(TrackReplayBlock block, long deadline) implements Delayed {
+		@Override
+		public long getDelay(TimeUnit unit) {
+			return unit.convert(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+		}
+
+		@Override
+		public int compareTo(Delayed other) {
+			return Long.compare(deadline, ((Pending) other).deadline);
+		}
+	}
+
+	private final DelayQueue<Pending> queue = new DelayQueue<>();
 	/** 独立虚拟线程执行器：不挂 TenantTaskDecorator（见类 javadoc 执行器纪律） */
 	private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 	private volatile boolean running = true;
@@ -57,77 +66,84 @@ public class TrackReplayConsumer {
 		}
 	}
 
-	/** 摄入侧入队（满即 false=丢新，由调用方删幂等键 + 回 503 + 计数） */
 	public boolean offer(TrackReplayBlock block) {
-		return queue.offer(block);
+		return schedule(block, 0);
 	}
 
-	/** 消费循环：poll（500ms 空转 tick）→ 逐块落储；中断即退出 */
+	/** 所有生产者共用这一个入口，检查容量与入队不可分割。 */
+	private synchronized boolean schedule(TrackReplayBlock block, long delayMs) {
+		return running && queue.size() < TrackConstants.REPLAY_QUEUE_CAPACITY
+			&& queue.offer(new Pending(block, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMs)));
+	}
+
 	private void consumeLoop() {
 		while (running) {
-			TrackReplayBlock block = null;
 			try {
-				block = queue.poll(TrackConstants.CONSUME_BATCH_WINDOW_MS, TimeUnit.MILLISECONDS);
-				if (block == null) {
-					continue;
+				Pending task = queue.poll(TrackConstants.CONSUME_BATCH_WINDOW_MS, TimeUnit.MILLISECONDS);
+				if (task != null) {
+					flush(task.block());
 				}
-				flush(block);
-			} catch (InterruptedException e) {
+			} catch (InterruptedException ex) {
 				Thread.currentThread().interrupt();
 				return;
-			} catch (Exception e) {
-				// flush 已自处理重试；此处为兜底防御（如 NPE），块重回队列尾
-				log.error("回放块消费异常，块重回队列：{}", e.getMessage(), e);
-				if (block != null) {
-					requeue(block);
+			} catch (RuntimeException ex) {
+				log.error("回放任务收尾异常", ex);
+			}
+		}
+	}
+
+	void flush(TrackReplayBlock block) {
+		boolean published;
+		try {
+			published = TenantContext.ignore(() -> store.persistBlock(block, storage,
+				store.snapshotOfSession(block.getSessionId(), block.getAppKey())));
+		} catch (RuntimeException ex) {
+			int attempts = block.getAttempts() + 1;
+			block.setAttempts(attempts);
+			if (attempts > TrackConstants.CONSUME_MAX_RETRY) {
+				discard(block, "replay_retry_exhausted");
+				return;
+			}
+			long backoff = Math.min(TrackConstants.CONSUME_RETRY_BACKOFF_BASE_MS << (attempts - 1),
+				TrackConstants.CONSUME_RETRY_BACKOFF_MAX_MS);
+			if (!schedule(block, backoff)) {
+				discard(block, running ? "replay_queue_full" : "replay_persist_failed");
+			}
+			return;
+		}
+		if (!published && block.pendingStorageKey != null) {
+			// 先前尝试曾预留，重试遇到冻结或接管时仅回收自己仍持有的预留。
+			discard(block, "replay_persist_failed");
+		} else {
+			block.finish(published);
+		}
+	}
+
+	private void discard(TrackReplayBlock block, String reason) {
+		boolean interrupted = Thread.interrupted();
+		try {
+			if (block.pendingStorageKey != null) {
+				TenantContext.ignore(() -> store.abandon(block, storage));
+			}
+		} catch (RuntimeException ex) {
+			log.warn("回放预留清理失败，交给定期回收任务");
+		} finally {
+			try {
+				block.finish(false);
+				metrics.dropped(reason, 1);
+			} finally {
+				if (interrupted) {
+					Thread.currentThread().interrupt();
 				}
 			}
 		}
 	}
 
-	/** 先提交持久预留。相同坐标的重送由存储层裁定，Redis 不参与最终去重。 */
-	private void flush(TrackReplayBlock block) {
-		try {
-			TenantContext.ignore(() -> store.persistBlock(block, storage,
-				store.snapshotOfSession(block.getSessionId(), block.getAppKey())));
-		} catch (Exception e) {
-			log.warn("回放块落储失败（块重回队列尾重试）session={} seq={}：{}", block.getSessionId(), block.getSeq(), e.getMessage());
-			requeue(block);
-		}
-	}
-
-	/** 块重回队列尾：attempts+1，指数退避后经独立虚拟线程 re-offer；超上限丢弃 + 计数（at-most-once 语义） */
-	private void requeue(TrackReplayBlock block) {
-		int attempts = block.getAttempts() + 1;
-		block.setAttempts(attempts);
-		if (attempts > TrackConstants.CONSUME_MAX_RETRY) {
-			metrics.dropped("replay_retry_exhausted", 1);
-			return;
-		}
-		long backoff = Math.min(TrackConstants.CONSUME_RETRY_BACKOFF_BASE_MS << (attempts - 1),
-			TrackConstants.CONSUME_RETRY_BACKOFF_MAX_MS);
-		try {
-			executor.submit(() -> {
-				try {
-					Thread.sleep(backoff);
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					return;
-				}
-				if (!queue.offer(block)) {
-					metrics.dropped("replay_queue_full", 1);
-				}
-			});
-		} catch (java.util.concurrent.RejectedExecutionException e) {
-			// 停机窗口：执行器已关，按 at-most-once 语义丢弃 + 计数
-			metrics.dropped("replay_persist_failed", 1);
-		}
-	}
-
-	/** 停机：退出循环 → 等 in-flight → 残余队列尽力逐块 flush 一次（at-most-once 语义内的最后努力） */
 	@PreDestroy
 	void stop() {
-		running = false;
+		synchronized (this) {
+			running = false;
+		}
 		executor.shutdown();
 		try {
 			if (!executor.awaitTermination(3, TimeUnit.SECONDS)) {
@@ -136,15 +152,12 @@ public class TrackReplayConsumer {
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			executor.shutdownNow();
-		}
-		List<TrackReplayBlock> rest = new ArrayList<>();
-		queue.drainTo(rest);
-		for (TrackReplayBlock block : rest) {
-			try {
-				flush(block);
-			} catch (Exception e) {
-				log.warn("停机残余回放块落储失败，按 at-most-once 语义丢弃 session={} seq={}：{}",
-					block.getSessionId(), block.getSeq(), e.getMessage());
+		} finally {
+			// drainTo 只取到期项。逐项争取所有权，避免与在途消费重复结算。
+			for (Pending task : queue.toArray(Pending[]::new)) {
+				if (queue.remove(task)) {
+					discard(task.block(), "replay_persist_failed");
+				}
 			}
 		}
 	}

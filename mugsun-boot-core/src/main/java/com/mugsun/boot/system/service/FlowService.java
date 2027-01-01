@@ -5,6 +5,7 @@ import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.common.constant.FlowConstants;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.core.datasource.ReadOnly;
+import com.mugsun.boot.common.tx.TransactionLocks;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.security.spi.PermissionLookupPort;
@@ -14,7 +15,6 @@ import com.mugsun.boot.system.spi.SystemAnalyticsPort;
 import com.mugsun.boot.system.spi.UserProfile;
 import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.core.i18n.message.I18n;
-import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
 import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.row.Db;
@@ -27,11 +27,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,8 +40,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 /**
  * 工作流办理服务：审批动作**一律走 warm-flow 引擎 API**（非裸 SQL），承载权限/状态守卫。
@@ -60,7 +58,7 @@ public class FlowService {
 	/** 审批流无分页列表查询硬上限，防止百万实例下无界拉取打爆 JVM 堆 */
 	static final int LIST_HARD_LIMIT = 500;
 	private static final int MAX_ACTION_TASKS = 100;
-	private static final int CREATOR_BATCH_SIZE = 1000;
+	private static final int IN_BATCH = 500;
 	private static final String ACTIVE_TASK = "(t.del_flag = '0' or t.del_flag is null)"
 		+ " and (i.del_flag = '0' or i.del_flag is null)";
 	private static final String ACTIVE_HANDLER = "u.associated = t.id and u.type in ('1','2','3')"
@@ -107,35 +105,30 @@ public class FlowService {
 
 	/** 按编号取出仍在列表里的流程，供删除前核对。 */
 	public List<Row> definitionsByIds(List<Long> ids) {
-		if (ids == null || ids.isEmpty()) {
-			return List.of();
-		}
-		String in = ids.stream().map(id -> "?").collect(Collectors.joining(","));
-		return Db.selectListBySql(
-			"select id as \"id\", flow_name as \"flowName\" from flow_definition "
-				+ "where (del_flag = '0' or del_flag is null) and id in (" + in + ")",
-			ids.toArray());
+		return definitionRows(ids, "select id as \"id\", flow_name as \"flowName\" from flow_definition "
+			+ "where (del_flag = '0' or del_flag is null) and id in (");
 	}
 
 	/** 这些流程里，已经有人发起过的名称。 */
 	public List<String> startedDefinitionNames(List<Long> ids) {
+		return definitionRows(ids, "select distinct d.flow_name as \"flowName\" from flow_instance i "
+			+ "join flow_definition d on d.id = i.definition_id "
+			+ "where (i.del_flag = '0' or i.del_flag is null) and i.definition_id in (")
+			.stream().map(row -> row.getString("flowName")).filter(name -> name != null && !name.isBlank())
+			.distinct().toList();
+	}
+
+	private List<Row> definitionRows(List<Long> ids, String sql) {
 		if (ids == null || ids.isEmpty()) {
 			return List.of();
 		}
-		String in = ids.stream().map(id -> "?").collect(Collectors.joining(","));
-		List<Row> rows = Db.selectListBySql(
-			"select distinct d.flow_name as \"flowName\" from flow_instance i "
-				+ "join flow_definition d on d.id = i.definition_id "
-				+ "where (i.del_flag = '0' or i.del_flag is null) and i.definition_id in (" + in + ")",
-			ids.toArray());
-		List<String> names = new ArrayList<>();
-		for (Row row : rows) {
-			String name = row.getString("flowName");
-			if (name != null && !name.isBlank()) {
-				names.add(name);
-			}
+		List<Long> unique = ids.stream().filter(Objects::nonNull).distinct().toList();
+		List<Row> result = new ArrayList<>();
+		for (int offset = 0; offset < unique.size(); offset += IN_BATCH) {
+			var batch = unique.subList(offset, Math.min(offset + IN_BATCH, unique.size()));
+			result.addAll(Db.selectListBySql(sql + placeholders(batch.size()) + ")", batch.toArray()));
 		}
-		return names;
+		return result;
 	}
 
 	/** 我的待办：按当前用户的角色码/用户标识匹配任务办理人（实例按发起人租户隔离，角色码跨租户同名不可穿透） */
@@ -149,67 +142,64 @@ public class FlowService {
 	 * 微服务版里审批流是单独的服务，别的服务替已经登录的用户来取待办时，带过来的只有用户编号和租户。
 	 */
 	public List<Row> todoOf(long userId) {
-		List<Row> result = new ArrayList<>();
-		todoQueries(userId).forEach(query -> {
-			result.addAll(Db.selectListBySql(
-				"select t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_code as \"nodeCode\", "
-					+ "t.node_name as \"nodeName\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
-					+ "d.flow_name as \"flowName\", t.create_time as \"createTime\" "
-					+ query.sql() + " order by t.id desc" + DbDialects.current().limit(LIST_HARD_LIMIT),
-				query.args().toArray()));
-			result.sort(Comparator.comparing((Row row) -> row.getLong("taskId")).reversed());
-			if (result.size() > LIST_HARD_LIMIT) {
-				result.subList(LIST_HARD_LIMIT, result.size()).clear();
-			}
-		});
-		return result;
+		TodoQuery query = todoQuery(userId);
+		return Db.selectListBySql(
+			"select t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_code as \"nodeCode\", "
+				+ "t.node_name as \"nodeName\", i.business_id as \"businessId\", i.flow_status as \"flowStatus\", "
+				+ "d.flow_name as \"flowName\", t.create_time as \"createTime\" "
+				+ query.sql() + " order by t.id desc" + DbDialects.current().limit(LIST_HARD_LIMIT),
+			query.args().toArray());
 	}
 
-	/** 每个任务只属于一个发起人，批次互斥。同一任务命中多个办理人时 EXISTS 只计一次。 */
+	/** 同一任务命中多个办理人时 EXISTS 只计一次。 */
 	public long todoCountOf(long userId) {
-		return todoQueries(userId).mapToLong(query ->
-			firstRow("select count(*) as \"n\" " + query.sql(), query.args().toArray()).getLong("n")).sum();
+		TodoQuery query = todoQuery(userId);
+		return firstRow("select count(*) as \"n\" " + query.sql(), query.args().toArray()).getLong("n");
 	}
 
 	private record TodoQuery(String sql, List<Object> args) {
 	}
 
-	private Stream<TodoQuery> todoQueries(long userId) {
-		List<String> flags = userFlags(userId);
-		// 显式使用大小写敏感比较，避免默认排序规则把旧流程的不同角色码归为同一人。
-		String handler = switch (DbDialects.current()) {
+	private TodoQuery todoQuery(long userId) {
+		TodoQuery handler = handlerPredicate(userId);
+		String sql = "from flow_task t join flow_instance i on i.id = t.instance_id "
+			+ "join flow_definition d on d.id = t.definition_id where " + ACTIVE_TASK
+			+ " and exists (select 1 from flow_user u where " + ACTIVE_HANDLER
+			+ " and " + handler.sql() + ")";
+		TenantClause tc = tenantClause(TenantContext.current());
+		List<Object> args = new ArrayList<>(handler.args());
+		args.addAll(tc.params());
+		return new TodoQuery(sql + (tc.sql().isEmpty() ? "" : " and " + tc.sql()), args);
+	}
+
+	/** 普通用户复用已加载的角色。超大角色集合按用户编号关联，避免拆批重复计数同一任务。 */
+	private TodoQuery handlerPredicate(long userId) {
+		String actor = switch (DbDialects.current()) {
 			case MYSQL -> "cast(u.processed_by as binary)";
 			case SQLSERVER -> "u.processed_by collate Latin1_General_100_BIN2";
 			default -> "u.processed_by";
 		};
-		String sql = "from flow_task t join flow_instance i on i.id = t.instance_id "
-			+ "join flow_definition d on d.id = t.definition_id where " + ACTIVE_TASK
-			+ " and exists (select 1 from flow_user u where " + ACTIVE_HANDLER
-			+ " and " + handler + " in (" + placeholders(flags.size()) + "))";
-		String tenant = TenantContext.current();
-		if (tenant == null || tenant.isBlank()) {
-			return Stream.of(new TodoQuery(sql, new ArrayList<>(flags)));
+		List<String> flags = userFlags(userId);
+		if (flags.size() <= IN_BATCH) {
+			return new TodoQuery(actor + " in (" + placeholders(flags.size()) + ")", new ArrayList<>(flags));
 		}
-		List<Long> creators = orgDirectory.findUserIdsByTenant(tenant).stream().distinct().toList();
-		return IntStream.range(0, Math.ceilDiv(creators.size(), CREATOR_BATCH_SIZE)).mapToObj(batch -> {
-			int start = batch * CREATOR_BATCH_SIZE;
-			List<Long> ids = creators.subList(start, Math.min(start + CREATOR_BATCH_SIZE, creators.size()));
-			List<Object> args = new ArrayList<>(flags);
-			ids.forEach(id -> args.add(id.toString()));
-			return new TodoQuery(sql + " and i.create_by in (" + placeholders(ids.size()) + ")", args);
-		});
+		return new TodoQuery("(" + actor + " = ? or exists (select 1 from "
+			+ com.mugsun.boot.config.BizTables.of("sys_user_role") + " ur join "
+			+ com.mugsun.boot.config.BizTables.of("sys_role") + " r on r.id = ur.role_id"
+			+ " where ur.user_id = ? and ur.is_deleted = 0 and r.is_deleted = 0 and "
+			+ actor + " = r.role_code))", List.of(Long.toString(userId), userId));
 	}
 
 	private static String placeholders(int count) {
+		if (count < 1 || count > IN_BATCH) {
+			throw new IllegalArgumentException("IN batch size");
+		}
 		return String.join(",", java.util.Collections.nCopies(count, "?"));
 	}
 
 	/** 我的抄送：应用层 flow_user type='C'（associated = 实例 id）；实例按发起人租户隔离 */
 	public List<Row> myCopy() {
 		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
-		if (tc.empty()) {
-			return List.of();
-		}
 		List<Object> args = new ArrayList<>();
 		args.add(StpUtil.getLoginIdAsString());
 		args.addAll(tc.params());
@@ -333,9 +323,6 @@ public class FlowService {
 	@ReadOnly
 	public List<Row> myDone() {
 		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
-		if (tc.empty()) {
-			return List.of();
-		}
 		List<Object> args = new ArrayList<>();
 		args.add(StpUtil.getLoginIdAsString());
 		args.addAll(tc.params());
@@ -371,9 +358,6 @@ public class FlowService {
 				+ "from flow_instance i join flow_definition d on d.id = i.definition_id "
 				+ "where (i.del_flag = '0' or i.del_flag is null) and i.flow_status = '1' ");
 		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
-		if (tc.empty()) {
-			return List.of();
-		}
 		List<Object> args = new ArrayList<>();
 		if (!tc.sql().isEmpty()) {
 			sql.append("and ").append(tc.sql()).append(' ');
@@ -392,7 +376,7 @@ public class FlowService {
 	}
 
 	/** 填写原因后终止正在办理的流程。已结束的不能再终止。 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void terminateRunning(Long instanceId, String reason) {
 		if (reason == null || reason.isBlank()) {
 			throw new ServiceException("请填写终止原因，方便发起人知道流程为什么被停下");
@@ -400,47 +384,52 @@ public class FlowService {
 		if (reason.trim().length() > 200) {
 			throw new ServiceException("终止原因请控制在 200 字以内");
 		}
-		requireRunning(instanceId);
-		try {
-			FlowEngine.taskService().terminationByInsId(instanceId,
-				FlowParams.build().handler(uid()).message(reason.trim()).ignore(true));
-		} catch (ServiceException e) {
-			throw e;
-		} catch (RuntimeException e) {
-			log.warn("终止流程失败 {}", e.getClass().getSimpleName());
-			throw new ServiceException("这个流程暂时不能终止。请刷新列表确认它还在办理中，再填写原因后重试");
-		}
+		instanceLocked(instanceId, () -> {
+			requireRunning(instanceId);
+			try {
+				FlowEngine.taskService().terminationByInsId(instanceId,
+					FlowParams.build().handler(uid()).message(reason.trim()).ignore(true));
+			} catch (ServiceException e) {
+				throw e;
+			} catch (RuntimeException e) {
+				log.warn("终止流程失败 {}", e.getClass().getSimpleName());
+				throw new ServiceException("这个流程暂时不能终止。请刷新列表确认它还在办理中，再填写原因后重试");
+			}
+			return null;
+		});
 	}
 
 	/** 挂起正在办理的流程，挂起后不能继续审批，直到恢复。 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void suspendRunning(Long instanceId) {
-		Instance ins = requireRunning(instanceId);
-		if (Integer.valueOf(0).equals(ins.getActivityStatus())) {
-			throw new ServiceException("这个流程已经挂起。可以先恢复，或填写原因后终止");
-		}
-		FlowEngine.insService().unActive(instanceId);
+		instanceLocked(instanceId, () -> {
+			Instance ins = requireRunning(instanceId);
+			if (Integer.valueOf(0).equals(ins.getActivityStatus())) {
+				throw new ServiceException("这个流程已经挂起。可以先恢复，或填写原因后终止");
+			}
+			FlowEngine.insService().unActive(instanceId);
+			return null;
+		});
 	}
 
 	/** 恢复已挂起的流程。 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void resumeRunning(Long instanceId) {
-		Instance ins = requireRunning(instanceId);
-		if (!Integer.valueOf(0).equals(ins.getActivityStatus())) {
-			throw new ServiceException("这个流程正在办理，不用恢复。需要停下来请先挂起，或填写原因后终止");
-		}
-		FlowEngine.insService().active(instanceId);
+		instanceLocked(instanceId, () -> {
+			Instance ins = requireRunning(instanceId);
+			if (!Integer.valueOf(0).equals(ins.getActivityStatus())) {
+				throw new ServiceException("这个流程正在办理，不用恢复。需要停下来请先挂起，或填写原因后终止");
+			}
+			FlowEngine.insService().active(instanceId);
+			return null;
+		});
 	}
 
 	/** 待签收：当前用户是办理人之一，且还不只有他一个人。 */
 	public List<Row> claimList() {
-		List<String> flags = userFlags();
-		String in = flags.stream().map(f -> "?").collect(Collectors.joining(","));
+		TodoQuery handler = handlerPredicate(StpUtil.getLoginIdAsLong());
 		TenantClause tc = tenantClause(com.mugsun.boot.tenant.TenantContext.current());
-		if (tc.empty()) {
-			return List.of();
-		}
-		List<Object> args = new ArrayList<>(flags);
+		List<Object> args = new ArrayList<>(handler.args());
 		args.addAll(tc.params());
 		return Db.selectListBySql(
 			"select distinct t.id as \"taskId\", t.instance_id as \"instanceId\", t.node_name as \"nodeName\", "
@@ -449,7 +438,7 @@ public class FlowService {
 				+ "join flow_user u on u.associated = t.id and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null) "
 				+ "join flow_instance i on i.id = t.instance_id "
 				+ "join flow_definition d on d.id = t.definition_id "
-				+ "where (t.del_flag = '0' or t.del_flag is null) and i.flow_status = '1' and u.processed_by in (" + in + ") "
+				+ "where (t.del_flag = '0' or t.del_flag is null) and i.flow_status = '1' and " + handler.sql() + " "
 				+ "and (select count(distinct u2.processed_by) from flow_user u2 "
 				+ "where u2.associated = t.id and u2.type in ('1','2','3') and (u2.del_flag = '0' or u2.del_flag is null)) > 1 "
 				+ (tc.sql().isEmpty() ? "" : "and " + tc.sql() + " ")
@@ -464,25 +453,32 @@ public class FlowService {
 	 * 办理人为空的任务，而空办理人会被引擎当成谁都能办。先锁住任务行，并发的签收被串行化，
 	 * 后来者等锁释放后重读办理人，已经签收完的任务对他就不存在了。
 	 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public void claim(Long taskId) {
-		Task task = requireTaskInTenant(taskId);
-		Db.selectListBySql("select id from flow_task where id = ? for update", task.getId());
-		List<String> handlers = Db.selectListBySql(
-			"select distinct u.processed_by as \"v\" from flow_user u "
-				+ "where u.associated = ? and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null)", task.getId())
-			.stream().map(r -> r.getString("v")).filter(v -> v != null && !v.isBlank()).toList();
-		if (handlers.stream().noneMatch(userFlags()::contains)) {
-			throw new ServiceException("这个任务不存在，或还没轮到你签收。请刷新待签列表");
-		}
-		if (handlers.size() == 1 && uid().equals(handlers.get(0))) {
-			throw new ServiceException("这个任务已经签收，请前往「待办」办理");
-		}
-		Db.updateBySql(
-			"update flow_user set del_flag = '1' where associated = ? and type in ('1','2','3') and (del_flag = '0' or del_flag is null)",
-			task.getId());
-		Db.updateBySql(RuntimeSql.insertFlowUser(DbDialects.current()),
-			IdUtil.getSnowflakeNextId(), "1", uid(), task.getId());
+		taskLocked(taskId, () -> {
+			Task task = requireTaskInTenant(taskId);
+			String lockSql = RuntimeSql.lockRow(DbDialects.current(), "flow_task",
+				"id = ? and (del_flag = '0' or del_flag is null)");
+			if (Db.selectListBySql(lockSql, task.getId()).isEmpty()) {
+				throw new ServiceException("这条待办不存在，或已经办完。请刷新列表后再操作");
+			}
+			List<String> handlers = Db.selectListBySql(
+				"select distinct u.processed_by as \"v\" from flow_user u "
+					+ "where u.associated = ? and u.type in ('1','2','3') and (u.del_flag = '0' or u.del_flag is null)", task.getId())
+				.stream().map(r -> r.getString("v")).filter(v -> v != null && !v.isBlank()).toList();
+			if (handlers.stream().noneMatch(userFlags()::contains)) {
+				throw new ServiceException("这个任务不存在，或还没轮到你签收。请刷新待签列表");
+			}
+			if (handlers.size() == 1 && uid().equals(handlers.get(0))) {
+				throw new ServiceException("这个任务已经签收，请前往「待办」办理");
+			}
+			Db.updateBySql(
+				"update flow_user set del_flag = '1' where associated = ? and type in ('1','2','3') and (del_flag = '0' or del_flag is null)",
+				task.getId());
+			Db.updateBySql(RuntimeSql.insertFlowUser(DbDialects.current()),
+				IdUtil.getSnowflakeNextId(), "1", uid(), task.getId());
+			return null;
+		});
 	}
 
 	private Instance requireRunning(Long instanceId) {
@@ -515,7 +511,7 @@ public class FlowService {
 		List<Row> nodes = Db.selectListBySql(
 			"select node_code as \"nodeCode\", node_name as \"nodeName\", node_type as \"nodeType\" "
 				+ "from flow_node where definition_id = ? and (del_flag = '0' or del_flag is null) "
-				+ "order by node_type, length(node_code), node_code",
+				+ "order by node_type, " + DbDialects.current().charLength("node_code") + ", node_code",
 			defId);
 		Set<String> current = codeSet("select node_code as \"v\" from flow_task "
 			+ "where instance_id = ? and (del_flag = '0' or del_flag is null)", instanceId);
@@ -652,9 +648,6 @@ public class FlowService {
 	 */
 	public void assertLeaveBusinessFree(String businessId) {
 		TenantClause tc = tenantClause(starterTenant());
-		if (tc.empty()) {
-			return;
-		}
 		List<Object> args = new ArrayList<>(List.of(businessId));
 		args.addAll(tc.params());
 		Row row = firstRow("select i.id from flow_instance i "
@@ -692,10 +685,8 @@ public class FlowService {
 	public <T> T startLocked(String flowCode, String businessId, Supplier<T> action) {
 		String tenant = starterTenant();
 		String name = START_LOCK_PREFIX + (tenant == null ? "-" : tenant) + ":" + flowCode + ":" + businessId;
-		try (LockHandle ignored = lockTemplate.tryLock(name).orElseThrow(() ->
-			new ServiceException("这张单子正在发起，还没有处理完。请不要重复提交，稍后到审批中心的我发起里查看"))) {
-			return action.get();
-		}
+		return TransactionLocks.execute(lockTemplate, name, () ->
+			new ServiceException("这张单子正在发起，还没有处理完。请不要重复提交，稍后到审批中心的我发起里查看"), action);
 	}
 
 	/**
@@ -704,9 +695,6 @@ public class FlowService {
 	 */
 	private void assertBusinessNotRunning(String flowCode, String businessId) {
 		TenantClause tc = tenantClause(starterTenant());
-		if (tc.empty()) {
-			return;
-		}
 		List<Object> args = new ArrayList<>(List.of(businessId, flowCode));
 		args.addAll(tc.params());
 		Row row = firstRow("select i.id from flow_instance i "
@@ -824,21 +812,22 @@ public class FlowService {
 
 	// ==================== 审批动作（引擎 API） ====================
 
-	/**
-	 * 同一个任务的办理动作一次只放行一个：或签时两个人同时点通过、或同一个人换个意见再点一次，
-	 * 锁不住就会走出两套后续任务（按用户加参数摘要的防重锁不住两个人、也锁不住换了意见的同一个人）。
-	 * 锁以任务为 key、覆盖整个引擎调用，后到者拿不到锁直接被拒；拿到锁后重读任务，已被办掉就按不存在处理。
-	 */
+	/** 只读取任务所属实例，获得实例锁后再由业务方法读取任务与状态。 */
 	private <T> T taskLocked(Long taskId, Supplier<T> action) {
-		String name = "flow:task:" + taskId;
-		try (LockHandle ignored = lockTemplate.tryLock(name).orElseThrow(() ->
-			new ServiceException("这条任务正在办理，请稍候刷新列表后重试"))) {
-			return action.get();
+		Row row = firstRow("select instance_id as \"instanceId\" from flow_task where id = ?", taskId);
+		if (row == null || row.getLong("instanceId") == null) {
+			throw new ServiceException("这条待办不存在，或已经办完。请刷新列表后再操作");
 		}
+		return instanceLocked(row.getLong("instanceId"), action);
+	}
+
+	private <T> T instanceLocked(Long instanceId, Supplier<T> action) {
+		return TransactionLocks.execute(lockTemplate, "flow:instance:" + instanceId,
+			() -> new ServiceException("这条任务正在办理，请稍候刷新列表后重试"), action);
 	}
 
 	/** 通过：可携带办理阶段表单数据合并进流程变量（经 skip 内部 mergeVariable 持久化；写门控剔除只读/隐藏字段） */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public String pass(Long taskId, String message, Map<String, Object> variable) {
 		return taskLocked(taskId, () -> {
 			Task task = requireTaskInTenant(taskId);
@@ -889,7 +878,7 @@ public class FlowService {
 	}
 
 	/** 退回上一步（实例存活、回退，非终止作废） */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public String rejectLast(Long taskId, String message) {
 		return taskLocked(taskId, () -> {
 			requireTaskInTenant(taskId);
@@ -900,7 +889,7 @@ public class FlowService {
 	}
 
 	/** 退回指定节点：引擎对 REJECT 加 nodeCode 不看方向，目标是结束节点时直接办结，所以只放行 backNodes 规则内的节点 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public String rejectToNode(Long taskId, String nodeCode, String message) {
 		return taskLocked(taskId, () -> {
 			Task task = requireTaskInTenant(taskId);
@@ -919,20 +908,22 @@ public class FlowService {
 	}
 
 	/** 撤回（仅发起人，引擎校验 handler == 实例 createBy） */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public String revoke(Long instanceId, String message) {
-		Instance ins = FlowEngine.insService().getById(instanceId);
-		if (ins == null) {
-			throw new ServiceException("流程实例不存在。请刷新列表，核对单号后再看");
-		}
-		assertInstanceTenant(ins);
-		Instance r = FlowEngine.taskService().revoke(instanceId,
-			FlowParams.build().handler(uid()).message(text(message, "撤回")));
-		return r.getFlowStatus();
+		return instanceLocked(instanceId, () -> {
+			Instance ins = FlowEngine.insService().getById(instanceId);
+			if (ins == null) {
+				throw new ServiceException("流程实例不存在。请刷新列表，核对单号后再看");
+			}
+			assertInstanceTenant(ins);
+			Instance r = FlowEngine.taskService().revoke(instanceId,
+				FlowParams.build().handler(uid()).message(text(message, "撤回")));
+			return r.getFlowStatus();
+		});
 	}
 
 	/** 作废（终止整个实例，语义独立于退回） */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public String terminate(Long taskId, String message) {
 		return taskLocked(taskId, () -> {
 			requireTaskInTenant(taskId);
@@ -943,7 +934,7 @@ public class FlowService {
 	}
 
 	/** 转办/委派/加签/减签 单入口：目标办理人 handlers（减签为要移除的人）；目标须为本租户用户 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public String taskOperation(Long taskId, String op, List<String> handlers, String message) {
 		String action = opName(op);
 		if (action == null) {
@@ -991,7 +982,7 @@ public class FlowService {
 
 	/** 抄送（应用层）：仅当前任务办理人可发起（与 taskButtons 同口径，防 IDOR 自我授权读实例）；
 	 *  被抄送人须为本租户用户。 */
-	@Transactional(rollbackFor = Exception.class)
+	@Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
 	public String copyTo(Long taskId, List<String> userIds) {
 		List<String> people = userIds == null ? List.of() : userIds.stream()
 			.filter(u -> u != null && !u.isBlank()).map(String::trim).distinct().toList();
@@ -1002,17 +993,19 @@ public class FlowService {
 			throw new ServiceException("一次最多抄送 20 人。请减少后再提交");
 		}
 		requireNumericUserIds(people);
-		Task task = requireTaskInTenant(taskId);
-		if (!isHandlerOrPlatformAdmin(taskId)) {
-			throw new ServiceException("只有这条待办的办理人可以抄送。请刷新列表，确认它还在你的待办里");
-		}
-		assertHandlersInTenant(people);
-		Long instanceId = task.getInstanceId();
-		for (String u : people) {
-			Db.updateBySql(RuntimeSql.insertFlowUser(DbDialects.current()),
-				IdUtil.getSnowflakeNextId(), USER_TYPE_COPY, u, instanceId);
-		}
-		return I18n.get("已抄送给 {0} 人。他们可以在我的抄送里看到", people.size());
+		return taskLocked(taskId, () -> {
+			Task task = requireTaskInTenant(taskId);
+			if (!isHandlerOrPlatformAdmin(taskId)) {
+				throw new ServiceException("只有这条待办的办理人可以抄送。请刷新列表，确认它还在你的待办里");
+			}
+			assertHandlersInTenant(people);
+			Long instanceId = task.getInstanceId();
+			for (String u : people) {
+				Db.updateBySql(RuntimeSql.insertFlowUser(DbDialects.current()),
+					IdUtil.getSnowflakeNextId(), USER_TYPE_COPY, u, instanceId);
+			}
+			return I18n.get("已抄送给 {0} 人。他们可以在我的抄送里看到", people.size());
+		});
 	}
 
 	private static void requireNumericUserIds(List<String> people) {
@@ -1102,14 +1095,12 @@ public class FlowService {
 		if (com.mugsun.boot.tenant.TenantContext.isPlatformSuperAdmin()) {
 			return;
 		}
-		List<String> flags = userFlags();
-		// 当前办理人（flow_user 关联本实例任务）或被抄送人（type='C' 关联实例）
-		String in = flags.stream().map(f -> "?").collect(Collectors.joining(","));
-		List<Object> args = new ArrayList<>(flags);
+		TodoQuery handler = handlerPredicate(StpUtil.getLoginIdAsLong());
+		List<Object> args = new ArrayList<>(handler.args());
 		args.add(instanceId);
 		args.add(instanceId);
 		boolean participant = !Db.selectListBySql(
-			"select 1 from flow_user u where (u.del_flag = '0' or u.del_flag is null) and u.processed_by in (" + in + ") "
+			"select 1 from flow_user u where (u.del_flag = '0' or u.del_flag is null) and " + handler.sql() + " "
 				+ "and (u.associated = ? or u.associated in (select id from flow_task where instance_id = ?))"
 				+ DbDialects.current().limitOne(),
 			args.toArray()).isEmpty();
@@ -1147,21 +1138,13 @@ public class FlowService {
 		return task;
 	}
 
-	private record TenantClause(String sql, List<String> params, boolean empty) {
+	private record TenantClause(String sql, List<String> params) {
 	}
 
-	/** 经组织目录端口展开租户成员集合，生成纯流程表谓词，彻底消除对 sys_user 的跨库子查询 */
 	private TenantClause tenantClause(String tenant) {
-		if (tenant == null || tenant.isBlank()) {
-			return new TenantClause("", List.of(), false);
-		}
-		List<Long> userIds = orgDirectory.findUserIdsByTenant(tenant);
-		if (userIds.isEmpty()) {
-			return new TenantClause("1 = 0", List.of(), true);
-		}
-		List<String> strIds = userIds.stream().map(String::valueOf).toList();
-		String placeholders = strIds.stream().map(x -> "?").collect(Collectors.joining(","));
-		return new TenantClause("i.create_by in (" + placeholders + ")", strIds, false);
+		return tenant == null || tenant.isBlank()
+			? new TenantClause("", List.of())
+			: new TenantClause(RuntimeSql.flowCreatorInTenant(DbDialects.current()), List.of(tenant));
 	}
 
 	/** 引擎办理参数基座：当前办理人 + 权限标识集（ignore 默认 false → 引擎校验办理权限） */

@@ -16,8 +16,11 @@ import com.mybatisflex.core.query.QueryWrapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import reactor.core.publisher.Flux;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
@@ -33,11 +36,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -61,6 +66,8 @@ class AiChatRegenerateTest {
 	private AiKnowledgeBizService knowledgeBizService;
 	private AiLlmClient llmClient;
 	private AiChatBizService service;
+	private AiStreamCancellation cancellations;
+	private AiQuotaBizService quotas;
 	private MockedStatic<StpUtil> stp;
 
 	@BeforeEach
@@ -72,8 +79,18 @@ class AiChatRegenerateTest {
 		modelBizService = mock(AiModelBizService.class);
 		knowledgeBizService = mock(AiKnowledgeBizService.class);
 		llmClient = mock(AiLlmClient.class);
+		cancellations = new AiStreamCancellation(com.mugsun.boot.cache.ReplicaInvalidations.local(), java.util.Optional.empty(), true);
+		quotas = mock(AiQuotaBizService.class);
+		when(quotas.confirm(any(), any(), anyLong(), any())).thenReturn(true);
+		when(messageMapper.insert(any(AiMessage.class))).thenReturn(1);
+		when(messageMapper.claimGeneration(any())).thenReturn(1);
+		when(messageMapper.finishGeneration(any())).thenReturn(1);
+		when(billMapper.insert(any(com.mugsun.boot.ai.entity.AiBill.class))).thenReturn(1);
+		when(sessionMapper.addTotals(any(), any(), anyInt(), anyInt())).thenReturn(1);
 		service = new AiChatBizService(moduleService, sessionMapper, messageMapper, billMapper,
-			modelBizService, knowledgeBizService, llmClient, new ObjectMapper());
+			modelBizService, knowledgeBizService, llmClient, new ObjectMapper(), quotas,
+			new AiSettlementService(quotas, billMapper, messageMapper, sessionMapper), cancellations,
+			new AiGenerationService(messageMapper));
 		stp = mockStatic(StpUtil.class);
 		stp.when(StpUtil::isLogin).thenReturn(true);
 		stp.when(StpUtil::getLoginIdAsLong).thenReturn(UID);
@@ -155,16 +172,11 @@ class AiChatRegenerateTest {
 			@SuppressWarnings("unchecked")
 			List<Map<String, String>> history = inv.getArgument(1);
 			historyRef.set(history);
-			Consumer<String> onData = inv.getArgument(3);
-			Runnable onComplete = inv.getArgument(5);
-			when(llmClient.extractDeltaContent(any())).thenReturn("新", (String) null);
-			when(llmClient.extractDeltaThink(any())).thenReturn(null);
+			when(llmClient.extractDeltaContent(any())).thenReturn("新");
 			when(llmClient.extractUsage(any())).thenReturn(new int[]{1, 2, 3});
-			onData.accept("{\"choices\":[{\"delta\":{\"content\":\"新\"}}]}");
-			onComplete.run();
 			done.countDown();
-			return null;
-		}).when(llmClient).stream(any(), any(), anyInt(), any(), any(), any());
+			return Flux.just("v1");
+		}).when(llmClient).reservedStream(any(), any(), anyInt());
 
 		SseEmitter emitter = service.regenerate(SID, ASST_MSG, null, "req-regen-01", null);
 		assertThat(emitter).isNotNull();
@@ -172,14 +184,14 @@ class AiChatRegenerateTest {
 
 		verify(messageMapper, never()).insert(any());
 		ArgumentCaptor<AiMessage> updated = ArgumentCaptor.forClass(AiMessage.class);
-		verify(messageMapper, atLeastOnce()).update(updated.capture());
-		// 同一 AiMessage 引用会被原地改写，Captor 只能看终态
-		AiMessage lastUpdate = updated.getAllValues().get(updated.getAllValues().size() - 1);
+		verify(messageMapper).claimGeneration(any());
+		verify(messageMapper, timeout(5000)).finishGeneration(updated.capture());
+		AiMessage lastUpdate = updated.getValue();
 		assertThat(lastUpdate.getId()).isEqualTo(ASST_MSG);
 		assertThat(lastUpdate.getRequestId()).isEqualTo("req-regen-01");
 		assertThat(lastUpdate.getStatus()).isEqualTo(AiConstants.MSG_STATUS_DONE);
 		assertThat(lastUpdate.getContent()).isEqualTo("新");
-		assertThat(updated.getAllValues().size()).isGreaterThanOrEqualTo(2);
+		assertThat(lastUpdate.getGenerationVersion()).isEqualTo(2L);
 
 		assertThat(historyRef.get()).isNotNull();
 		assertThat(historyRef.get().stream().filter(m -> "user".equals(m.get("role"))).count()).isGreaterThanOrEqualTo(1);
@@ -195,24 +207,64 @@ class AiChatRegenerateTest {
 		when(messageMapper.selectOneByQuery(any(QueryWrapper.class))).thenReturn(asst, user);
 		when(messageMapper.selectListByQuery(any(QueryWrapper.class))).thenReturn(List.of(user));
 
-		CountDownLatch done = new CountDownLatch(1);
-		doAnswer(inv -> {
-			Consumer<String> onData = inv.getArgument(3);
-			Runnable onComplete = inv.getArgument(5);
-			when(llmClient.extractDeltaContent(any())).thenReturn("ok");
-			when(llmClient.extractDeltaThink(any())).thenReturn("");
-			when(llmClient.extractUsage(any())).thenReturn(new int[]{0, 1, 1});
-			onData.accept("data");
-			onComplete.run();
-			done.countDown();
-			return null;
-		}).when(llmClient).stream(any(), any(), anyInt(), any(), any(), any());
+		when(llmClient.extractDeltaContent(any())).thenReturn("v1");
+		when(llmClient.extractUsage(any())).thenReturn(new int[]{0, 1, 1});
+		when(llmClient.reservedStream(any(), any(), anyInt())).thenReturn(Flux.just("v1"));
 
 		SseEmitter emitter = service.regenerate(SID, ASST_MSG, MODEL_ID, "reqabcd12", null);
-		assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
 		assertThat(emitter).isNotNull();
-		verify(llmClient).stream(any(), any(), eq(2048), any(), any(), any());
-		verify(billMapper).insert(any());
+		verify(billMapper, timeout(5000)).insert(any());
+		verify(llmClient).reservedStream(any(), any(), eq(2048));
+	}
+
+	@Test
+	void historyFailureReleasesRequestIdBeforeReturning() {
+		stubOwnSession();
+		stubActiveChatModel();
+		when(messageMapper.selectListByQuery(any(QueryWrapper.class))).thenThrow(new IllegalStateException("history"));
+		assertThatThrownBy(() -> service.stream(SID, MODEL_ID, "v1", "req-test-01"))
+			.isInstanceOf(IllegalStateException.class).hasMessage("history");
+		assertThat(cancellations.running("000000", "req-test-01")).isFalse();
+		verify(llmClient, never()).reservedStream(any(), any(), anyInt());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"completion", "timeout", "error"})
+	@SuppressWarnings("unchecked")
+	void duplicateCannotOverwriteOwnerAndEmitterClosureCancelsWorker(String cause) throws Exception {
+		stubOwnSession();
+		stubActiveChatModel();
+		String rid = "req-test-02";
+		var started = new CountDownLatch(1);
+		var interrupted = new CountDownLatch(1);
+		when(llmClient.reservedStream(any(), any(), anyInt())).thenReturn(Flux.<String>never()
+			.doOnSubscribe(s -> started.countDown()).doOnCancel(interrupted::countDown));
+		try (var ignored = mockConstruction(SseEmitter.class)) {
+			SseEmitter emitter = service.stream(SID, MODEL_ID, "v1", rid);
+			assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+			assertThat(cancellations.running("000000", rid)).isTrue();
+			assertThatThrownBy(() -> service.stream(SID, MODEL_ID, "v2", rid))
+				.isInstanceOf(ServiceException.class).hasMessageContaining("请勿重复发送");
+			assertThat(cancellations.running("000000", rid)).isTrue();
+			verify(messageMapper, times(2)).insert(any(AiMessage.class));
+			if ("error".equals(cause)) {
+				ArgumentCaptor<Consumer<Throwable>> callback = ArgumentCaptor.forClass(Consumer.class);
+				verify(emitter).onError(callback.capture());
+				callback.getValue().accept(new IllegalStateException("closed"));
+			} else {
+				var callback = ArgumentCaptor.forClass(Runnable.class);
+				if ("completion".equals(cause)) {
+					verify(emitter).onCompletion(callback.capture());
+				} else {
+					verify(emitter).onTimeout(callback.capture());
+				}
+				callback.getValue().run();
+			}
+			assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
+			verify(quotas, timeout(5000)).release("000000", rid);
+			verify(messageMapper, timeout(5000)).finishGeneration(org.mockito.ArgumentMatchers.argThat(
+				msg -> AiConstants.MSG_STATUS_CANCELED.equals(msg.getStatus())));
+		}
 	}
 
 	private void stubOwnSession() {
@@ -243,6 +295,7 @@ class AiChatRegenerateTest {
 
 	private static AiMessage assistant(long id, String status, String content) {
 		AiMessage m = new AiMessage();
+		m.setGenerationVersion(1L);
 		m.setId(id);
 		m.setSessionId(SID);
 		m.setUserId(UID);
@@ -257,6 +310,7 @@ class AiChatRegenerateTest {
 
 	private static AiMessage userMessage(long id, String content) {
 		AiMessage m = new AiMessage();
+		m.setGenerationVersion(1L);
 		m.setId(id);
 		m.setSessionId(SID);
 		m.setUserId(UID);

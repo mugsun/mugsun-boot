@@ -80,6 +80,7 @@ public class TenantDatasourceController {
 				registry.testConnection(SysTenantDatasource.toConfig(param));
 			}
 			param.sanitizeForInsert();
+			param.setConfigVersion(1L);
 			datasourceMapper.insertSelective(param);
 		} else {
 			SysTenantDatasource db = datasourceMapper.selectOneById(param.getId());
@@ -100,21 +101,11 @@ public class TenantDatasourceController {
 				registry.testConnection(SysTenantDatasource.toConfig(param));
 			}
 			param.sanitizeForUpdate();
-			datasourceMapper.update(param);
-		}
-		// 保存即注册/注销：事务提交后再操作运行时池（注册失败不影响落库一致性，失败原因随异常上抛）
-		SysTenantDatasource full = datasourceMapper.selectOneByQuery(
-			QueryWrapper.create().eq("tenant_code", param.getTenantCode()));
-		String tenantCode = full == null ? null : full.getTenantCode();
-		boolean enabled = full != null && Integer.valueOf(1).equals(full.getStatus());
-		com.mugsun.boot.common.tx.AfterCommit.execute(() -> {
-			if (enabled) {
-				registry.register(SysTenantDatasource.toConfig(
-					datasourceMapper.selectOneByQuery(QueryWrapper.create().eq("tenant_code", tenantCode))));
-			} else if (tenantCode != null) {
-				registry.unregister(tenantCode);
+			if (datasourceMapper.updateVersioned(param, db.getConfigVersion()) != 1) {
+				throw new ServiceException("数据源配置已更新，请刷新后重试");
 			}
-		});
+		}
+		registry.changed(param.getTenantCode());
 		return R.success(Integer.valueOf(1).equals(param.getStatus())
 			? "数据源已保存且连接测试通过，该租户业务数据将写入此库"
 			: "已保存。当前是停用，业务数据仍写在主库。启用前请再核对地址和账号");
@@ -158,6 +149,7 @@ public class TenantDatasourceController {
 	@RepeatSubmit
 	@PostMapping("/remove")
 	@cn.dev33.satoken.annotation.SaCheckPermission("sys:tenant-datasource:remove")
+	@Transactional(rollbackFor = Exception.class)
 	public R<Void> remove(@RequestBody List<Long> ids) {
 		TenantContext.requirePlatformSuperAdmin();
 		if (ids == null || ids.isEmpty()) {
@@ -176,10 +168,8 @@ public class TenantDatasourceController {
 		if (rows.size() != idList.size()) {
 			throw new ServiceException("所选数据源不存在或已被删除，请刷新列表后重试");
 		}
-		for (SysTenantDatasource cfg : rows) {
-			registry.unregister(cfg.getTenantCode());
-		}
 		datasourceMapper.deleteBatchByIds(idList);
+		rows.forEach(row -> registry.changed(row.getTenantCode()));
 		return R.success(I18n.get("已删除 {0} 个数据源。这些租户的业务数据会回到主库", rows.size()));
 	}
 

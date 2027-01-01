@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  * 按铁律豁免 is_deleted/update_time（清理走 DROP 分区而非逻辑删除），仅保留 create_time。
  * <p>三时间戳（均为 TIMESTAMPTZ）：client_ts 客户端原始时间（永不改写）＞ ts 校时修正后发生时间
  * （仅供展示/下钻，不参与聚合分窗）＞ received_at 服务端接收时间（分区键 + rollup 分窗基准，单调）。
- * <p>写入一律走摄入管道的批量原生 SQL（INSERT ... ON CONFLICT (event_id, received_at) DO NOTHING 兜底）；
+ * <p>写入一律走摄入管道的批量原生 SQL（INSERT ... ON CONFLICT (app_key, event_id, received_at) DO NOTHING 兜底）；
  * 注意按主键 updateById 需同时携带分区键 received_at。
  */
 @Table("track_event")

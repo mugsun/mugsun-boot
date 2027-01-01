@@ -2,7 +2,7 @@ package com.mugsun.boot.system.service;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.mugsun.boot.common.constant.NotifyConstants;
-import com.mugsun.boot.common.mask.FieldMaskContext;
+import com.mugsun.boot.log.DataRecordEntityListener;
 import com.mugsun.boot.common.tx.AfterCommit;
 import com.mugsun.boot.datascope.DataScopeContext;
 import com.mugsun.boot.log.AuditService;
@@ -100,8 +100,9 @@ public class SysUserManageService {
 		// 系统生成的也好、管理员代填的也好，都不是本人设的口令：首次登录一律先改密，请求里带的值不算数
 		user.setMustChangePassword(1);
 		// 账号配额检查+插入在租户级 Redis 锁内串行（防并发 TOCTOU 超额；集群安全）
-		tenantValidator.quotaLocked(TenantContext.current(), () -> {
-			tenantValidator.assertAccountQuota(TenantContext.current());
+		String tenantId = TenantContext.current();
+		tenantValidator.quotaLocked(tenantId, () -> {
+			tenantValidator.assertAccountQuota(tenantId);
 			assertUsernameFree(user.getUsername(), null);
 			try {
 				userMapper.insert(user);
@@ -119,7 +120,7 @@ public class SysUserManageService {
 
 	/**
 	 * 编辑用户：更新+按数据范围复核+审计+角色同步（同一事务）。
-	 * @param before Controller 已脱敏读出的修改前镜像（用于审计）
+	 * @param before 修改前实体，审计时生成脱敏副本
 	 * @param operatorScope 操作者保存前的数据范围，取自 {@link UserDataScopeGuard#operatorScope()}
 	 */
 	@Transactional(rollbackFor = Exception.class)
@@ -136,22 +137,16 @@ public class SysUserManageService {
 		user.sanitizeForUpdate();
 		user.setTenantId(null);
 		try {
-			com.mugsun.boot.log.DataRecordEntityListener.runSuppressed(() -> userMapper.update(user));
+			DataRecordEntityListener.runSuppressed(() -> userMapper.update(user));
 		} catch (DuplicateKeyException ex) {
 			throw new ServiceException(I18n.get("账号「{0}」已经有人用过。请换一个账号", user.getUsername()));
 		}
 		dataScopeGuard.assertStillCovers(operatorScope, user.getId());
 		kickoutIfDisabled(user.getId(), user.getStatus());
-		// 审计前后镜像恒脱敏读：与操作者角色无关，敏感字段永不落明文入审计
-		SysUser after = FieldMaskContext.maskedRead(() -> userMapper.selectOneById(user.getId()));
-		if (before != null) {
-			before.setPassword(null);
-		}
-		if (after != null) {
-			after.setPassword(null);
-		}
+		SysUser after = userMapper.selectOneById(user.getId());
 		Object operator = StpUtil.getLoginIdDefaultNull();
-		auditService.record("sys_user", user.getId().toString(), before, after,
+		auditService.record("sys_user", user.getId().toString(),
+			DataRecordEntityListener.auditSnapshot(before), DataRecordEntityListener.auditSnapshot(after),
 			operator == null ? null : operator.toString());
 		syncUserRoles(user.getId(), user.getRoleIds());
 	}
@@ -222,9 +217,6 @@ public class SysUserManageService {
 			ids.add(user.getId());
 		}
 		// 删除即回收会话（旧 token 默认 30 天有效，必须同步踢）
-		if (permissionCache != null) {
-			ids.forEach(permissionCache::evictUser);
-		}
 		AfterCommit.execute(() -> {
 			if (permissionCache != null) {
 				ids.forEach(permissionCache::evictUser);
@@ -258,7 +250,6 @@ public class SysUserManageService {
 			userRoleMapper.insert(ur);
 		}
 		if (permissionCache != null) {
-			permissionCache.evictUser(userId);
 			AfterCommit.execute(() -> permissionCache.evictUser(userId));
 		}
 	}

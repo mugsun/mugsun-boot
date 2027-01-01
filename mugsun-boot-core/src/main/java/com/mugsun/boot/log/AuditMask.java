@@ -1,10 +1,10 @@
 package com.mugsun.boot.log;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
-import java.util.Arrays;
 import java.util.regex.Pattern;
 
 /**
@@ -19,34 +19,57 @@ public final class AuditMask {
 		+ "secret|clientSecret|client_secret|apiKey|api_key|apikey|secretKey|secret_key|appSecret|app_secret|"
 		+ "accessKeySecret|accessToken|access_token|refreshToken|refresh_token|"
 		+ "token|credential|credentials|privateKey|sign|paramsSample|params_sample|"
-		+ "phone|mobile|idCard|idcard|id_card|code|smsCode|captchaCode|captcha_code";
-	private static final Pattern MASK = Pattern.compile(
-		"(?i)(\"(?:" + SENSITIVE_KEYS + ")\"\\s*:\\s*)\"[^\"]*\"");
-	// 字符串字段里嵌着的 JSON（如 AI 应用导入的 dsl）序列化后引号被转义成 \"，单独再遮一遍
-	private static final Pattern MASK_ESCAPED = Pattern.compile(
-		"(?i)(\\\\\"(?:" + SENSITIVE_KEYS + ")\\\\\"\\s*:\\s*)\\\\\"(?:[^\"\\\\]|\\\\[^\"])*\\\\\"");
+		+ "phone|mobile|email|receiverContact|idCard|idcard|id_card|code|smsCode|captchaCode|captcha_code";
+	private static final Pattern SENSITIVE = Pattern.compile(SENSITIVE_KEYS, Pattern.CASE_INSENSITIVE);
+	private static final int MAX_DEPTH = 64;
 
 	private AuditMask() {
 	}
 
-	/** 序列化入参 + 脱敏 + 截断；不可序列化时降级 Arrays.toString（并对 key=val 形态也做脱敏） */
-	public static String maskAndTruncate(ObjectMapper objectMapper, Object[] args) {
-		String raw;
-		boolean json = true;
+	/** 具名参数失败时只记录空对象。自动审计的旧版位置参数以 null 表示整组省略。 */
+	public static String maskAndTruncate(ObjectMapper objectMapper, Object data) {
 		try {
-			Object[] data = Arrays.stream(args)
-				.filter(a -> a != null && !(a instanceof jakarta.servlet.http.HttpServletRequest)
-					&& !(a instanceof HttpServletResponse) && !(a instanceof MultipartFile))
-				.toArray();
-			raw = objectMapper.writeValueAsString(data);
-		} catch (Exception e) {
-			json = false;
-			raw = Arrays.toString(args);
+			JsonNode tree = objectMapper.valueToTree(data);
+			String masked = objectMapper.writeValueAsString(mask(objectMapper, tree, 0));
+			return masked.length() > MAX_LEN ? masked.substring(0, MAX_LEN) + "...(truncated)" : masked;
+		} catch (RuntimeException e) {
+			return data instanceof Object[] ? null : "{}";
 		}
-		String masked = json
-			? MASK_ESCAPED.matcher(MASK.matcher(raw).replaceAll("$1\"***\"")).replaceAll("$1\\\\\"***\\\\\"")
-			// 降级串形态 password=xxx / password:xxx 也脱敏
-			: raw.replaceAll("(?i)((?:" + SENSITIVE_KEYS + ")\\s*[=:]\\s*)[^,\\s\\]}]+", "$1***");
-		return masked.length() > MAX_LEN ? masked.substring(0, MAX_LEN) + "...(truncated)" : masked;
+	}
+
+	private static JsonNode mask(ObjectMapper mapper, JsonNode node, int depth) {
+		if (depth >= MAX_DEPTH) {
+			return mapper.valueToTree("***");
+		}
+		if (node instanceof ObjectNode object) {
+			for (var field : object.properties()) {
+				String name = field.getKey();
+				if (SENSITIVE.matcher(name).matches()) {
+					object.put(name, "***");
+				} else {
+					object.set(name, mask(mapper, field.getValue(), depth + 1));
+				}
+			}
+		} else if (node instanceof ArrayNode array) {
+			for (int i = 0; i < array.size(); i++) {
+				array.set(i, mask(mapper, array.get(i), depth + 1));
+			}
+		} else if (node.isString()) {
+			// JSON 字符串在树中已经解转义。按 JSON 解析，避免正则只遮住复合值的一部分。
+			String text = node.asString().strip();
+			if (text.startsWith("{") || text.startsWith("[") || text.startsWith("\"")) {
+				JsonNode embedded;
+				try {
+					embedded = mapper.readTree(text);
+				} catch (RuntimeException invalidJson) {
+					return SENSITIVE.matcher(text).find() ? mapper.valueToTree("***") : node;
+				}
+				return mapper.valueToTree(mapper.writeValueAsString(mask(mapper, embedded, depth + 1)));
+			}
+			if (text.contains("\"") && text.contains(":") && SENSITIVE.matcher(text).find()) {
+				return mapper.valueToTree("***");
+			}
+		}
+		return node;
 	}
 }

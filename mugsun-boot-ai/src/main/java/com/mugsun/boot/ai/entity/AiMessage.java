@@ -6,6 +6,9 @@ import java.math.BigDecimal;
 
 @Table("ai_message")
 public class AiMessage extends BaseEntity {
+	private Long generationVersion = 1L;
+	private String ownerRequestId;
+	private Integer cancelRequested = 0;
 
 	private Long sessionId;
 	private String tenantId;
@@ -150,5 +153,29 @@ public class AiMessage extends BaseEntity {
 
 	public void setStatus(String status) {
 		this.status = status;
+	}
+
+	public Long getGenerationVersion() {
+		return generationVersion;
+	}
+
+	public void setGenerationVersion(Long generationVersion) {
+		this.generationVersion = generationVersion;
+	}
+
+	public String getOwnerRequestId() {
+		return ownerRequestId;
+	}
+
+	public void setOwnerRequestId(String ownerRequestId) {
+		this.ownerRequestId = ownerRequestId;
+	}
+
+	public Integer getCancelRequested() {
+		return cancelRequested;
+	}
+
+	public void setCancelRequested(Integer cancelRequested) {
+		this.cancelRequested = cancelRequested;
 	}
 }

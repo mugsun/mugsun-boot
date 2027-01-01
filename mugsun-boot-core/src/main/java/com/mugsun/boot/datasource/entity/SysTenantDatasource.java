@@ -12,6 +12,16 @@ import com.mybatisflex.annotation.Table;
 @Table("sys_tenant_datasource")
 public class SysTenantDatasource extends BaseEntity {
 
+	private Long configVersion;
+
+	public Long getConfigVersion() {
+		return configVersion;
+	}
+
+	public void setConfigVersion(Long configVersion) {
+		this.configVersion = configVersion;
+	}
+
 	private String tenantCode;
 	private String dsUrl;
 	private String dsUsername;
@@ -100,7 +110,8 @@ public class SysTenantDatasource extends BaseEntity {
 			entity.getDsUrl(),
 			entity.getDsUsername(),
 			entity.getDsPassword(),
-			entity.getSchemaName()
+			entity.getSchemaName(),
+			new com.mugsun.boot.datasource.spi.TenantDatasourceConfig.Revision(entity.getId(), entity.getConfigVersion())
 		);
 	}
 }

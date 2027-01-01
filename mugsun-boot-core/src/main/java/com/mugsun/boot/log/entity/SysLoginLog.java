@@ -12,6 +12,16 @@ import java.time.LocalDateTime;
 public class SysLoginLog extends BaseEntity {
 
 	private String username;
+	@com.fasterxml.jackson.annotation.JsonIgnore
+	private String lockKeyHash;
+
+	public String getLockKeyHash() {
+		return lockKeyHash;
+	}
+
+	public void setLockKeyHash(String lockKeyHash) {
+		this.lockKeyHash = lockKeyHash;
+	}
 	private String ip;
 	private Integer status;
 	private String msg;

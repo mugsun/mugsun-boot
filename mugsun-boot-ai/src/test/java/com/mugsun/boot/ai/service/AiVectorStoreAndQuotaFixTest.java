@@ -63,7 +63,8 @@ class AiVectorStoreAndQuotaFixTest {
 	void quotaPersistsWarnRatioAndNormalizesWarnOnly() {
 		AiModuleService moduleService = Mockito.mock(AiModuleService.class);
 		AiQuotaMapper mapper = Mockito.mock(AiQuotaMapper.class);
-		AiQuotaBizService service = new AiQuotaBizService(moduleService, mapper);
+		AiQuotaBizService service = new AiQuotaBizService(moduleService, mapper,
+			Mockito.mock(com.mugsun.boot.ai.mapper.AiQuotaReservationMapper.class));
 
 		AiQuota createBody = new AiQuota();
 		createBody.setTokenLimit(50000L);
@@ -75,6 +76,8 @@ class AiVectorStoreAndQuotaFixTest {
 
 		AiQuota existing = new AiQuota();
 		existing.setId(9L);
+		existing.setUsedTokens(7L);
+		existing.setUsedAmount(java.math.BigDecimal.ONE);
 		existing.setWarnRatio(80);
 		existing.setOverAction("reject");
 		Mockito.when(mapper.selectOneById(9L)).thenReturn(existing);
@@ -88,6 +91,8 @@ class AiVectorStoreAndQuotaFixTest {
 
 		ArgumentCaptor<AiQuota> captor = ArgumentCaptor.forClass(AiQuota.class);
 		Mockito.verify(mapper).update(captor.capture());
+		org.junit.jupiter.api.Assertions.assertNull(captor.getValue().getUsedTokens());
+		org.junit.jupiter.api.Assertions.assertNull(captor.getValue().getUsedAmount());
 		assertEquals(92, captor.getValue().getWarnRatio());
 		assertEquals("warn", captor.getValue().getOverAction());
 

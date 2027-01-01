@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -36,8 +37,7 @@ import java.util.zip.GZIPOutputStream;
  * → 会话累计体积 INCRBY（解压后口径，超 sys_param 上限 → 置封禁键 + 413，该会话后续块一律 413 丢弃）
  * → 当日存储配额（单应用 + 全平台，落盘 gzip 字节口径；超出 → 删幂等键 + 429）
  * → 入内存有界队列（满 → 退回配额 + 删幂等键 + 503，SDK 重发）。
- * <p><b>Redis 降级</b>：与事件摄入同策略——限流/幂等/计数 Redis 故障一律 fail-open 放行并告警，
- * 绝不让辅助通道反噬摄入主链路。
+ * <p>会话体积与当日配额记账失败返回 503，限流与短租约不可用时由数据库块登记去重。
  * <p>刻意独立解析器（不复用 Spring 全局 ObjectMapper）：回放内容须原样留存，XSS 净化由播放侧渲染负责。
  */
 @Service
@@ -197,7 +197,8 @@ public class TrackReplayService {
 		// 旧端保持原键，录制段只隔离块，不拆分会话限额或封禁。
 		String seqKey = TrackConstants.REPLAY_SEQ_KEY_PREFIX + appKey + ":" + sessionId + ":"
 			+ (segmentId.isEmpty() ? "" : segmentId + ":") + seq;
-		if (!markOnce(seqKey)) {
+		TrackDedupLease lease = TrackDedupLease.acquire(redis, seqKey, TrackDedupLease.DEFAULT_TTL);
+		if (lease == null) {
 			metrics.replayDuplicated(1);
 			return Map.of("accepted", true, "duplicated", true);
 		}
@@ -208,21 +209,25 @@ public class TrackReplayService {
 		try {
 			withinSize = accountSize(appKey, sessionId, raw.length);
 		} catch (TrackCollectException e) {
-			unmark(seqKey);
+			lease.release();
 			throw e;
 		}
 		if (!withinSize) {
+			refundSize(appKey, sessionId, raw.length);
+			lease.release();
 			metrics.dropped("replay_session_oversize", 1);
 			long maxBytes = paramLong(TrackConstants.PARAM_REPLAY_SESSION_MAX, TrackConstants.DEFAULT_REPLAY_SESSION_MAX_BYTES);
 			throw new TrackCollectException(413, "单会话回放体积超限。这个会话已经超过 {0} 字节，后面的内容不再接收，请换一个新会话再录", maxBytes);
 		}
 
 		// 9) 当日存储配额（超出 429：删幂等键，额度恢复后同一块还能再收）
+		int rawBytes = raw.length;
 		TrackStorageGuard.Reservation quota;
 		try {
 			quota = storageGuard.reserve(TrackStorageGuard.Channel.REPLAY, appKey, storeBytes.length);
-		} catch (TrackCollectException e) {
-			unmark(seqKey);
+		} catch (RuntimeException e) {
+			refundSize(appKey, sessionId, rawBytes);
+			lease.release();
 			throw e;
 		}
 
@@ -243,9 +248,16 @@ public class TrackReplayService {
 		block.setLastEventTs(minTs == Long.MAX_VALUE ? block.getReceivedAtMs() : maxTs);
 		block.setTenantId(app.getTenantId() != null && !app.getTenantId().isBlank()
 			? app.getTenantId() : TenantConstants.DEFAULT_TENANT_ID);
+		block.lease = lease;
+		block.refund = () -> {
+			try {
+				storageGuard.release(quota);
+			} finally {
+				refundSize(appKey, sessionId, rawBytes);
+			}
+		};
 		if (!consumer.offer(block)) {
-			storageGuard.release(quota);
-			unmark(seqKey);
+			block.finish(false);
 			metrics.dropped("replay_queue_full", 1);
 			throw new TrackCollectException(503, "回放服务繁忙，请重试");
 		}
@@ -284,23 +296,18 @@ public class TrackReplayService {
 		}
 	}
 
-	/** 块幂等：SETNX replay-seq:{session}:{seq} TTL 25h；Redis 故障 fail-open 放行（对象键覆盖写兜底，元数据可能多计一块，可接受） */
-	private boolean markOnce(String seqKey) {
-		try {
-			Boolean first = redis.opsForValue().setIfAbsent(seqKey, "1", Duration.ofSeconds(TrackConstants.REPLAY_KEY_TTL_SECONDS));
-			return !Boolean.FALSE.equals(first);
-		} catch (RuntimeException e) {
-			log.warn("回放幂等键 Redis 不可用，本次放行：{}", e.getMessage());
-			return true;
-		}
-	}
+	private static final DefaultRedisScript<Long> REFUND_SIZE = new DefaultRedisScript<>("""
+		local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+		if used < tonumber(ARGV[1]) then return 0 end
+		return redis.call('DECRBY', KEYS[1], ARGV[1])
+		""", Long.class);
 
-	/** 撤销幂等键（入队失败放行 SDK 重发；尽力而为，失败则该块 25h 内重发被视为重复——概率与代价均可接受） */
-	private void unmark(String seqKey) {
+	private void refundSize(String appKey, String sessionId, int bytes) {
 		try {
-			redis.delete(seqKey);
-		} catch (RuntimeException e) {
-			log.warn("回放幂等键撤销失败（该块 25h 内重发将被幂等丢弃）：{}", e.getMessage());
+			redis.execute(REFUND_SIZE, java.util.List.of(TrackConstants.REPLAY_SIZE_KEY_PREFIX + appKey + ":" + sessionId),
+				Integer.toString(bytes));
+		} catch (RuntimeException ex) {
+			log.warn("回放会话体积退回失败，等待计数过期");
 		}
 	}
 

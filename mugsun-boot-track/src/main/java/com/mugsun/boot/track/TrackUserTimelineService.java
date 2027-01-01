@@ -169,9 +169,10 @@ public class TrackUserTimelineService {
 		// 会话回放标记放到最外层：LIMIT 之后只 JOIN n+1 行
 		StringBuilder sql = new StringBuilder("SELECT u.*, coalesce(s.has_replay, 0) AS \"hasReplay\" FROM (")
 			.append(inner)
-			.append(") u LEFT JOIN track_session s ON s.session_id = u.\"sessionId\" AND s.is_deleted = 0")
+			.append(") u LEFT JOIN track_session s ON s.app_key = ? AND s.session_id = u.\"sessionId\" AND s.is_deleted = 0")
 			.append(" ORDER BY u.\"sortTs\" DESC, u.\"rowId\" DESC");
 
+		args.add(appKey.trim());
 		List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
 		boolean hasMore = rows.size() > size;
 		if (hasMore) {
@@ -223,7 +224,7 @@ public class TrackUserTimelineService {
 	 * x-file-storage 读出后服务端解压直发明文。事件不存在/无 body_ref/对象已清理一律
 	 * 「这段响应体没有采到，或已经清理」（400，不暴露存储内部错误形态）。
 	 */
-	public byte[] bodyJson(String eventId) {
+	public byte[] bodyJson(String appKey, String eventId) {
 		if (eventId == null || eventId.isBlank()) {
 			throw new ServiceException("这条记录不匹配，请重新查询后查看响应体");
 		}
@@ -234,11 +235,16 @@ public class TrackUserTimelineService {
 		}
 		String tenant = currentTenant();
 		List<Object> args = new ArrayList<>(List.of(id));
+		String appFilter = "";
+		if (appKey != null && !appKey.isBlank()) {
+			appFilter = " AND e.app_key = ?";
+			args.add(appKey.trim());
+		}
 		List<Map<String, Object>> rows = jdbc.queryForList(
 			"SELECT e.app_key, e.received_at, e.props->>'" + TrackConstants.PROP_BODY_REF + "' AS ref"
-				+ " FROM track_event e WHERE e.event_id = ?" + tenantFrag("e", tenant, args) + " LIMIT 1",
+				+ " FROM track_event e WHERE e.event_id = ?" + appFilter + tenantFrag("e", tenant, args) + " LIMIT 2",
 			args.toArray());
-		if (rows.isEmpty() || rows.get(0).get("ref") == null) {
+		if (rows.size() != 1 || rows.getFirst().get("ref") == null) {
 			throw new ServiceException("这段响应体没有采到，或已经清理。请到接入管理确认打开了响应体采集，再重新查询");
 		}
 		Map<String, Object> row = rows.get(0);

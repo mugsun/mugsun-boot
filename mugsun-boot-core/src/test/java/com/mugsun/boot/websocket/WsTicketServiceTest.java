@@ -37,10 +37,13 @@ class WsTicketServiceTest {
 
 	private final Map<String, String> store = new HashMap<>();
 	private final Map<String, Duration> ttls = new HashMap<>();
+	@Mock
+	private com.mugsun.boot.auth.spi.SessionEpochPort sessions;
 	private WsTicketService service;
 
 	@BeforeEach
 	void setUp() {
+		when(sessions.currentEpoch(org.mockito.ArgumentMatchers.anyLong())).thenReturn(1L);
 		store.clear();
 		ttls.clear();
 		when(redis.opsForValue()).thenReturn(values);
@@ -51,7 +54,7 @@ class WsTicketServiceTest {
 			return null;
 		}).when(values).set(anyString(), anyString(), any(Duration.class));
 		when(redis.delete(anyString())).thenAnswer(inv -> store.remove(inv.getArgument(0)) != null);
-		service = new WsTicketService(redis, TestJson.prodObjectMapper());
+		service = new WsTicketService(redis, TestJson.prodJsonMapper(), sessions);
 	}
 
 	@Test
@@ -81,7 +84,7 @@ class WsTicketServiceTest {
 
 	@Test
 	void consumesTicketWhenObjectMapperSerializesSnowflakeLongAsString() {
-		WsTicketService prodService = new WsTicketService(redis, TestJson.prodObjectMapper());
+		WsTicketService prodService = new WsTicketService(redis, TestJson.prodJsonMapper(), sessions);
 		long snowflakeUid = 117511537009000132L;
 		String ticket = prodService.issue(snowflakeUid, null, null, null);
 		assertThat(store.get("mugsun:ws:ticket:" + ticket)).contains("\"117511537009000132\"");
@@ -118,7 +121,7 @@ class WsTicketServiceTest {
 	void writeJsonFailureThrowsIllegalStateException() throws Exception {
 		ObjectMapper broken = mock(ObjectMapper.class);
 		when(broken.writeValueAsString(any())).thenThrow(new JacksonException("boom") {});
-		WsTicketService failing = new WsTicketService(redis, broken);
+		WsTicketService failing = new WsTicketService(redis, broken, sessions);
 
 		assertThatThrownBy(() -> failing.issue(1L, "000000", "web", "tok"))
 			.isInstanceOf(IllegalStateException.class)

@@ -1,5 +1,8 @@
 package com.mugsun.boot.datasource;
 
+import com.mugsun.boot.cache.ReplicaInvalidations;
+import com.mugsun.boot.cache.ReplicaInvalidations.Topic;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.mugsun.boot.datasource.spi.TenantDatasourceConfig;
 import com.mugsun.boot.datasource.spi.TenantDatasourceLookupPort;
 import com.mugsun.boot.gen.DbDialects;
@@ -16,17 +19,18 @@ import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import com.mugsun.boot.datasource.spi.TenantDatasourceConfig.Revision;
+import com.mybatisflex.core.datasource.DataSourceKey;
+import org.springframework.scheduling.annotation.Scheduled;
 
-/**
- * 租户数据源注册中心（隔离策略中央解析）：运行时把租户数据源加入 FlexDataSource，并按当前租户解析路由键。
- * <p>隔离策略：无配置=FIELD（主库 + tenant_id 字段隔离）；配置 isolation_type=1=DATASOURCE（独立库）；
- * =2=SCHEMA（同库独立 schema，专用连接池 connectionInitSql 设 search_path / ALTER SESSION CURRENT_SCHEMA，
- * 规避共享池 schema 切换泄漏）。
- * <p>注册前 testConnection 探活，坏配置不入池（不污染主库运行）。配置读取经 {@link TenantDatasourceLookupPort} 解耦。
- */
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+/** 根据主库已提交的配置管理租户连接池。每次替换使用独立路由键，正在执行的请求可继续使用旧池。 */
 @Component
 public class TenantDataSourceRegistry {
 
@@ -42,38 +46,111 @@ public class TenantDataSourceRegistry {
 
 	private final DataSource dataSource;
 	private final TenantDatasourceLookupPort lookupPort;
-	/** 已注册且启用的租户编号 */
-	private final Set<String> activeTenants = ConcurrentHashMap.newKeySet();
+	private final Map<String, Pool> activeTenants = new ConcurrentHashMap<>();
+	private final ReentrantLock[] stripes = Stream.generate(ReentrantLock::new).limit(64).toArray(ReentrantLock[]::new);
+	private final ReentrantLock registration = new ReentrantLock();
+	private final AtomicLong generation = new AtomicLong();
 
-	public TenantDataSourceRegistry(DataSource dataSource, TenantDatasourceLookupPort lookupPort) {
-		this.dataSource = dataSource;
-		this.lookupPort = lookupPort;
+	private static final class Pool {
+		final Revision revision;
+		final String key;
+		final HikariDataSource source;
+		int users;
+
+		Pool(Revision revision, String key, HikariDataSource source) {
+			this.revision = revision;
+			this.key = key;
+			this.source = source;
+		}
 	}
 
-	/** 应用就绪后加载全部启用配置并注册（此时 Flyway 已建表）；单个坏配置只告警跳过、不阻断启动 */
+	private final ReplicaInvalidations invalidations;
+
+	public TenantDataSourceRegistry(DataSource dataSource, TenantDatasourceLookupPort lookupPort) {
+		this(dataSource, lookupPort, ReplicaInvalidations.local());
+	}
+
+	@Autowired
+	public TenantDataSourceRegistry(DataSource dataSource, TenantDatasourceLookupPort lookupPort,
+			ReplicaInvalidations invalidations) {
+		this.invalidations = invalidations;
+		this.dataSource = dataSource;
+		this.lookupPort = lookupPort;
+		invalidations.subscribe(this::invalidate);
+	}
+
 	@EventListener(ApplicationReadyEvent.class)
 	public void loadAll() {
-		if (!(dataSource instanceof FlexDataSource)) {
-			log.warn("当前 dataSource 非 FlexDataSource，租户独立数据源不可用");
-			return;
-		}
 		lookupPort.encryptLegacyPasswords();
-		List<TenantDatasourceConfig> configs = lookupPort.listEnabled();
-		if (configs == null) {
-			configs = List.of();
+		reconcile();
+	}
+
+	public void changed(String tenantCode) {
+		invalidations.publish(Topic.DATASOURCE, tenantCode);
+	}
+
+	/** 删除提交后按主库现状重查，旧消息不得注销同编号的新配置。 */
+	public void unregister(String tenantCode) {
+		changed(tenantCode);
+	}
+
+	private void invalidate(Topic topic, String code) {
+		if (topic == Topic.DATASOURCE) {
+			refresh(code);
+		} else if (topic == Topic.CATCH_UP) {
+			reconcile();
 		}
-		for (TenantDatasourceConfig cfg : configs) {
-			if (cfg == null || cfg.tenantCode() == null) {
-				continue;
+	}
+
+	@Scheduled(initialDelay = 30000, fixedDelay = 30000)
+	public void reconcile() {
+		Map<String, Revision> versions = primary(lookupPort::enabledVersions);
+		Stream.concat(versions.keySet().stream(), activeTenants.keySet().stream()).distinct().forEach(code -> {
+			Pool current = activeTenants.get(code);
+			if (!available(current, versions.get(code))) {
+				try {
+					refresh(code);
+				} catch (RuntimeException ex) {
+					log.warn("独立数据源暂不可用，等待下轮重试");
+				}
 			}
-			try {
+		});
+	}
+
+	private static <T> T primary(Supplier<T> query) {
+		return DataSourceKey.use(DEFAULT_KEY, query);
+	}
+
+	private ReentrantLock stripe(String code) {
+		return stripes[Math.floorMod(code.hashCode(), stripes.length)];
+	}
+
+	private boolean available(Pool pool, Revision expected) {
+		if (pool == null || !pool.revision.equals(expected) || pool.source.isClosed()) {
+			return false;
+		}
+		registration.lock();
+		try {
+			return dataSource instanceof FlexDataSource flex && flex.getDataSourceMap().get(pool.key) == pool.source;
+		} finally {
+			registration.unlock();
+		}
+	}
+
+	private void refresh(String code) {
+		ReentrantLock lock = stripe(code);
+		lock.lock();
+		try {
+			TenantDatasourceConfig cfg = primary(() -> lookupPort.findEnabled(code));
+			Pool current = activeTenants.get(code);
+			if (cfg == null) {
+				retire(activeTenants.remove(code));
+			} else if (!available(current, cfg.revision())) {
 				register(cfg);
-			} catch (Exception e) {
-				// 启用但未注册成功：该租户将静默回落主库（数据分裂面），error 级告警要求运维介入
-				log.error("租户数据源 {} 注册失败（探活未通过），该租户请求将回落主库：{}", cfg.tenantCode(), e.getMessage());
 			}
+		} finally {
+			lock.unlock();
 		}
-		log.info("租户独立数据源加载完成，共 {} 个", activeTenants.size());
 	}
 
 	/** 独立探活（不入池、不修改运行态），供保存前预检与测试连接接口复用；探活失败直接抛 ServiceException */
@@ -93,24 +170,36 @@ public class TenantDataSourceRegistry {
 		}
 	}
 
-	/** 注册（或重建）某租户数据源；探活未通过抛异常、不入池 */
+	/** 先探活、再挂载、最后发布。任一步失败均保留上一份完整映射。 */
 	public void register(TenantDatasourceConfig cfg) {
-		if (cfg == null || !(dataSource instanceof FlexDataSource flex)) {
-			return;
+		if (!(dataSource instanceof FlexDataSource flex)) {
+			throw new TenantDatasourceUnavailableException();
 		}
-		String key = KEY_PREFIX + cfg.tenantCode();
-		HikariDataSource ds = buildDataSource(cfg, key);
-		SqlDialect dialect = DbDialects.ofUrl(cfg.dsUrl());
-		probe(ds, key, isSchema(cfg) ? cfg.schemaName() : null, dialect);
-		// 探活通过后再替换旧的，避免探活失败却先毁了在用的旧源
-		removeQuietly(flex, key);
-		flex.addDataSource(key, ds);
-		activeTenants.add(cfg.tenantCode());
-		log.info("注册租户数据源 {} -> {} ({})", key, JdbcUrlMasker.mask(cfg.dsUrl()),
-			isSchema(cfg) ? "schema:" + cfg.schemaName() : "database");
+		String code = cfg.tenantCode();
+		ReentrantLock lock = stripe(code);
+		lock.lock();
+		try {
+			String key = KEY_PREFIX + code + "_" + generation.incrementAndGet();
+			HikariDataSource ds = buildDataSource(cfg, key);
+			try {
+				probe(ds, key, isSchema(cfg) ? cfg.schemaName() : null, DbDialects.ofUrl(cfg.dsUrl()));
+				registration.lock();
+				try {
+					flex.addDataSource(key, ds);
+				} finally {
+					registration.unlock();
+				}
+			} catch (RuntimeException ex) {
+				ds.close();
+				throw ex;
+			}
+			retire(activeTenants.put(code, new Pool(cfg.revision(), key, ds)));
+		} finally {
+			lock.unlock();
+		}
 	}
 
-	private HikariDataSource buildDataSource(TenantDatasourceConfig cfg, String key) {
+	HikariDataSource buildDataSource(TenantDatasourceConfig cfg, String key) {
 		HikariDataSource ds = new HikariDataSource();
 		// JDBC-RCE 防护：注入池前校验连接串，拦多方言高危参数/内嵌库 scheme（保护独立数据源攻击面）
 		ds.setJdbcUrl(com.mugsun.boot.security.JdbcUrlValidator.validate(cfg.dsUrl()));
@@ -150,7 +239,7 @@ public class TenantDataSourceRegistry {
 			throw e;
 		} catch (Exception e) {
 			ds.close();
-			log.warn("租户数据源 {} 探活失败：{}", key, e.toString());
+			log.warn("租户数据源探活失败 {}", e.getClass().getSimpleName());
 			throw new ServiceException("数据库连接失败，请核对连接地址、账号与密码，并确认数据库服务已启动后重试");
 		}
 	}
@@ -160,33 +249,82 @@ public class TenantDataSourceRegistry {
 			&& cfg.schemaName() != null && !cfg.schemaName().isBlank();
 	}
 
-	/** 注销某租户数据源，回落主库 */
-	public void unregister(String tenantCode) {
-		if (dataSource instanceof FlexDataSource flex) {
-			removeQuietly(flex, KEY_PREFIX + tenantCode);
+	private void retire(Pool pool) {
+		if (pool == null || pool.users != 0) {
+			return;
 		}
-		activeTenants.remove(tenantCode);
-	}
-
-	/** 解析当前租户的数据源路由键：启用独立源（库/schema）的租户返回其键，否则主库（FIELD 策略） */
-	public String resolveDsKey(String tenantCode) {
-		if (tenantCode != null && activeTenants.contains(tenantCode)) {
-			return KEY_PREFIX + tenantCode;
-		}
-		return DEFAULT_KEY;
-	}
-
-	private void removeQuietly(FlexDataSource flex, String key) {
+		registration.lock();
 		try {
-			if (flex.getDataSourceMap().containsKey(key)) {
-				DataSource old = flex.getDataSourceMap().get(key);
-				flex.removeDatasource(key);
-				if (old instanceof HikariDataSource h) {
-					h.close();
+			((FlexDataSource) dataSource).removeDatasource(pool.key);
+		} finally {
+			registration.unlock();
+			pool.source.close();
+		}
+	}
+
+	/** 路由前核实版本，包括尚未收到首次启用通知的副本。主库查询失败时也不猜测共享路由。 */
+	public String resolveDsKey(String code) {
+		try (Route route = acquire(code)) {
+			return route.key();
+		}
+	}
+
+	Route acquire(String code) {
+		if (code == null || code.isBlank()) {
+			return new Route(code, null);
+		}
+		ReentrantLock lock = stripe(code);
+		lock.lock();
+		try {
+			Revision expected = primary(() -> lookupPort.enabledVersion(code));
+			Pool pool = activeTenants.get(code);
+			if (expected == null) {
+				retire(activeTenants.remove(code));
+				return new Route(code, null);
+			}
+			if (!available(pool, expected)) {
+				refresh(code);
+				pool = activeTenants.get(code);
+			}
+			if (pool == null || !available(pool, pool.revision)) {
+				throw new TenantDatasourceUnavailableException();
+			}
+			pool.users++;
+			return new Route(code, pool);
+		} catch (RuntimeException ex) {
+			throw new TenantDatasourceUnavailableException();
+		} finally {
+			lock.unlock();
+		}
+	}
+
+	final class Route implements AutoCloseable {
+		private final String code;
+		private final Pool pool;
+
+		Route(String code, Pool pool) {
+			this.code = code;
+			this.pool = pool;
+		}
+
+		String key() {
+			return pool == null ? DEFAULT_KEY : pool.key;
+		}
+
+		@Override
+		public void close() {
+			if (pool != null) {
+				ReentrantLock lock = stripe(code);
+				lock.lock();
+				try {
+					pool.users--;
+					if (activeTenants.get(code) != pool) {
+						retire(pool);
+					}
+				} finally {
+					lock.unlock();
 				}
 			}
-		} catch (Exception e) {
-			log.warn("移除旧数据源 {} 失败：{}", key, e.getMessage());
 		}
 	}
 }

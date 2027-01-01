@@ -49,6 +49,10 @@ class FlowBatchActionsTest {
 			// H2 的 BINARY 缺省长度为 1，内存库按 PostgreSQL 的大小写敏感文本语义执行。
 			dialect.when(DbDialects::current).thenReturn(SqlDialect.POSTGRES);
 			JdbcTemplate jdbc = new JdbcTemplate(source);
+			jdbc.execute("create table sys_user(id bigint primary key, tenant_id varchar, is_deleted int)");
+			jdbc.execute("create index idx_user_tenant_del_id on sys_user(tenant_id,is_deleted,id)");
+			jdbc.execute("insert into sys_user select x, 't1', 0 from system_range(1000,4000)");
+			jdbc.execute("insert into sys_user values (11,'t1',0),(22,'t2',1)");
 			jdbc.execute("create table flow_definition(id bigint primary key, flow_name varchar)");
 			jdbc.execute("create table flow_instance(id bigint primary key, create_by varchar, del_flag varchar, "
 				+ "business_id varchar, flow_status varchar)");
@@ -78,7 +82,7 @@ class FlowBatchActionsTest {
 			when(org.findUsersByIds(anyCollection())).thenReturn(Map.of(
 				11L, new UserProfile(11L, "u1", null, null, null, null, 1, "t1", null),
 				22L, new UserProfile(22L, "u2", null, null, null, null, 1, "t2", null)));
-			when(org.findUserIdsByTenant("t1")).thenReturn(List.of(11L));
+
 			var json = TestJson.prodJsonMapper();
 			var controller = new FlowController(json, service, mock(FlowGraphService.class));
 			var request = json.readValue("""
@@ -106,19 +110,32 @@ class FlowBatchActionsTest {
 			assertThat(TenantContext.execute("t2", () -> service.batchActions(List.of(1L)))).isEmpty();
 			assertThat(TenantContext.execute("t2", () -> service.todoCountOf(9L))).isZero();
 			assertThat(TenantContext.ignore(() -> service.todoCountOf(9L))).isEqualTo(504L);
+
+			// 角色与用户同时命中任务只计一次，已删除的关联不参与统计。
+			jdbc.execute("create table sys_user_role(user_id bigint, role_id bigint, is_deleted int)");
+			jdbc.execute("create table sys_role(id bigint primary key, role_code varchar, is_deleted int)");
+			jdbc.execute("insert into sys_role select x, 'v' || x, 0 from system_range(1,3001)");
+			jdbc.execute("insert into sys_user_role select 9, x, 0 from system_range(1,3001)");
+			jdbc.execute("insert into sys_role values (3002,'r1',0),(3003,'approver',0),(3004,'Approver',0)");
+			jdbc.execute("insert into sys_user_role values (9,3002,0),(9,3003,0),(9,3004,1)");
+			when(permissions.findRoles(9L)).thenReturn(jdbc.queryForList(
+				"select role_code from sys_role where id < 3004", String.class));
+			assertThat(TenantContext.execute("t1", () -> service.todoCountOf(9L))).isEqualTo(503L);
+			assertThat(TenantContext.execute("t1", service::claimList)).hasSize(1);
+			assertThat(TenantContext.execute("t2", () -> service.todoCountOf(9L))).isZero();
 		}
 	}
 
 	@Test
 	void countUsesCaseSensitiveComparisonOnCaseInsensitiveDialects() {
-		when(org.findUserIdsByTenant("t1")).thenReturn(List.of(11L));
+
 		when(permissions.findRoles(9L)).thenReturn(List.of("approver"));
 		try (var db = mockStatic(Db.class); var dialect = mockStatic(DbDialects.class)) {
 			db.when(() -> Db.selectListBySql(anyString(), any(Object[].class))).thenAnswer(call -> {
 				String sql = call.getArgument(0);
 				assertThat(sql).contains(DbDialects.current() == SqlDialect.MYSQL
 					? "cast(u.processed_by as binary)" : "u.processed_by collate Latin1_General_100_BIN2");
-				assertThat((Object[]) call.getRawArguments()[1]).containsExactly("approver", "9", "11");
+				assertThat((Object[]) call.getRawArguments()[1]).containsExactly("approver", "9", "t1");
 				return List.of(new Row().set("n", 1L));
 			});
 			for (var type : List.of(SqlDialect.MYSQL, SqlDialect.SQLSERVER)) {
@@ -129,21 +146,17 @@ class FlowBatchActionsTest {
 	}
 
 	@Test
-	void countsDisjointCreatorBatchesWithBoundedParametersAndNoListCap() {
-		when(org.findUserIdsByTenant("t1")).thenReturn(LongStream.rangeClosed(1, 66_001).boxed().toList());
-		var sizes = new java.util.ArrayList<Integer>();
+	void tenantSizeDoesNotChangeParameterCount() {
 		try (var db = mockStatic(Db.class)) {
 			db.when(() -> Db.selectListBySql(anyString(), any(Object[].class))).thenAnswer(call -> {
 				String sql = call.getArgument(0);
-				Object[] args = (Object[]) call.getRawArguments()[1];
-				assertThat(sql).contains("count(*)", "exists").doesNotContain("limit");
-				assertThat(args).startsWith("9");
-				sizes.add(args.length);
-				return List.of(new Row().set("n", (long) args.length - 1));
+				assertThat(sql).contains("count(*)", "exists (select 1 from sys_user", "creator.is_deleted = 0")
+					.doesNotContain("limit", "i.create_by in");
+				assertThat((Object[]) call.getRawArguments()[1]).containsExactly("9", "t1");
+				return List.of(new Row().set("n", 66001L));
 			});
-			assertThat(TenantContext.execute("t1", () -> service.todoCountOf(9L))).isEqualTo(66_001L);
-			assertThat(sizes).hasSize(67).endsWith(2);
-			assertThat(sizes.subList(0, 66)).containsOnly(1001);
+			assertThat(TenantContext.execute("t1", () -> service.todoCountOf(9L))).isEqualTo(66001L);
+			verifyNoInteractions(org);
 		}
 	}
 
@@ -159,5 +172,24 @@ class FlowBatchActionsTest {
 			assertThat(service.batchActions(List.of(1L))).isEmpty();
 		}
 		verifyNoInteractions(permissions, org);
+	}
+
+	@Test
+	void batchesDefinitionIdsAndDeduplicatesResultsAcrossBatches() {
+		var ids = new java.util.ArrayList<>(LongStream.rangeClosed(1, 3001).boxed().toList());
+		ids.add(1L);
+		var sizes = new java.util.ArrayList<Integer>();
+		try (var db = mockStatic(Db.class)) {
+			db.when(() -> Db.selectListBySql(anyString(), any(Object[].class))).thenAnswer(call -> {
+				Object[] args = (Object[]) call.getRawArguments()[1];
+				sizes.add(args.length);
+				assertThat(args.length).isBetween(1, 500);
+				return List.of(new Row().set("flowName", "v1"));
+			});
+			assertThat(service.definitionsByIds(ids)).hasSize(7);
+			assertThat(service.startedDefinitionNames(ids)).containsExactly("v1");
+			assertThat(sizes).hasSize(14);
+			assertThat(sizes.stream().mapToInt(Integer::intValue).sum()).isEqualTo(6002);
+		}
 	}
 }

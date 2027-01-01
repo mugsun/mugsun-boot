@@ -68,7 +68,7 @@ public interface TrackConstants {
 	String RATE_LIMIT_KEY_PREFIX = REDIS_PREFIX + "rl:";
 	long RATE_LIMIT_EXPIRE_SECONDS = 70L;
 	String RATE_LIMIT_MINUTE_PATTERN = "yyyyMMddHHmm";
-	/** 多副本各自缓存、无广播，生效最坏延迟 = TTL */
+	/** 提交后广播失效，TTL 限制消息丢失时的缓存滞后 */
 	long APP_CACHE_TTL_MS = 30000L;
 
 	/** |client_ts − received_at| 超 24h 则 ts := received_at 且 clock_skewed=1 */

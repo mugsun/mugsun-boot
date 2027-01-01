@@ -5,13 +5,13 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.mugsun.boot.common.constant.FieldMaskConstants;
 import com.mugsun.boot.common.crypto.SearchableField;
 import com.mugsun.boot.common.crypto.Sm4GcmTypeHandler;
+import com.mugsun.boot.common.mask.MaskField;
 import com.mugsun.boot.log.AuditField;
 import com.mugsun.boot.log.DataRecord;
 import com.mugsun.core.mybatis.base.BaseEntity;
 import com.mugsun.core.web.jackson.MugsunView;
 import com.mugsun.core.web.jackson.Views;
 import com.mybatisflex.annotation.Column;
-import com.mybatisflex.annotation.ColumnMask;
 import com.mybatisflex.annotation.Table;
 
 import java.time.LocalDate;
@@ -52,17 +52,31 @@ public class SysUser extends BaseEntity {
 	private Long postId;
 	private String tenantId;
 	/** 邮箱：通知邮件渠道联系方式 */
+	@AuditField("邮箱")
+	@MaskField(type = FieldMaskConstants.TYPE_USER_EMAIL)
 	private String email;
+
+	@JsonIgnore
+	@Column(onInsertValue = "1", onUpdateValue = "session_epoch")
+	private Long sessionEpoch;
+
+	public Long getSessionEpoch() {
+		return sessionEpoch;
+	}
+
+	public void setSessionEpoch(Long sessionEpoch) {
+		this.sessionEpoch = sessionEpoch;
+	}
 	/** 手机号：按角色决策 明文/脱敏/不可见，并同步维护 HMAC-SM3 盲索引以支持密文/精准检索 */
 	@AuditField("手机号")
 	@SearchableField(exact = true, ngram = 3, hashColumn = "phone_hash", bidxColumn = "phone_bidx")
-	@ColumnMask(FieldMaskConstants.TYPE_USER_PHONE)
+	@MaskField(type = FieldMaskConstants.TYPE_USER_PHONE)
 	private String phone;
 	/** 身份证号：SM4-GCM 认证加密存储（零 ECB）+ HMAC-SM3 盲索引检索 + 按角色脱敏 */
 	@AuditField("身份证")
 	@SearchableField(exact = true, ngram = 3, hashColumn = "id_card_hash", bidxColumn = "id_card_bidx")
 	@Column(typeHandler = Sm4GcmTypeHandler.class)
-	@ColumnMask(FieldMaskConstants.TYPE_USER_ID_CARD)
+	@MaskField(type = FieldMaskConstants.TYPE_USER_ID_CARD)
 	private String idCard;
 	/** 身份证精确盲索引（HMAC-SM3，禁止外泄至 API 响应） */
 	@JsonIgnore

@@ -1,12 +1,20 @@
 package com.mugsun.boot.auth;
 
+import com.mugsun.boot.auth.spi.AuthAccountPort.SessionEpochAdvanced;
+import org.springframework.context.event.EventListener;
+import cn.dev33.satoken.stp.StpUtil;
+
 import cn.dev33.satoken.listener.SaTokenEventCenter;
 import cn.dev33.satoken.listener.SaTokenListenerForSimple;
 import com.mugsun.boot.websocket.WsMessageSender;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import java.util.LinkedHashMap;
+import java.util.List;
 
 /**
  * Sa-Token 会话终局监听：登出/被踢/被替换时同步回收该端 refresh 会话并断开其推送连接。
@@ -20,10 +28,72 @@ public class AuthTokenListener extends SaTokenListenerForSimple {
 
 	private final AuthTokenSessionService authTokenSessionService;
 	private final WsMessageSender wsMessageSender;
+	private static final int MAX_PENDING = 4096;
+	private final LinkedHashMap<Long, SessionEpochAdvanced> pending = new LinkedHashMap<>();
 
 	public AuthTokenListener(AuthTokenSessionService authTokenSessionService, WsMessageSender wsMessageSender) {
 		this.authTokenSessionService = authTokenSessionService;
 		this.wsMessageSender = wsMessageSender;
+	}
+
+	@EventListener
+	public void onEpochAdvanced(SessionEpochAdvanced event) {
+		synchronizeEpoch(event, true);
+	}
+
+	private void synchronizeEpoch(SessionEpochAdvanced event, boolean initial) {
+		boolean retry = false;
+		try {
+			authTokenSessionService.revokeBefore(event.userId(), event.epoch());
+		} catch (RuntimeException ex) {
+			retry = true;
+			log.warn("会话版本同步失败 errorType={}", ex.getClass().getSimpleName());
+		}
+		// 延迟重试只按版本撤销，不能再次踢掉此后新登录的终端。注销由注销流程负责首次踢出。
+		if (initial && !event.cancelled()) {
+			try {
+				StpUtil.kickout(event.userId());
+			} catch (RuntimeException ex) {
+				retry = true;
+				log.warn("会话踢出失败 errorType={}", ex.getClass().getSimpleName());
+			}
+		}
+		try {
+			String reason = event.cancelled() ? "账号已注销" : "您的账号已被强制下线";
+			if (wsMessageSender instanceof WsMessageSender.EpochAware sender) {
+				sender.closeBeforeEpoch(event.userId(), event.epoch(), reason);
+			} else if (!initial || !event.cancelled()) {
+				wsMessageSender.closeUser(event.userId(), null, reason);
+			}
+		} catch (RuntimeException ex) {
+			retry = true;
+			log.warn("会话关闭广播失败 errorType={}", ex.getClass().getSimpleName());
+		}
+		synchronized (pending) {
+			var queued = pending.get(event.userId());
+			if (queued != null && queued.epoch() > event.epoch()) {
+				return;
+			}
+			pending.remove(event.userId());
+			if (retry) {
+				if (pending.size() >= MAX_PENDING) {
+					pending.pollFirstEntry();
+					log.warn("待同步会话已达上限，最早的会话将由版本缓存到期后复核");
+				}
+				pending.put(event.userId(), event);
+			}
+		}
+	}
+
+	@Scheduled(fixedDelay = 5000)
+	public void retryPendingEpochs() {
+		List<SessionEpochAdvanced> batch;
+		synchronized (pending) {
+			batch = pending.values().stream().limit(128).toList();
+		}
+		for (var event : batch) {
+			synchronizeEpoch(event, false);
+		}
 	}
 
 	/** 注册进事件中心（starter 若已自动收集本 bean 先摘除再注册，保证有且仅有一份） */

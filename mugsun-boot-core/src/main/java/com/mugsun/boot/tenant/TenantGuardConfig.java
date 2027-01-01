@@ -3,6 +3,7 @@ package com.mugsun.boot.tenant;
 import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.exception.NotPermissionException;
 import cn.dev33.satoken.stp.StpUtil;
+import com.mugsun.boot.security.EndpointSecurityPolicies;
 import com.mugsun.core.observability.ActuatorAccessChecker;
 import com.mugsun.core.observability.ActuatorAccessDecision;
 import org.springframework.context.annotation.Bean;
@@ -26,7 +27,7 @@ public class TenantGuardConfig implements WebMvcConfigurer {
 	@Override
 	public void addInterceptors(InterceptorRegistry registry) {
 		registry.addInterceptor(new TenantGuardInterceptor(validator))
-			.addPathPatterns("/system/**")
+			.addPathPatterns(EndpointSecurityPolicies.GUARDED_PATHS)
 			.order(Ordered.HIGHEST_PRECEDENCE + 10);
 	}
 

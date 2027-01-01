@@ -4,62 +4,64 @@ import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.gen.DbDialects;
 import com.mugsun.boot.gen.RuntimeSql;
 import com.mugsun.boot.gen.SqlDialect;
-import com.mugsun.boot.serial.entity.SysSerialNumber;
-import com.mugsun.boot.serial.mapper.SysSerialNumberMapper;
-import com.mybatisflex.core.query.QueryWrapper;
+import com.mugsun.core.tool.exception.ServiceException;
 import com.mybatisflex.core.row.Db;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 
-/**
- * 单号生成器基类：跨周期重置、随机步长循环、占位格式化、末值与记录落库共用逻辑。
- */
 public abstract class AbstractSerialNumberGenerator implements SerialNumberGenerator {
+	private static final Logger log = LoggerFactory.getLogger(AbstractSerialNumberGenerator.class);
+	protected final SerialSegmentAllocator allocator;
+	protected final SerialNumberConfig config;
 
-	protected final SysSerialNumberMapper serialMapper;
-
-	protected AbstractSerialNumberGenerator(SysSerialNumberMapper serialMapper) {
-		this.serialMapper = serialMapper;
+	protected AbstractSerialNumberGenerator(SerialSegmentAllocator allocator, SerialNumberConfig config) {
+		this.allocator = allocator;
+		this.config = config;
 	}
 
-	/** 从末值循环生成 count 个纯数字（跨周期回到 initNumber，随机步长累加） */
-	protected GenerateResult loop(Long lastNumber, LocalDateTime lastTime, SerialNumberInfo info, int count) {
-		// 末值缺失（lastNumber 为空）时按初始号续生，避免拆箱 NPE——
-		// 不重置规则（NONE）下 lastTime 有值而 lastNumber 为空的半成品行同样走这里
-		long number = lastNumber == null || needReset(lastTime, info.ruleType())
-			? info.initNumber() : lastNumber;
-		List<Long> numberList = new ArrayList<>(count);
-		for (int i = 0; i < count; i++) {
-			number += info.stepRandomRange() > 1 ? ThreadLocalRandom.current().nextInt(1, info.stepRandomRange() + 1) : 1;
-			numberList.add(number);
+	@Override
+	public List<String> generate(SerialNumberInfo info, int count) {
+		ZonedDateTime now = config.now();
+		try {
+			int[] steps = new int[count];
+			int size = 0;
+			for (int i = 0; i < count; i++) {
+				steps[i] = ThreadLocalRandom.current().nextInt(1, info.stepRandomRange() + 1);
+				size = Math.addExact(size, steps[i]);
+			}
+			long number = take(info, now, size);
+			List<Long> numbers = new ArrayList<>(count);
+			for (int step : steps) {
+				number = Math.addExact(number, step);
+				numbers.add(number);
+			}
+			var result = new GenerateResult(info.code(), number, now.toLocalDateTime().truncatedTo(ChronoUnit.SECONDS), numbers);
+			persist(result, info.ruleType());
+			return format(result, info);
+		} catch (ServiceException ex) {
+			throw ex;
+		} catch (RuntimeException ex) {
+			log.warn("单号生成失败 {}", ex.getClass().getSimpleName());
+			throw new ServiceException("单号生成失败，请稍后重试");
 		}
-		return new GenerateResult(info.code(), number, LocalDateTime.now(), numberList);
 	}
 
-	/** 末次时间不在当前周期内则需重置（Redis 版预热判断当前周期亦复用） */
-	protected boolean needReset(LocalDateTime lastTime, SerialRuleType ruleType) {
-		if (lastTime == null) {
-			return true;
-		}
-		LocalDateTime now = LocalDateTime.now();
-		return switch (ruleType) {
-			case YEAR -> lastTime.getYear() != now.getYear();
-			case MONTH -> lastTime.getYear() != now.getYear() || lastTime.getMonthValue() != now.getMonthValue();
-			case DAY -> lastTime.getYear() != now.getYear() || lastTime.getDayOfYear() != now.getDayOfYear();
-			case NONE -> false;
-		};
-	}
+	protected abstract long take(SerialNumberInfo info, ZonedDateTime now, int size);
 
 	/** 替换 [yyyy][mm][dd] 周期占位与前补零的 [n..n] 数字占位 */
 	protected List<String> format(GenerateResult result, SerialNumberInfo info) {
 		LocalDate date = result.lastTime().toLocalDate();
 		String base = info.format();
 		if (info.haveYear()) {
-			base = base.replaceAll(SerialRuleType.YEAR.getRegex(), String.valueOf(date.getYear()));
+			base = base.replace("[yyyy]", pad(date.getYear(), 4)).replace("[yy]", pad(date.getYear() % 100, 2));
 		}
 		if (info.haveMonth()) {
 			base = base.replaceAll(SerialRuleType.MONTH.getRegex(), pad(date.getMonthValue(), 2));
@@ -75,7 +77,7 @@ public abstract class AbstractSerialNumberGenerator implements SerialNumberGener
 	}
 
 	private String pad(int value, int width) {
-		return String.format("%0" + width + "d", value);
+		return String.format(Locale.ROOT, "%0" + width + "d", value);
 	}
 
 	private String padNumber(long number, int width) {
@@ -83,27 +85,25 @@ public abstract class AbstractSerialNumberGenerator implements SerialNumberGener
 		return s.length() >= width ? s : "0".repeat(width - s.length()) + s;
 	}
 
-	/**
-	 * 回写规则末值 + 累加当日生成记录（无当日记录则新建）。
-	 *
-	 * @param monotonic true 时末值单调不减（GREATEST，Redis 版并发回写防倒退）；
-	 *                  false 时精确覆盖（DB 版行锁精确，且跨周期重置需允许变小）
-	 */
-	protected void persist(GenerateResult result, int count, boolean monotonic) {
-		SqlDialect d = DbDialects.current();
-		if (monotonic) {
-			Db.updateBySql(RuntimeSql.updateSerialLastMonotonic(d),
-				result.lastNumber(), result.lastTime(), result.lastTime(), result.code());
-		} else {
-			SysSerialNumber patch = new SysSerialNumber();
-			patch.setLastNumber(result.lastNumber());
-			patch.setLastTime(result.lastTime());
-			serialMapper.updateByQuery(patch, QueryWrapper.create().eq("code", result.code()));
-		}
-
+	/** 展示末值和每日统计独立于号段高水位。 */
+	protected void persist(GenerateResult result, SerialRuleType type) {
 		LocalDate today = result.lastTime().toLocalDate();
-		// 单条 upsert：PG ON CONFLICT / Oracle·达梦 MERGE，靠 (serial_code, record_date) 归并
-		Db.updateBySql(RuntimeSql.upsertSerialRecord(d),
-			IdUtil.getSnowflakeNextId(), result.code(), today, result.lastNumber(), result.lastTime(), (long) count);
+		LocalDate start = switch (type) {
+			case YEAR -> today.withDayOfYear(1);
+			case MONTH -> today.withDayOfMonth(1);
+			case DAY -> today;
+			case NONE -> LocalDate.of(1000, 1, 1);
+		};
+		LocalDate next = switch (type) {
+			case YEAR -> start.plusYears(1);
+			case MONTH -> start.plusMonths(1);
+			case DAY -> start.plusDays(1);
+			case NONE -> LocalDate.of(9999, 12, 31);
+		};
+		Db.updateBySql(RuntimeSql.updateSerialLast(), start.atStartOfDay(), result.lastNumber(),
+			result.lastNumber(), result.lastTime(), result.lastTime(), result.code(), next.atStartOfDay());
+		SqlDialect d = DbDialects.current();
+		Db.updateBySql(RuntimeSql.upsertSerialRecord(d), IdUtil.getSnowflakeNextId(), result.code(),
+			today, result.lastNumber(), result.lastTime(), (long) result.numberList().size());
 	}
 }

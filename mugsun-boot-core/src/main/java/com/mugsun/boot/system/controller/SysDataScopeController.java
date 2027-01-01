@@ -140,7 +140,7 @@ public class SysDataScopeController {
 			fill(row, name, code, table, dept, user, scopeType, status, remark, body.getMenuId());
 			dataScopeMapper.update(row);
 		}
-		ruleLoader.reload();
+		ruleLoader.changed();
 		if (status == 1 && scopeType != 1) {
 			return R.success(I18n.get("已启用。角色范围比本规则更宽时，{0} 的查询会按本规则收紧", table));
 		}
@@ -170,7 +170,7 @@ public class SysDataScopeController {
 			}
 			dataScopeMapper.deleteById(id);
 		}
-		ruleLoader.reload();
+		ruleLoader.changed();
 		return R.success("已删除。对应表已恢复为角色上的数据范围");
 	}
 

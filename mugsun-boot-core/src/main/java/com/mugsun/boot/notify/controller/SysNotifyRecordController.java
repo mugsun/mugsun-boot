@@ -40,7 +40,7 @@ public class SysNotifyRecordController {
 	@GetMapping("/page")
 	@ReadOnly
 	@SaCheckPermission("sys:notify-record:list")
-	public R<Page<SysNotifyRecord>> page(@RequestParam(defaultValue = "1") long pageNum,
+	public R<Page<NotifyRecordVO>> page(@RequestParam(defaultValue = "1") long pageNum,
 										 @RequestParam(defaultValue = "10") long pageSize,
 										 @RequestParam(required = false) Long batchId,
 										 @RequestParam(required = false) String channel,
@@ -69,13 +69,14 @@ public class SysNotifyRecordController {
 				}
 				return query;
 			}, SysNotifyRecord::getId, LIST_COLUMNS);
-		return R.data(page);
+		return R.data(new Page<>(page.getRecords().stream().map(NotifyRecordVO::from).toList(),
+			page.getPageNumber(), page.getPageSize(), page.getTotalRow()));
 	}
 
 	@GetMapping("/detail")
 	@ReadOnly
 	@SaCheckPermission("sys:notify-record:list")
-	public R<SysNotifyRecord> detail(@RequestParam Long id) {
-		return R.data(recordMapper.selectOneById(id));
+	public R<NotifyRecordVO> detail(@RequestParam Long id) {
+		return R.data(NotifyRecordVO.from(recordMapper.selectOneById(id)));
 	}
 }

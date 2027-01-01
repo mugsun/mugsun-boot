@@ -1,19 +1,24 @@
 package com.mugsun.boot.tenant;
 
+import com.mugsun.boot.cache.ReplicaInvalidations;
+import com.mugsun.boot.cache.ReplicaInvalidations.Topic;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.tenant.spi.TenantLookupPort;
 import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import com.mugsun.core.i18n.message.I18n;
-import com.mugsun.core.lock.template.LockHandle;
+import com.mugsun.boot.common.tx.TransactionLocks;
 import com.mugsun.core.lock.template.LockTemplate;
 import com.mugsun.core.tool.exception.ServiceException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
-import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 租户生命周期校验器：状态/过期/配额/套餐的统一落点，供登录层与请求层拦截器复用。
@@ -34,25 +39,29 @@ public class TenantValidator {
 	private final TenantLookupPort tenantLookup;
 	private final LockTemplate lockTemplate;
 
-	private final Map<String, Cached<TenantSnapshot>> tenantCache = new ConcurrentHashMap<>();
-	private final Map<Long, Cached<Set<String>>> packageCache = new ConcurrentHashMap<>();
+	private final Cache<String, TenantSnapshot> tenantCache = Caffeine.newBuilder()
+		.maximumSize(10_000).expireAfterWrite(TTL_MILLIS, TimeUnit.MILLISECONDS).build();
+	private final Cache<Long, Optional<Set<String>>> packageCache = Caffeine.newBuilder()
+		.maximumSize(2_048).expireAfterWrite(TTL_MILLIS, TimeUnit.MILLISECONDS).build();
+
+	private final ReplicaInvalidations invalidations;
 
 	public TenantValidator(TenantLookupPort tenantLookup, LockTemplate lockTemplate) {
+		this(tenantLookup, lockTemplate, ReplicaInvalidations.local());
+	}
+
+	@Autowired
+	public TenantValidator(TenantLookupPort tenantLookup, LockTemplate lockTemplate,
+			ReplicaInvalidations invalidations) {
+		this.invalidations = invalidations;
 		this.tenantLookup = tenantLookup;
 		this.lockTemplate = lockTemplate;
+		invalidations.subscribe(this::invalidate);
 	}
 
 	/** 按编号加载租户快照（本地缓存 60s，不缓存 null）。 */
 	public TenantSnapshot loadTenant(String code) {
-		Cached<TenantSnapshot> hit = tenantCache.get(code);
-		if (hit != null && hit.fresh()) {
-			return hit.value;
-		}
-		TenantSnapshot tenant = tenantLookup.findByCode(code);
-		if (tenant != null) {
-			tenantCache.put(code, new Cached<>(tenant));
-		}
-		return tenant;
+		return tenantCache.get(code, tenantLookup::findByCode);
 	}
 
 	/** 是否存在未删除的该编号租户。不走缓存：用于写入前校验（如新建租户数据源），删除后立即生效 */
@@ -64,7 +73,19 @@ public class TenantValidator {
 	}
 
 	public void evict(String code) {
-		tenantCache.remove(code);
+		invalidations.publish(Topic.TENANT, code);
+	}
+
+	private void invalidate(Topic topic, String id) {
+		switch (topic) {
+			case TENANT -> tenantCache.invalidate(id);
+			case PACKAGE -> packageCache.invalidate(Long.valueOf(id));
+			case CATCH_UP -> {
+				tenantCache.invalidateAll();
+				packageCache.invalidateAll();
+			}
+			default -> { }
+		}
 	}
 
 	/**
@@ -73,20 +94,26 @@ public class TenantValidator {
 	 * 调用方不得把 null/空集当「不限」——不限只属于未绑套餐（packageId 为 null，调用方根本不调本方法）。
 	 */
 	public Set<String> loadPackageKeys(Long packageId) {
-		Cached<Set<String>> hit = packageCache.get(packageId);
-		if (hit != null && hit.fresh()) {
-			return hit.value;
-		}
-		Set<String> keys = tenantLookup.findPackageMenuKeys(packageId);
-		packageCache.put(packageId, new Cached<>(keys));
-		return keys;
+		return packageCache.get(packageId, id -> Optional.ofNullable(tenantLookup.findPackageMenuKeys(id)))
+			.orElse(null);
 	}
 
 	public void evictPackage(Long packageId) {
-		packageCache.remove(packageId);
+		invalidations.publish(Topic.PACKAGE, packageId.toString());
 	}
 
 	/** 校验租户可用性，返回不可用原因（{@code null}=正常）。平台租户短路放行。 */
+	public String validateFresh(String code) {
+		if (code == null || code.isBlank()) {
+			return "当前会话缺少租户上下文，请重新登录";
+		}
+		if (TenantConstants.DEFAULT_TENANT_ID.equals(code)) {
+			return null;
+		}
+		tenantCache.invalidate(code);
+		return invalidReason(tenantLookup.findByCode(code));
+	}
+
 	public String validate(String code) {
 		if (code == null || TenantConstants.DEFAULT_TENANT_ID.equals(code)) {
 			return null;
@@ -176,24 +203,7 @@ public class TenantValidator {
 		if (code == null || TenantConstants.DEFAULT_TENANT_ID.equals(code)) {
 			return action.get();
 		}
-		try (LockHandle ignored = lockTemplate.tryLock("quota:lock:" + code)
-			.orElseThrow(() -> new ServiceException("该租户正在创建账号，请稍后重试"))) {
-			return action.get();
-		}
-	}
-
-	/** 带过期时间的缓存条目 */
-	private static final class Cached<T> {
-		private final T value;
-		private final long expireAt;
-
-		Cached(T value) {
-			this.value = value;
-			this.expireAt = System.currentTimeMillis() + TTL_MILLIS;
-		}
-
-		boolean fresh() {
-			return System.currentTimeMillis() < expireAt;
-		}
+		return TransactionLocks.execute(lockTemplate, "quota:lock:" + code,
+			() -> new ServiceException("该租户正在创建账号，请稍后重试"), action);
 	}
 }

@@ -1,8 +1,13 @@
 package com.mugsun.boot.system.service;
 
+import com.mugsun.boot.common.tx.AfterCommit;
+import org.springframework.context.ApplicationEventPublisher;
+import com.mugsun.core.tool.exception.ServiceException;
+
 import com.mugsun.boot.auth.spi.AuthAccount;
 import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.auth.spi.OpenUserSummary;
+import com.mugsun.boot.common.crypto.BlindIndexService;
 import com.mugsun.boot.config.BizTables;
 import com.mugsun.boot.system.entity.SysRole;
 import com.mugsun.boot.system.entity.SysUser;
@@ -31,7 +36,14 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 	private final SysUserMapper userMapper;
 	private final SysRoleMapper roleMapper;
 	private final SysUserRoleMapper userRoleMapper;
+	private final BlindIndexService blindIndexService;
 	private LocalPermissionLookupPort permissionCache;
+	private ApplicationEventPublisher events;
+
+	@org.springframework.beans.factory.annotation.Autowired
+	void setEvents(ApplicationEventPublisher events) {
+		this.events = events;
+	}
 
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	void setPermissionCache(LocalPermissionLookupPort permissionCache) {
@@ -39,7 +51,8 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 	}
 
 	public LocalAuthAccountPort(SysUserMapper userMapper, SysRoleMapper roleMapper,
-								SysUserRoleMapper userRoleMapper) {
+								SysUserRoleMapper userRoleMapper, BlindIndexService blindIndexService) {
+		this.blindIndexService = blindIndexService;
 		this.userMapper = userMapper;
 		this.roleMapper = roleMapper;
 		this.userRoleMapper = userRoleMapper;
@@ -132,7 +145,7 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 					userRole.setRoleId(role.getId());
 					userRoleMapper.insert(userRole);
 					if (permissionCache != null) {
-						permissionCache.evictUser(user.getId());
+						AfterCommit.execute(() -> permissionCache.evictUser(user.getId()));
 					}
 				}
 			}
@@ -159,20 +172,14 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 
 	@Override
 	public boolean updateNickname(Long userId, String nickname) {
-		if (userId == null) {
+		if (userId == null || nickname == null || nickname.isBlank()) {
 			return false;
 		}
-		return TenantContext.ignore(() -> {
-			SysUser user = userMapper.selectOneById(userId);
-			if (user == null) {
-				return false;
-			}
-			if (nickname != null && !nickname.isBlank()) {
-				user.setNickname(nickname);
-			}
-			userMapper.update(user);
-			return true;
-		});
+		SysUser patch = new SysUser();
+		patch.setId(userId);
+		patch.setNickname(nickname);
+		patch.sanitizeForUpdate();
+		return TenantContext.ignore(() -> userMapper.update(patch) > 0);
 	}
 
 	@Override
@@ -180,16 +187,12 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 		if (userId == null) {
 			return;
 		}
-		TenantContext.ignore(() -> {
-			SysUser user = userMapper.selectOneById(userId);
-			if (user == null) {
-				return null;
-			}
-			user.setPassword(encodedPassword);
-			user.setMustChangePassword(mustChangePassword);
-			userMapper.update(user);
-			return null;
-		});
+		SysUser patch = new SysUser();
+		patch.setId(userId);
+		patch.setPassword(encodedPassword);
+		patch.setMustChangePassword(mustChangePassword);
+		patch.sanitizeForUpdate();
+		TenantContext.ignore(() -> userMapper.update(patch));
 	}
 
 	@Override
@@ -221,11 +224,14 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 		if (userId == null || phone == null || phone.isBlank()) {
 			return false;
 		}
+		String normalized = phone.trim();
+		String hash = blindIndexService.exactHash(normalized);
+		String bidx = blindIndexService.ngramBlindIndex(normalized, 3);
 		return TenantContext.ignore(() -> Db.updateBySql(
 			"UPDATE " + BizTables.of("sys_user")
-				+ " SET phone = ?, update_time = ? "
+			+ " SET phone = ?, phone_hash = ?, phone_bidx = ?, update_time = ? "
 				+ "WHERE id = ? AND is_deleted = 0 AND (phone IS NULL OR phone = '')",
-			phone.trim(), java.time.LocalDateTime.now(), userId) > 0);
+			normalized, hash, bidx, java.time.LocalDateTime.now(), userId) > 0);
 	}
 
 	@Override
@@ -239,14 +245,40 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 			int updated = Db.updateBySql(
 				"UPDATE " + BizTables.of("sys_user")
 					+ " SET username = ?, nickname = ?, real_name = NULL, phone = NULL, email = NULL, avatar = NULL, "
-					+ "id_card = NULL, birthday = NULL, password = ?, status = 0, is_deleted = 1, update_time = ? "
+				+ "phone_hash = NULL, phone_bidx = NULL, id_card_hash = NULL, id_card_bidx = NULL, "
+					+ "id_card = NULL, birthday = NULL, password = ?, session_epoch = session_epoch + 1, status = 0, is_deleted = 1, update_time = ? "
 					+ "WHERE id = ? AND is_deleted = 0",
 				anonymizedUsername, "已注销用户", encodedRandomPassword, java.time.LocalDateTime.now(), userId);
 			if (updated <= 0) {
 				return false;
 			}
+			notifyAfterCommit(userId, true);
 			Db.deleteBySql("DELETE FROM " + BizTables.of("sys_user_role") + " WHERE user_id = ?", userId);
 			return true;
+		});
+	}
+
+	@Override
+	@Transactional(rollbackFor = Exception.class)
+	public void invalidateSessions(Long userId) {
+		TenantContext.ignore(() -> {
+			if (userMapper.incrementSessionEpoch(userId) != 1) {
+				throw new ServiceException("账号不存在或已注销");
+			}
+			notifyAfterCommit(userId, false);
+		});
+	}
+
+	private void notifyAfterCommit(Long userId, boolean cancelled) {
+		long epoch = userMapper.sessionEpoch(userId);
+		AfterCommit.execute(() -> {
+			try {
+				if (permissionCache != null) {
+					permissionCache.evictUser(userId);
+				}
+			} finally {
+				events.publishEvent(new SessionEpochAdvanced(userId, epoch, cancelled));
+			}
 		});
 	}
 
@@ -256,6 +288,7 @@ public class LocalAuthAccountPort implements AuthAccountPort {
 		}
 		return new AuthAccount(
 			u.getId(), u.getUsername(), u.getNickname(), u.getPassword(),
-			u.getPhone(), u.getEmail(), u.getStatus(), u.getTenantId(), u.getMustChangePassword());
+			u.getPhone(), u.getEmail(), u.getStatus(), u.getTenantId(), u.getMustChangePassword(),
+			u.getSessionEpoch() == null ? 1L : u.getSessionEpoch());
 	}
 }

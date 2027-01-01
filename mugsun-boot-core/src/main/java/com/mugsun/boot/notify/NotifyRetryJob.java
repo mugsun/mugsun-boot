@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 失败重试调度：定时扫描 FAILURE 且到期的发送流水重发（非 @Async 发一次）。
+ * 定时恢复待重试、提交后未发送或租约已到期的通知。
  * <p>全库首个 @Scheduled 调度（裁定引入）：固定 15s tick，实际扫描按 sys_param
  * {@code notify.retry.scan-interval-ms} 节流（默认 60s，代码常量兜底）；
  * 集群安全用分布式锁（{@link LockTemplate}）包裹扫描，同一时刻只有一个节点在扫，
@@ -74,11 +74,14 @@ public class NotifyRetryJob {
 			int maxTimes = intParam(NotifyConstants.PARAM_RETRY_MAX_TIMES, NotifyConstants.DEFAULT_RETRY_MAX_TIMES);
 			long backoffMs = longParam(NotifyConstants.PARAM_RETRY_BACKOFF, NotifyConstants.DEFAULT_RETRY_BACKOFF_MS);
 			// 流水租户隔离：扫描须跨租户全量（唯一忽略入口），逐条重放其自身租户上下文重发
+			LocalDateTime now = LocalDateTime.now();
 			List<SysNotifyRecord> due = TenantContext.ignore(() -> recordMapper.selectListByQuery(
 				QueryWrapper.create()
-					.eq("status", NotifyConstants.STATUS_FAILURE)
-					.le("next_retry_time", LocalDateTime.now())
-					.lt("retry_count", maxTimes)
+					.where("((status = ? AND next_retry_time <= ? AND retry_count < ?)"
+							+ " OR (status = ? AND create_time < ?) OR (status = ? AND lease_until < ?))",
+						NotifyConstants.STATUS_FAILURE, now, maxTimes,
+						NotifyConstants.STATUS_INIT, now.minusSeconds(NotifyConstants.INIT_GRACE_SECONDS),
+						NotifyConstants.STATUS_PROCESSING, now)
 					.orderBy("id", true)
 					.limit(NotifyConstants.RETRY_SCAN_BATCH_SIZE)));
 			for (SysNotifyRecord record : due) {

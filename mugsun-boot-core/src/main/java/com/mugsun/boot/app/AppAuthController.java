@@ -6,6 +6,7 @@ import com.mugsun.boot.app.dto.AppLoginDTO;
 import com.mugsun.boot.app.dto.AppUserVO;
 import com.mugsun.boot.auth.AccountCancellationService;
 import com.mugsun.boot.auth.AuthLoginService;
+import com.mugsun.boot.auth.AuthTokenSessionService;
 import com.mugsun.boot.auth.spi.AuthAccount;
 import com.mugsun.boot.auth.spi.AuthAccountPort;
 import com.mugsun.boot.captcha.CaptchaGate;
@@ -16,6 +17,7 @@ import com.mugsun.boot.common.crypto.GmCryptoConfig;
 import com.mugsun.boot.common.crypto.Sm2Util;
 import com.mugsun.boot.common.sms.SmsGateway;
 import com.mugsun.boot.common.web.ClientIpResolver;
+import com.mugsun.boot.security.EndpointSecurityPolicies;
 import com.mugsun.boot.social.WechatMiniAppAuthService;
 import com.mugsun.core.tool.api.R;
 import com.mugsun.core.tool.exception.ServiceException;
@@ -27,7 +29,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -44,7 +45,7 @@ public class AppAuthController {
 	private final ClientService clientService;
 	private final GmCryptoConfig gmCryptoConfig;
 	private final AppUserReader userReader;
-	private final com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService;
+	private final AuthTokenSessionService authTokenSessionService;
 	private final CaptchaGate captchaGate;
 	private final SmsGateway smsService;
 	private final WechatMiniAppAuthService wechatMiniAppAuthService;
@@ -54,7 +55,7 @@ public class AppAuthController {
 	public AppAuthController(AppSliderCaptchaService sliderCaptchaService, AuthLoginService authLoginService,
 							 ClientService clientService, GmCryptoConfig gmCryptoConfig,
 							 AppUserReader userReader,
-							 com.mugsun.boot.auth.AuthTokenSessionService authTokenSessionService,
+							 AuthTokenSessionService authTokenSessionService,
 							 CaptchaGate captchaGate, SmsGateway smsService,
 							 WechatMiniAppAuthService wechatMiniAppAuthService,
 							 AccountCancellationService accountCancellationService,
@@ -82,8 +83,11 @@ public class AppAuthController {
 
 	@PostMapping("/login")
 	public R<Map<String, Object>> login(@RequestBody AppLoginDTO dto, HttpServletRequest request) {
-		sliderCaptchaService.consumeTicket(dto == null ? null : dto.ticket(),
-			ClientIpResolver.clientIp(request), request.getHeader("User-Agent"));
+		if (captchaGate.isEnabled()) {
+			sliderCaptchaService.consumeTicket(dto == null ? null : dto.ticket(),
+				EndpointSecurityPolicies.captchaScene("/app/auth/login"),
+				ClientIpResolver.clientIp(request), request.getHeader("User-Agent"));
+		}
 		ClientPolicy client = clientService.loadClient(ClientConstants.APP_CLIENT_ID);
 		return R.data(authLoginService.loginByPassword(
 			dto == null ? null : dto.username(),
@@ -99,13 +103,7 @@ public class AppAuthController {
 	@PostMapping("/sms-code")
 	public R<Map<String, Object>> smsCode(@RequestBody(required = false) Map<String, String> body,
 										  HttpServletRequest request) {
-		String rawPurpose = body == null ? null : body.get("purpose");
-		String purpose = (rawPurpose == null || rawPurpose.isBlank())
-			? SmsGateway.PURPOSE_LOGIN : rawPurpose.trim().toLowerCase(Locale.ROOT);
-		if (!SmsGateway.PURPOSE_LOGIN.equals(purpose) && !SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
-			throw new ServiceException("不支持的短信验证码用途");
-		}
-		if (SmsGateway.PURPOSE_CANCEL.equals(purpose)) {
+		if (EndpointSecurityPolicies.isCancelSms(body)) {
 			return sendCancelSmsCode(body, request);
 		}
 		String rawPhone = body == null ? null : body.get("phone");
@@ -123,7 +121,7 @@ public class AppAuthController {
 		captchaGate.checkSmsQuota(phone, request);
 		// ② 若行为验证码启用，原子核销 app-sms 专属 ticket（严格与 app-login 隔离）
 		if (captchaGate.isEnabled()) {
-			sliderCaptchaService.consumeTicket(ticket, AppSliderCaptchaService.SCENE_SMS,
+			sliderCaptchaService.consumeTicket(ticket, EndpointSecurityPolicies.captchaScene("/app/auth/sms-code"),
 				ClientIpResolver.clientIp(request), request.getHeader("User-Agent"));
 		}
 		// ③ 手机号短窗口（仅 ticket 核销成功后计数，防锁受害号码）
@@ -220,8 +218,7 @@ public class AppAuthController {
 	public R<Map<String, Object>> refresh(@RequestBody(required = false) Map<String, String> body,
 										  HttpServletRequest request) {
 		String presented = body == null ? null : body.get("refreshToken");
-		com.mugsun.boot.auth.AuthTokenSessionService.TokenPair pair =
-			authTokenSessionService.rotate(presented, request);
+		AuthTokenSessionService.TokenPair pair = authTokenSessionService.rotate(presented, request);
 		Map<String, Object> data = new HashMap<>();
 		data.put("token", pair.token());
 		data.put("refreshToken", pair.refreshToken());
@@ -230,9 +227,14 @@ public class AppAuthController {
 	}
 
 	@PostMapping("/logout")
-	@SaCheckLogin
-	public R<Void> logout() {
-		authLoginService.logout();
+	public R<Void> logout(@RequestBody(required = false) Map<String, String> body) {
+		String refreshToken = body == null ? null : body.get("refreshToken");
+		if (refreshToken != null && !refreshToken.isBlank()) {
+			authTokenSessionService.revokeByRefresh(refreshToken);
+		}
+		if (StpUtil.isLogin()) {
+			authLoginService.logout();
+		}
 		return R.success("已登出");
 	}
 

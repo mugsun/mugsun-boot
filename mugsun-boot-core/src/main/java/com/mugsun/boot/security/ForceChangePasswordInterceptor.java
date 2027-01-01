@@ -53,7 +53,9 @@ public class ForceChangePasswordInterceptor implements HandlerInterceptor {
 		if (!mustChange()) {
 			return true;
 		}
-		String key = request.getMethod().toUpperCase(Locale.ROOT) + " " + normalize(request);
+		String method = HttpMethodClassifier.isReadMethod(request.getMethod())
+			? "GET" : request.getMethod().toUpperCase(Locale.ROOT);
+		String key = method + " " + normalize(request);
 		if (ALLOWED.contains(key)) {
 			return true;
 		}
@@ -73,32 +75,6 @@ public class ForceChangePasswordInterceptor implements HandlerInterceptor {
 
 	/** 去掉 context-path，折叠多余斜杠，去掉末尾 / */
 	static String normalize(HttpServletRequest request) {
-		String uri = request.getRequestURI();
-		String ctx = request.getContextPath();
-		if (ctx != null && !ctx.isEmpty() && uri.startsWith(ctx)) {
-			uri = uri.substring(ctx.length());
-		}
-		if (uri.isEmpty()) {
-			uri = "/";
-		}
-		StringBuilder sb = new StringBuilder(uri.length());
-		boolean slash = false;
-		for (int i = 0; i < uri.length(); i++) {
-			char c = uri.charAt(i);
-			if (c == '/') {
-				if (!slash) {
-					sb.append('/');
-				}
-				slash = true;
-			} else {
-				sb.append(c);
-				slash = false;
-			}
-		}
-		String path = sb.toString();
-		if (path.length() > 1 && path.endsWith("/")) {
-			path = path.substring(0, path.length() - 1);
-		}
-		return path;
+		return RequestPathPolicy.path(request);
 	}
 }

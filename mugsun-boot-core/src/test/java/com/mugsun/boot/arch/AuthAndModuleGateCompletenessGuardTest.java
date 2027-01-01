@@ -1,5 +1,6 @@
 package com.mugsun.boot.arch;
 
+import com.mugsun.boot.security.EndpointSecurityPolicies;
 import com.mugsun.boot.security.LoginPublicPaths;
 import com.mugsun.boot.tenant.TenantPackageModules;
 import org.junit.jupiter.api.DisplayName;
@@ -13,7 +14,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -131,7 +131,7 @@ class AuthAndModuleGateCompletenessGuardTest {
 
 				// /system/** 路径必须在 TenantPackageModules 或极小豁免集内
 				for (String path : classPaths) {
-					if ((path.equals("/system") || path.startsWith("/system/")) && !isSystemClassified(path)) {
+					if ((path.equals("/system") || path.startsWith("/system/")) && !EndpointSecurityPolicies.isSystemClassified(path)) {
 						violations.add(rel + " -> " + path + " 未纳入 TenantPackageModules 门控");
 					}
 				}
@@ -156,22 +156,6 @@ class AuthAndModuleGateCompletenessGuardTest {
 
 	private static boolean matchesAnyPrefix(String path, List<String> prefixes) {
 		for (String prefix : prefixes) {
-			if (path.equals(prefix) || path.startsWith(prefix + "/")) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static boolean isSystemClassified(String path) {
-		if (TenantPackageModules.isPlatformOnly(path)
-			|| TenantPackageModules.isPlatformWrite(path)
-			|| TenantPackageModules.isPlatformTenantWrite(path)
-			|| TenantPackageModules.gatedRouteNames(path) != null) {
-			return true;
-		}
-		Set<String> allowed = TenantSurfaceGuardTest.REVIEWED_UNREGULATED_SYSTEM_PREFIXES;
-		for (String prefix : allowed) {
 			if (path.equals(prefix) || path.startsWith(prefix + "/")) {
 				return true;
 			}

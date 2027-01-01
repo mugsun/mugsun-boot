@@ -1,10 +1,7 @@
 package com.mugsun.boot.track;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.common.constant.TrackConstants;
-import com.mugsun.boot.tenant.TenantContext;
 import com.mugsun.boot.track.entity.TrackApp;
 import com.mugsun.boot.track.entity.TrackSourcemap;
 import com.mugsun.boot.track.mapper.TrackAppMapper;
@@ -16,9 +13,10 @@ import org.dromara.x.file.storage.core.FileInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,32 +40,34 @@ public class TrackSourcemapService {
 	private final TrackSourcemapMapper sourcemapMapper;
 	private final TrackAppMapper appMapper;
 	private final TrackSourcemapStorage storage;
-	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final TrackSourcemapJournal journal;
 
 	public TrackSourcemapService(TrackSourcemapMapper sourcemapMapper, TrackAppMapper appMapper,
-								 TrackSourcemapStorage storage) {
+								 TrackSourcemapStorage storage, TrackSourcemapJournal journal) {
 		this.sourcemapMapper = sourcemapMapper;
 		this.appMapper = appMapper;
 		this.storage = storage;
+		this.journal = journal;
 	}
 
 	/**
 	 * 上传 sourcemap：校验链全过后写对象存储并 upsert 元数据行，返回投影（不下发存储坐标）。
 	 * operatorId 为上传操作人（控制器解析登录 id 传入，落 create_by 审计）。
 	 */
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	public Map<String, Object> upload(MultipartFile file, String appKey, String release, Long operatorId) {
 		if (appKey == null || appKey.isBlank()) {
 			throw new ServiceException("请先选择要上传符号表的应用");
 		}
 		String key = appKey.trim();
-		if (key.length() > TrackConstants.APP_KEY_MAX_LEN) {
+		if (key.length() > TrackConstants.APP_KEY_MAX_LEN || !TrackConstants.REPLAY_PATH_SAFE.matcher(key).matches()) {
 			throw new ServiceException("应用标识无效。请从应用列表里重新选择");
 		}
 		if (release == null || release.isBlank()) {
 			throw new ServiceException("请填写 Release。发布这个版本时用的就是这个名字");
 		}
 		String rel = release.trim();
-		if (rel.length() > TrackConstants.SOURCEMAP_RELEASE_MAX_LEN
+		if (rel.equals(".") || rel.equals("..") || rel.length() > TrackConstants.SOURCEMAP_RELEASE_MAX_LEN
 			|| !TrackConstants.SOURCEMAP_PATH_SAFE.matcher(rel).matches()) {
 			throw new ServiceException("Release 只能用字母、数字、点、横线和下划线，最长 128 位");
 		}
@@ -80,44 +80,62 @@ public class TrackSourcemapService {
 		if (file.getSize() > TrackConstants.SOURCEMAP_MAX_BYTES) {
 			throw new ServiceException("文件超过 20MB。请换一份更小的符号表");
 		}
-		byte[] bytes;
-		try {
-			bytes = file.getBytes();
-		} catch (IOException e) {
-			throw new ServiceException("文件读取失败，请重新选择文件上传");
+		try (var upload = TrackSourcemapUpload.read(file)) {
+			return publish(upload, app, key, rel, filename, operatorId);
 		}
-		assertValidSourcemap(bytes);
+	}
 
-		FileInfo info = storage.save(key, rel, filename, bytes);
-		String fullKey = TrackSourcemapStorage.fullKey(info.getBasePath(), info.getPath(), info.getFilename());
-		TrackSourcemap row = sourcemapMapper.selectOneByQuery(QueryWrapper.create()
+	private Map<String, Object> publish(TrackSourcemapUpload upload, TrackApp app, String key, String rel,
+									   String filename, Long operatorId) {
+		TrackSourcemap previous = sourcemapMapper.selectOneByQuery(QueryWrapper.create()
 			.eq("app_key", key).eq("app_release", rel).eq("filename", filename));
-		if (row == null) {
-			row = new TrackSourcemap();
-			row.setAppKey(key);
-			row.setAppRelease(rel);
-			row.setFilename(filename);
-			row.setStorageKey(fullKey);
-			row.setStoragePlatform(info.getPlatform());
-			row.setStorageBasePath(info.getBasePath() == null ? "" : info.getBasePath());
-			row.setSizeBytes((long) bytes.length);
-			// 归属租户取应用行租户（而非当前会话租户），确保超管「查看全部」上传时应用租户还原链可见
-			row.setTenantId(app.getTenantId() == null || app.getTenantId().isBlank()
-				? TenantConstants.DEFAULT_TENANT_ID : app.getTenantId());
-			row.setCreateBy(operatorId);
-			row.sanitizeForInsert();
-			sourcemapMapper.insertSelective(row);
-		} else {
-			// 同键重传 = 覆盖：对象已同键覆写，元数据刷新存储坐标/体积即可
-			row.setStorageKey(fullKey);
-			row.setStoragePlatform(info.getPlatform());
-			row.setStorageBasePath(info.getBasePath() == null ? "" : info.getBasePath());
-			row.setSizeBytes((long) bytes.length);
-			row.setCreateBy(operatorId);
-			row.sanitizeForUpdate();
-			sourcemapMapper.update(row, true);
+		TrackSourcemap row = new TrackSourcemap();
+		row.setAppKey(key);
+		row.setAppRelease(rel);
+		row.setFilename(filename);
+		row.setSizeBytes(upload.size());
+		row.setContentSha256(upload.digest());
+		row.setCreateBy(operatorId);
+		// 超管查看全部时也按应用归属写入。
+		row.setTenantId(app.getTenantId() == null || app.getTenantId().isBlank()
+			? TenantConstants.DEFAULT_TENANT_ID : app.getTenantId());
+		FileInfo info = storage.plan(key, rel);
+		row.setStorageKey(TrackSourcemapStorage.fullKey(info.getBasePath(), info.getPath(), info.getFilename()));
+		row.setStoragePlatform(info.getPlatform());
+		row.setStorageBasePath(info.getBasePath() == null ? "" : info.getBasePath());
+		var pending = journal.reserve(row);
+		try {
+			storage.save(info, filename, upload.path());
+		} catch (RuntimeException ex) {
+			journal.uploadFailed(pending);
+			throw ex;
+		}
+		try {
+			journal.commit(pending, previous, () -> {
+				int changed;
+				if (previous == null) {
+					row.sanitizeForInsert();
+					changed = sourcemapMapper.insertSelective(row);
+				} else {
+					row.setId(previous.getId());
+					row.setTenantId(previous.getTenantId());
+					row.sanitizeForUpdate();
+					// 仅替换本次读到的版本。并发重传或删除先提交时，不能覆盖赢家的坐标。
+					changed = sourcemapMapper.updateByQuery(row, currentVersion(previous));
+				}
+				if (changed != 1) {
+					throw new ServiceException("符号表保存失败，请刷新后重试");
+				}
+			});
+		} catch (RuntimeException ex) {
+			journal.collect(pending.id(), false);
+			throw ex;
 		}
 		return project(row);
+	}
+
+	private QueryWrapper currentVersion(TrackSourcemap row) {
+		return QueryWrapper.create().eq("id", row.getId()).eq("storage_key", row.getStorageKey());
 	}
 
 	/** 分页：appKey 必填、appRelease 精确可选；投影剔除存储坐标（内部实现细节不下发） */
@@ -134,17 +152,15 @@ public class TrackSourcemapService {
 		return new Page<>(records, page.getPageNumber(), page.getPageSize(), page.getTotalRow());
 	}
 
-	/** 删除：删对象（尽力而为，失败记日志留人工）+ 逻辑删行（租户插件隔离，跨租户命中「不存在」） */
+	/** 先逻辑删行，提交后按原存储坐标回收对象。 */
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	public TrackSourcemap remove(long id) {
 		TrackSourcemap row = requireRow(id);
-		try {
-			if (!storage.delete(row.getStoragePlatform(), row.getStorageBasePath(), row.getStorageKey())) {
-				log.warn("sourcemap 对象删除返回 false：{}", row.getStorageKey());
+		journal.commit(null, row, () -> {
+			if (sourcemapMapper.deleteByQuery(currentVersion(row)) != 1) {
+				throw new ServiceException("符号表不存在，请刷新列表后重试");
 			}
-		} catch (Exception e) {
-			log.warn("sourcemap 对象删除异常 {}：{}", row.getStorageKey(), e.getMessage());
-		}
-		sourcemapMapper.deleteByQuery(QueryWrapper.create().where("id = ?", id));
+		});
 		return row;
 	}
 
@@ -222,18 +238,4 @@ public class TrackSourcemapService {
 		}
 		return base;
 	}
-
-	/** sourcemap 内容校验：合法 JSON 对象且含 mappings 文本字段（sourcemap v3 必要字段，前端还原解析依赖） */
-	private void assertValidSourcemap(byte[] bytes) {
-		JsonNode root;
-		try {
-			root = objectMapper.readTree(bytes);
-		} catch (Exception e) {
-			throw new ServiceException("这个文件不是合法的 JSON。请确认选的是构建产出的 .map");
-		}
-		if (root == null || !root.isObject() || !root.path("mappings").isTextual()) {
-			throw new ServiceException("这个符号表缺少 mappings 字段。请确认选的是构建产出的 .map");
-		}
-	}
-
 }

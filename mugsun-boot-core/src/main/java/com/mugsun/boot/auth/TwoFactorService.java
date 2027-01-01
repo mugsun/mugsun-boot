@@ -1,5 +1,8 @@
 package com.mugsun.boot.auth;
 
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import java.util.List;
+
 import cn.hutool.core.util.IdUtil;
 import com.mugsun.boot.mail.spi.MailSendPort;
 import com.mugsun.boot.security.SecurityPolicyService;
@@ -31,6 +34,42 @@ public class TwoFactorService {
 	private static final long EXPIRE_MIN = 5;
 	/** 错码上限：超限即烧毁挑战（6 位码 5 分钟窗口防在线爆破） */
 	private static final int MAX_ATTEMPTS = 5;
+	private static final int VERIFY_LEASE_SECONDS = 15;
+
+	// ACTIVE 为 uid:code:attempts，VERIFYING 追加持有人与 Redis 到期秒数。用户 ID 始终按字符串传递。
+	private static final DefaultRedisScript<String> VERIFY = new DefaultRedisScript<>("""
+		local raw = redis.call('GET', KEYS[1])
+		if not raw then return 'expired' end
+		local uid, code, count, rest = string.match(raw, '^(%d+):([^:]+):(%d+)(.*)$')
+		if not uid then return 'expired' end
+		local function failed()
+		    local attempts = tonumber(count) + 1
+		    if attempts >= tonumber(ARGV[4]) then
+		        redis.call('DEL', KEYS[1])
+		        return 'limit'
+		    end
+		    redis.call('SET', KEYS[1], uid .. ':' .. code .. ':' .. attempts, 'KEEPTTL')
+		    return 'wrong'
+		end
+		if code == 'TOTP' then
+		    local now = tonumber(redis.call('TIME')[1])
+		    local owner, untilSec = string.match(rest, '^:([^:]+):(%d+)$')
+		    if ARGV[1] == 'begin' then
+		        if owner and tonumber(untilSec) > now then return 'busy' end
+		        local state = uid .. ':' .. code .. ':' .. count .. ':' .. ARGV[3] .. ':' .. (now + tonumber(ARGV[5]))
+		        redis.call('SET', KEYS[1], state, 'KEEPTTL')
+		        return 'verify:' .. uid
+		    end
+		    if owner ~= ARGV[3] or tonumber(untilSec) <= now then return 'expired' end
+		    if ARGV[1] ~= 'success' then return failed() end
+		elseif ARGV[1] ~= 'begin' then
+		    return 'expired'
+		elseif code ~= ARGV[2] then
+		    return failed()
+		end
+		redis.call('DEL', KEYS[1])
+		return 'ok:' .. uid
+		""", String.class);
 
 	private final StringRedisTemplate redis;
 	private final SecurityPolicyService policy;
@@ -120,31 +159,33 @@ public class TwoFactorService {
 		if (token == null || token.isBlank() || code == null || code.isBlank()) {
 			throw new ServiceException("请输入验证码。请填上后再继续");
 		}
-		String v = redis.opsForValue().get(KEY + token);
-		if (v == null) {
-			throw new ServiceException("验证码已过期，请重新登录");
-		}
-		int idx = v.lastIndexOf(':');
-		int idx2 = v.lastIndexOf(':', idx - 1);
-		String uid = v.substring(0, idx2);
-		String real = v.substring(idx2 + 1, idx);
-		int attempts = Integer.parseInt(v.substring(idx + 1));
-		boolean matched = TOTP_MARKER.equals(real)
-			? (totpService != null && totpService.verifyForLogin(Long.parseLong(uid), code))
-			: real.equals(code);
-		if (!matched) {
-			attempts++;
-			if (attempts >= MAX_ATTEMPTS) {
-				redis.delete(KEY + token);
-				throw new ServiceException("错误次数过多，请重新登录");
+		String owner = IdUtil.simpleUUID();
+		String result = transition(token, "begin", code, owner);
+		if (result != null && result.startsWith("verify:")) {
+			long uid = Long.parseLong(result.substring(7));
+			boolean matched;
+			try {
+				matched = totpService != null && totpService.verifyForLogin(uid, code);
+			} catch (RuntimeException ex) {
+				transition(token, "failure", "", owner);
+				throw ex;
 			}
-			// 保留剩余 TTL 回写错次
-			Long ttl = redis.getExpire(KEY + token, java.util.concurrent.TimeUnit.SECONDS);
-			redis.opsForValue().set(KEY + token, uid + ":" + real + ":" + attempts,
-				Duration.ofSeconds(ttl == null || ttl < 0 ? 60 : ttl));
+			result = transition(token, matched ? "success" : "failure", "", owner);
+		}
+		if (result != null && result.startsWith("ok:")) {
+			return Long.valueOf(result.substring(3));
+		}
+		if ("limit".equals(result)) {
+			throw new ServiceException("错误次数过多，请重新登录");
+		}
+		if ("wrong".equals(result) || "busy".equals(result)) {
 			throw new ServiceException("验证码错误，请核对后重新输入");
 		}
-		redis.delete(KEY + token);
-		return Long.parseLong(uid);
+		throw new ServiceException("验证码已过期，请重新登录");
+	}
+
+	private String transition(String token, String action, String code, String owner) {
+		return redis.execute(VERIFY, List.of(KEY + token), action, code, owner,
+			String.valueOf(MAX_ATTEMPTS), String.valueOf(VERIFY_LEASE_SECONDS));
 	}
 }

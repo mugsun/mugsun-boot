@@ -1,11 +1,11 @@
 package com.mugsun.boot.common.module;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
 /**
@@ -22,7 +22,8 @@ public final class ModuleSwitchRuntime {
 
 	private final LongSupplier nanoClock;
 	private final long intervalNanos;
-	private final Map<String, Long> lastWarn = new ConcurrentHashMap<>();
+	private final Cache<String, Long> lastWarn = Caffeine.newBuilder()
+		.maximumSize(MAX_TRACKED).expireAfterWrite(Duration.ofMinutes(20)).build();
 
 	ModuleSwitchRuntime(LongSupplier nanoClock, Duration interval) {
 		this.nanoClock = nanoClock;
@@ -49,11 +50,8 @@ public final class ModuleSwitchRuntime {
 	boolean warn(String paramKey, String raw, String pattern) {
 		String k = paramKey + "\u0000" + raw;
 		long now = nanoClock.getAsLong();
-		if (lastWarn.size() > MAX_TRACKED) {
-			lastWarn.clear();
-		}
 		boolean[] fire = {false};
-		lastWarn.compute(k, (key, prev) -> {
+		lastWarn.asMap().compute(k, (key, prev) -> {
 			if (prev == null || now - prev >= intervalNanos) {
 				fire[0] = true;
 				return now;

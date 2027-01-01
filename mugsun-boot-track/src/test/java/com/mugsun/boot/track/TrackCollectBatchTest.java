@@ -44,7 +44,7 @@ class TrackCollectBatchTest {
 		app.setAppKey("app");
 		when(apps.findCollectable("app")).thenReturn(Optional.of(app));
 		when(params.getValue(TrackConstants.PARAM_BATCH_MAX)).thenReturn("2");
-		when(redis.opsForValue().setIfAbsent(anyString(), eq("1"), any(Duration.class))).thenReturn(true);
+		when(redis.opsForValue().setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
 		when(consumer.offer(any())).thenReturn(true);
 		var service = new TrackIngestService(apps, mock(TrackEventDefService.class), consumer, params, redis, metrics, health);
 		controller = new TrackCollectController(service, apps, null, null, null, null, params, health);
@@ -68,7 +68,7 @@ class TrackCollectBatchTest {
 
 	@Test
 	void duplicateIsNotCountedAsEnqueuedAndReportedAsRejected() throws Exception {
-		when(redis.opsForValue().setIfAbsent(anyString(), eq("1"), any(Duration.class)))
+		when(redis.opsForValue().setIfAbsent(anyString(), anyString(), any(Duration.class)))
 			.thenReturn(true, false);
 		assertThat(collect(2, 200)).isEqualTo(Map.of("accepted", 1, "received", 1, "rejected", 1));
 		verify(consumer).offer(any());
@@ -76,7 +76,7 @@ class TrackCollectBatchTest {
 
 	@Test
 	void allRejectedBatchReturnsTerminal200WithZeroAcceptedAndFullRejected() throws Exception {
-		when(redis.opsForValue().setIfAbsent(anyString(), eq("1"), any(Duration.class)))
+		when(redis.opsForValue().setIfAbsent(anyString(), anyString(), any(Duration.class)))
 			.thenReturn(false, false);
 		assertThat(collect(2, 200)).isEqualTo(Map.of("accepted", 0, "received", 0, "rejected", 2));
 		verifyNoInteractions(consumer);
@@ -89,7 +89,8 @@ class TrackCollectBatchTest {
 		verify(metrics).received(1);
 		verify(health).record("app", Map.of(TrackRejectReason.QUEUE_FULL, 1L), Map.of());
 		verify(health, never()).rejected(eq("app"), eq(TrackRejectReason.QUEUE_FULL), any());
-		verify(redis).delete(TrackConstants.IDEMPOTENT_KEY_PREFIX + "app:e1");
+		verify(redis).execute(eq(TrackDedupLease.FINISH),
+			eq(List.of(TrackConstants.IDEMPOTENT_KEY_PREFIX + "app:e1")), anyString(), eq("0"));
 	}
 
 	private Object collect(int count, int status) throws Exception {

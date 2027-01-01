@@ -17,6 +17,7 @@ class LoginPublicPathsTest {
 		"/auth/sm2-public-key",
 		"/auth/logout",
 		"/app/auth/login",
+		"/app/auth/logout",
 		"/app/auth/sms-code",
 		"/app/auth/sms-login",
 		"/app/auth/wechat-miniapp",
@@ -41,12 +42,13 @@ class LoginPublicPathsTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = {
+		"/auth/captcha/unknown", "/app/captcha/unknown", "/auth/avatar/raw/a/b",
+		"/auth/social/render/a/b", "/app/auth/login/extra",
 		"/auth/info",
 		"/auth/update-password",
 		"/auth/account/delete",
 		"/auth/social/bind",
 		"/app/auth/me",
-		"/app/auth/logout",
 		"/app/auth/account/delete",
 		"/oauth2/authorize/info",
 		"/oauth2/authorize/confirm",

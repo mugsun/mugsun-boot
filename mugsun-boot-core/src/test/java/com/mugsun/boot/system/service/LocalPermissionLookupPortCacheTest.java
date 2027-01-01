@@ -113,4 +113,48 @@ class LocalPermissionLookupPortCacheTest {
 		TenantContext.execute("200002", () -> assertThat(port.findPermissions(100L)).containsExactly("sys:user:export"));
 		verify(menuMapper, times(5)).selectListByIds(anyCollection());
 	}
+
+	@Test
+	void invalidationDuringRoleReadCannotRepopulateOldRoles() throws Exception {
+		var entered = new java.util.concurrent.CountDownLatch(1);
+		var release = new java.util.concurrent.CountDownLatch(1);
+		var old = new SysRole();
+		old.setRoleCode("v1");
+		when(roleMapper.selectListByIds(anyCollection())).thenAnswer(call -> {
+			entered.countDown();
+			if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError();
+			return List.of(old);
+		}).thenReturn(List.of());
+		var reading = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+			TenantContext.execute("s1", () -> port.findRoles(1L)));
+		try {
+			assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+			port.evictUser(1L);
+		} finally {
+			release.countDown();
+		}
+		assertThat(reading.join()).containsExactly("v1");
+		assertThat(TenantContext.execute("s1", () -> port.findRoles(1L))).isEmpty();
+	}
+
+	@Test
+	void roleLookupBindsAtMostFiveHundredIdsPerQuery() {
+		var associations = java.util.stream.LongStream.rangeClosed(1, 3001).mapToObj(id -> {
+			var link = new SysUserRole();
+			link.setRoleId(id);
+			return link;
+		}).toList();
+		when(userRoleMapper.selectListByQuery(any(QueryWrapper.class))).thenReturn(associations);
+		when(roleMapper.selectListByIds(anyCollection())).thenAnswer(call -> {
+			java.util.Collection<Long> ids = call.getArgument(0);
+			assertThat(ids).hasSizeBetween(1, 500);
+			return ids.stream().map(id -> {
+				var role = new SysRole();
+				role.setRoleCode("v" + id);
+				return role;
+			}).toList();
+		});
+		assertThat(TenantContext.execute("s1", () -> port.findRoles(1L))).hasSize(3001);
+		verify(roleMapper, times(7)).selectListByIds(anyCollection());
+	}
 }

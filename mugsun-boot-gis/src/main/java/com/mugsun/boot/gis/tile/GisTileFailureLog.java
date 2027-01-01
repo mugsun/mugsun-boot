@@ -1,11 +1,12 @@
 package com.mugsun.boot.gis.tile;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
@@ -19,7 +20,8 @@ public class GisTileFailureLog {
 
 	private final long windowMillis;
 	private final LongSupplier clock;
-	private final Map<String, long[]> slots = new ConcurrentHashMap<>();
+	private final Cache<String, long[]> slots = Caffeine.newBuilder()
+		.maximumSize(MAX_KEYS).expireAfterWrite(10, TimeUnit.MINUTES).build();
 	private final Sink sink;
 
 	/** 输出端，单测可替换 */
@@ -53,10 +55,7 @@ public class GisTileFailureLog {
 		String h = safeHost(host);
 		String key = h + '|' + reason.code();
 		long now = clock.getAsLong();
-		if (slots.size() > MAX_KEYS) {
-			slots.clear();
-		}
-		long[] slot = slots.computeIfAbsent(key, k -> new long[] { Long.MIN_VALUE, 0 });
+		long[] slot = slots.get(key, k -> new long[] { Long.MIN_VALUE, 0 });
 		long suppressed;
 		synchronized (slot) {
 			if (slot[0] != Long.MIN_VALUE && now - slot[0] < windowMillis) {

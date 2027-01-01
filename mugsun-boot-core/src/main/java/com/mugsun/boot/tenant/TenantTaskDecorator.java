@@ -23,18 +23,27 @@ public class TenantTaskDecorator implements TaskDecorator {
 		Map<String, String> mdc = MDC.getCopyOfContextMap();
 		ContextSnapshot snapshot = SNAPSHOT_FACTORY.captureAll();
 		return () -> {
+			String previousTenant = TenantContext.getRaw();
+			Map<String, String> previousMdc = MDC.getCopyOfContextMap();
 			try (ContextSnapshot.Scope ignored = snapshot.setThreadLocals()) {
-				if (tenantId != null) {
-					TenantContext.set(tenantId);
-				}
-				if (mdc != null) {
-					MDC.setContextMap(mdc);
-				}
+				apply(tenantId, mdc);
 				runnable.run();
 			} finally {
-				TenantContext.clear();
-				MDC.clear();
+				apply(previousTenant, previousMdc);
 			}
 		};
+	}
+
+	private static void apply(String tenant, Map<String, String> mdc) {
+		if (tenant == null) {
+			TenantContext.clear();
+		} else {
+			TenantContext.set(tenant);
+		}
+		if (mdc == null) {
+			MDC.clear();
+		} else {
+			MDC.setContextMap(mdc);
+		}
 	}
 }

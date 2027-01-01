@@ -2,17 +2,31 @@ package com.mugsun.boot.tenant;
 
 import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.stp.StpUtil;
+import com.mugsun.boot.app.AppAuthController;
+import com.mugsun.boot.app.AppHomeController;
+import com.mugsun.boot.app.AppTodoController;
+import com.mugsun.boot.auth.AuthController;
 import com.mugsun.boot.common.constant.TenantConstants;
 import com.mugsun.boot.tenant.spi.TenantLookupPort;
 import com.mugsun.boot.tenant.spi.TenantSnapshot;
 import com.mugsun.core.lock.template.LockTemplate;
 import com.mugsun.core.tool.exception.ForbiddenException;
+import com.mugsun.core.web.handler.ErrorLogListener;
+import com.mugsun.core.web.handler.GlobalExceptionHandler;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.handler.MappedInterceptor;
+import org.springframework.web.util.ServletRequestPathUtils;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 
@@ -20,7 +34,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 租户守卫拦截器回归测试：
@@ -30,6 +49,108 @@ import static org.mockito.Mockito.when;
  * </ol>
  */
 class TenantGuardInterceptorTest {
+
+	private MappedInterceptor registeredGuard(TenantValidator validator) {
+		class Registry extends InterceptorRegistry {
+			MappedInterceptor guard() {
+				return (MappedInterceptor) getInterceptors().getFirst();
+			}
+		}
+		Registry registry = new Registry();
+		new TenantGuardConfig(validator).addInterceptors(registry);
+		return registry.guard();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"/app/auth/me", "/app/auth/account/delete", "/app/home", "/app/todos",
+		"/auth/info", "/auth/update-info", "/auth/switch-tenant/reset"})
+	void protectedRoutesRejectSuspendedExpiredAndMismatchedTenants(String path) throws Exception {
+		TenantValidator validator = mock(TenantValidator.class);
+		MappedInterceptor guard = registeredGuard(validator);
+		var errors = new GlobalExceptionHandler(new StaticListableBeanFactory().getBeanProvider(ErrorLogListener.class));
+		var mvc = MockMvcBuilders.standaloneSetup(mock(AppAuthController.class), mock(AppHomeController.class),
+			mock(AppTodoController.class), mock(AuthController.class))
+			.addMappedInterceptors(guard.getIncludePathPatterns(), guard.getInterceptor())
+			.setControllerAdvice(errors).build();
+		SaSession session = mock(SaSession.class);
+		when(session.get(TenantContext.TENANT_SESSION_KEY)).thenReturn("t1");
+		when(validator.loadTenant("t1")).thenReturn(
+			new TenantSnapshot("t1", "T", 0, null, null, 1, 0, null),
+			new TenantSnapshot("t1", "T", 1, LocalDateTime.now().minusDays(1), null, 1, 0, null),
+			new TenantSnapshot("t1", "T", 1, null, null, 1, 0, null));
+		try (var stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::isLogin).thenReturn(true);
+			stp.when(StpUtil::getSession).thenReturn(session);
+			var request = path.endsWith("/delete") || path.endsWith("/update-info") || path.endsWith("/reset")
+				? post(path) : get(path);
+			mvc.perform(request).andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value(403))
+				.andExpect(result -> assertThat(result.getResolvedException())
+					.isInstanceOf(ForbiddenException.class).hasMessage("租户已停用"));
+			mvc.perform(request).andExpect(status().isForbidden())
+				.andExpect(result -> assertThat(result.getResolvedException())
+					.isInstanceOf(ForbiddenException.class).hasMessage("租户已过期"));
+			mvc.perform(request.header(TenantConstants.TENANT_HEADER, "t2")).andExpect(status().isForbidden())
+				.andExpect(result -> assertThat(result.getResolvedException())
+					.isInstanceOf(ForbiddenException.class).hasMessage("无权跨租户操作"));
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"/app/auth/logout", "/app/auth/login", "/app/captcha/generate",
+		"/auth/login", "/auth/logout", "/auth/captcha/config"})
+	void publicEntryIgnoresSuspendedOrExpiredSession(String path) throws Exception {
+		TenantValidator validator = mock(TenantValidator.class);
+		MappedInterceptor guard = registeredGuard(validator);
+		SaSession session = mock(SaSession.class);
+		when(session.get(TenantContext.TENANT_SESSION_KEY)).thenReturn("t1");
+		try (var stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::isLogin).thenReturn(true);
+			stp.when(StpUtil::getSession).thenReturn(session);
+			for (var tenant : List.of(
+				new TenantSnapshot("t1", "T", 0, null, null, 1, 0, null),
+				new TenantSnapshot("t1", "T", 1, LocalDateTime.now().minusDays(1), null, 1, 0, null))) {
+				when(validator.loadTenant("t1")).thenReturn(tenant);
+				var request = new MockHttpServletRequest(path.contains("/captcha/") ? "GET" : "POST", "/ctx" + path);
+				request.setContextPath("/ctx");
+				ServletRequestPathUtils.parseAndCache(request);
+				assertThat(guard.matches(request)).isTrue();
+				assertThat(guard.preHandle(request, new MockHttpServletResponse(), this)).isTrue();
+			}
+			verifyNoInteractions(validator);
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"/app/auth/login", "/app/captcha/generate"})
+	void anonymousAppEntryNeedsNoTenant(String path) throws Exception {
+		TenantValidator validator = mock(TenantValidator.class);
+		MappedInterceptor guard = registeredGuard(validator);
+		var request = new MockHttpServletRequest(path.endsWith("login") ? "POST" : "GET", path);
+		ServletRequestPathUtils.parseAndCache(request);
+		assertThat(guard.matches(request)).isTrue();
+		try (var stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::isLogin).thenReturn(false);
+			assertThat(guard.preHandle(request, new MockHttpServletResponse(), this)).isTrue();
+			verifyNoInteractions(validator);
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"/auth/info", "/auth/update-info", "/auth/unknown", "/app/captcha/unknown"})
+	void webAndUnclassifiedRoutesRequireSessionTenant(String path) throws Exception {
+		var guard = registeredGuard(mock(TenantValidator.class));
+		var request = new MockHttpServletRequest("GET", path);
+		ServletRequestPathUtils.parseAndCache(request);
+		assertThat(guard.matches(request)).isTrue();
+		try (var stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::isLogin).thenReturn(true);
+			SaSession session = mock(SaSession.class);
+			stp.when(StpUtil::getSession).thenReturn(session);
+			assertThatThrownBy(() -> guard.preHandle(request, new MockHttpServletResponse(), this))
+				.isInstanceOf(ForbiddenException.class);
+		}
+	}
 
 	private static final List<String> EIGHT_NEWLY_GATED_PATHS = List.of(
 		"/system/oauth-client/page",
@@ -103,6 +224,23 @@ class TenantGuardInterceptorTest {
 					.as("授权套餐访问 %s 应放行", path)
 					.isTrue();
 			}
+		}
+	}
+
+	@Test
+	void platformAdminCanResetTenantViewEvenWhenSwitchedTenantIsSuspended() {
+		var validator = mock(TenantValidator.class);
+		var session = mock(SaSession.class);
+		when(session.get(TenantContext.TENANT_SESSION_KEY)).thenReturn(TenantConstants.DEFAULT_TENANT_ID);
+		when(session.get(TenantContext.SWITCH_KEY)).thenReturn("t1");
+		try (var stp = mockStatic(StpUtil.class)) {
+			stp.when(StpUtil::isLogin).thenReturn(true);
+			stp.when(StpUtil::getSession).thenReturn(session);
+			stp.when(StpUtil::getRoleList).thenReturn(List.of("admin"));
+			var interceptor = new TenantGuardInterceptor(validator);
+			assertThat(interceptor.preHandle(new MockHttpServletRequest("POST", "/auth/switch-tenant/reset"),
+				new MockHttpServletResponse(), this)).isTrue();
+			verifyNoInteractions(validator);
 		}
 	}
 
