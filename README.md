@@ -9,27 +9,21 @@
 
   <h1>mugsun-boot</h1>
 
-  <p><strong>基于 JDK 25、Spring Boot 4.1 与 Jackson 3 的模块化企业级后端：六库方言单基线 Flyway、SM2/SM3/SM4 国密安全底座，以及可插拔 AI / GIS / 埋点模块。</strong></p>
+  <p>基于 JDK 25 和 Spring Boot 4.1 的模块化后端，按需启用 AI、GIS 和埋点。</p>
+
+  <p>
+    <strong><a href="https://start.mugsun.com">智能选型</a> ·
+    <a href="https://mugsun.com/boot/">文档中心</a></strong> ·
+    <a href="#60-秒快速体验">快速开始</a> ·
+    <a href="https://demo.mugsun.com">在线演示</a> ·
+    <a href="./README_EN.md">English</a>
+  </p>
 
   <p>
     <a href="https://github.com/mugsun/mugsun-boot/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-boot?style=flat-square&color=1d84ff" alt="Release" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/quality-gate.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/quality-gate.yml?branch=main&style=flat-square&label=Quality%20Gate" alt="Quality Gate" /></a>
-    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-25%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 25+" /></a>
-    <a href="./pom.xml"><img src="https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.1" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-boot?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
-  </p>
-
-  <p>
-    <strong>简体中文</strong> · <a href="./README_EN.md">English</a>
-    &nbsp;&nbsp;|&nbsp;&nbsp;
-    <a href="https://mugsun.com/boot/">文档中心</a> ·
-    <a href="https://demo.mugsun.com">在线演示</a> ·
-    <a href="#60-秒快速体验">快速开始</a> ·
-    <a href="https://mugsun.com/guide/architecture">架构设计</a> ·
-    <a href="https://mugsun.com/guide/benchmark">千万级压测</a> ·
-    <a href="https://gitee.com/mugsun/mugsun-boot">Gitee 镜像</a> ·
-    <a href="./CHANGELOG.md">更新日志</a>
   </p>
 </div>
 
@@ -91,7 +85,7 @@
 
 - **前沿且干净的技术基线**：基于 **JDK 25**、**Spring Boot 4.1.4** 与纯 **Jackson 3**（`tools.jackson.*`，Maven Enforcer 强制禁止 Jackson 2 桥接包），集成 MyBatis-Flex、Sa-Token、JetCache 与 [mugsun-core](https://github.com/mugsun/mugsun-core) `2.0.0`。
 - **单可执行 JAR 模块化单体**：全仓 **5 个 Maven 模块**（`1,001` 个主源类、`119` 个 REST 控制器、`1,964` 个测试方法）；**GIS、埋点分析、AI** 既支持打包期按 Maven Profile 裁剪，也支持运行期环境变量开关。
-- **一套代码适配六大数据库方言**：PostgreSQL 16、MySQL 8.4、达梦 DM8、openGauss 6、Oracle 23 与 SQL Server 2022（兼容人大金仓 KingbaseES 9），均维护单一 `V1__baseline.sql` 并由 CI 哈希锁守卫不可篡改。
+- **七种主库、六套方言**。选型前可先查阅[原生空间、向量检索与迁移步骤](#七库能力与迁移顺序)。
 - **生产级安全与工程护栏**：内置国密 **SM2 / SM3 / SM4-GCM**、并发有界 **Argon2id**、**SM3+SM2 防篡改审计哈希链**、Fail-Closed 多租户隔离，以及三阶段 OIDC 质量门禁（12 个核心安全类 **PITest 100% 变异覆盖** + jqwik 属性测试 + Sigstore 溯源证明）。
 
 ---
@@ -151,7 +145,7 @@ curl http://localhost:8080/ping
 | `MUGSUN_DB_HOST` `MUGSUN_DB_PORT` `MUGSUN_DB_NAME` | 主库地址、端口与库名 |
 | `MUGSUN_DB_USERNAME` `MUGSUN_DB_PASSWORD` `MUGSUN_DB_URL` | 主库凭据或完整 JDBC URL |
 | `MUGSUN_REDIS_HOST` `MUGSUN_REDIS_PORT` | Redis 地址（默认使用 3 号库） |
-| `TRACK_JDBC_URL` | 独立埋点库 `mugsun_track` 地址（默认与主库同实例） |
+| `TRACK_JDBC_URL` | 独立 PostgreSQL 埋点库 `mugsun_track` 的连接地址 |
 | `MUGSUN_FRONT_URL` | 管理后台地址，用于 CORS 与 OAuth 回调（默认 `http://localhost:3006`） |
 
 > `prod` 环境使用 `JDBC_URL`、`REDIS_HOST` 等生产变量，详见[配置指南](https://mugsun.com/boot/configuration)；无 Docker 时可参考 `scripts/init-db.sql` 手工建库。
@@ -190,7 +184,7 @@ flowchart LR
         AI["ai（可选）<br/>模型网关 · 知识库 · Spring AI"]
     end
 
-    PG[("PostgreSQL 16<br/>PostGIS + pgvector<br/>（6 大方言单基线可切换）")]
+    PG[("PostgreSQL 16（默认）<br/>PostGIS + pgvector")]
     REDIS[("Redis 7<br/>会话 · 缓存 · 限流")]
 
     PC -->|"/api"| BOOT
@@ -213,8 +207,8 @@ flowchart LR
 | 消息通知与文件存储 | 站内信、短信、邮件多渠道模板热更新；附件支持本地存储、MinIO 与阿里云 OSS。 |
 | 定时任务与审计日志 | 对接 PowerJob 分布式调度；登录、接口访问与操作日志分表落库，操作日志防篡改验签。 |
 | 埋点分析（可选） | 接收 [@mugsun/track-web](https://github.com/mugsun/mugsun-track) 事件，提供独立 `mugsun_track` 看板、错误问题单、Web Vitals 与会话回放。 |
-| GIS 空间引擎（可选） | 二三维图层、空间查询与 PostGIS `ST_AsMVT` 矢量瓦片（无 PostGIS 自动降级 Java 侧计算）。 |
-| AI 平台（可选） | 多模型接入、应用编排、pgvector 知识库与 OpenAI 兼容对话接口；业务代码可直接注入 `ChatClient.Builder`（见 [Spring-AI 接入](./docs/Spring-AI接入.md)）。 |
+| GIS 空间引擎（可选） | 二三维图层与 Java 空间查询。PostgreSQL + PostGIS 另支持原生空间查询与 `ST_AsMVT` 矢量瓦片。 |
+| AI 平台（可选） | 多模型接入、应用编排与 OpenAI 兼容对话接口。PostgreSQL + pgvector 支持内置向量检索。业务代码可注入 `ChatClient.Builder`（见 [Spring AI 接入](./docs/Spring-AI接入.md)）。 |
 
 更多业务说明见[功能特性文档](https://mugsun.com/boot/features/)与[行为验证码说明](https://mugsun.com/pc/captcha)。
 
@@ -269,26 +263,55 @@ python3 scripts/customize.py \
 
 ---
 
-## 六大数据库方言与单基线迁移
+## 七库能力与迁移顺序
 
-主库为六大主流及信创数据库分别维护同义单基线 `V1__baseline.sql`，新库先建基线，再依序执行后续版本；已发布迁移受 `db/RELEASED-0.2.sha256` 哈希锁保护，CI 强制拒绝篡改。
+七种主库共用六套 SQL，人大金仓使用 PostgreSQL 目录。表中列出本项目支持的能力。
 
-| 数据库方言 | 迁移目录与基线 | 主库表数 | Maven Profile / 接入方式 |
-| --- | --- | ---: | --- |
-| **PostgreSQL 16**（默认） | `db/migration/V1__baseline.sql`（另有 `V17` GiST Java 迁移） | 111 | 内置驱动（含 PostGIS + pgvector；埋点库 `T1__baseline.sql` 19 张表，含 2 张默认分区） |
-| **MySQL 8.4**（8.0+） | `db/migration-mysql/V1__baseline.sql` | 109 | `-Pmysql`（CI 90 用例真实 MySQL 8.4 冒烟验证；埋点写入需另接 PostgreSQL 或关闭 track） |
-| **达梦 DM8** | `db/migration-dm/V1__baseline.sql` | 109 | `-Pdameng`（`DmJdbcDriver18` + `db-migration-dameng-flyway`） |
-| **openGauss 6**（5.1 / 6.0） | `db/migration-og/V1__baseline.sql` | 109 | `DBCOMPATIBILITY 'PG'`，通过 `gsql` 灌库（详见适配指南） |
-| **Oracle 23**（19c+） | `db/migration-oracle/V1__baseline.sql` | 109 | `-Poracle`（`ojdbc11` + `flyway-database-oracle`） |
-| **SQL Server 2022** | `db/migration-sqlserver/V1__baseline.sql` | 109 | `-Psqlserver`（`mssql-jdbc` + `flyway-sqlserver`） |
+| 主库 | 迁移目录 | Maven Profile 或接入方式 | GIS 原生空间 | AI 内置向量 |
+| --- | --- | --- | --- | --- |
+| PostgreSQL 16（默认） | [`db/migration`](./mugsun-boot-core/src/main/resources/db/migration/README.md) | 内置驱动 | PostGIS | pgvector |
+| 人大金仓 KingbaseES 9 | [`db/migration`](./mugsun-boot-core/src/main/resources/db/migration/README.md) | `-Pkingbase`（PG 兼容） | 无 | 无 |
+| MySQL 8.0.13+ / 8.4 | [`db/migration-mysql`](./mugsun-boot-core/src/main/resources/db/migration-mysql/README.md) | `-Pmysql` | 无 | 无 |
+| 达梦 DM8 | [`db/migration-dm`](./mugsun-boot-core/src/main/resources/db/migration-dm/README.md) | `-Pdameng` | 无 | 无 |
+| openGauss 5.1 / 6.0 | [`db/migration-og`](./mugsun-boot-core/src/main/resources/db/migration-og/README.md) | 关闭 Flyway，手工 `gsql` | 无 | 无 |
+| Oracle 23c（19c+） | [`db/migration-oracle`](./mugsun-boot-core/src/main/resources/db/migration-oracle/README.md) | `-Poracle` | 无 | 无 |
+| SQL Server 2022 | [`db/migration-sqlserver`](./mugsun-boot-core/src/main/resources/db/migration-sqlserver/README.md) | `-Psqlserver` | 无 | 无 |
 
-> **人大金仓 KingbaseES 9**：PG 语法兼容，使用 `-Pkingbase` 与 `db/migration/V1__baseline.sql`。国产信创部署细节见[信创国产库适配指南](./docs/信创国产库适配指南.md)，迁移版本纪律见[迁移脚本说明](./mugsun-boot-core/src/main/resources/db/migration/README.md)。
-**关闭 Flyway 时的手工顺序**（升级库只补未执行版本，每步核验成功再继续）
+- **GIS** 仅 PostgreSQL + PostGIS 支持原生空间表 `gis_feature`。openGauss、MySQL、达梦、
+  Oracle 和 SQL Server 的脚本不建此表，空间查询可在 Java 层执行。V20 更新 `gis_layer`，所有方言都要执行。
+- **AI 内置向量检索**仅支持 PostgreSQL + pgvector。先安装 pgvector 并启用 `vector` 扩展，
+  **再执行 V1**。扩展不可用时，V1 创建的 `ai_kb_vector` 没有 `embedding` 列，事后安装不会自动补列。
+  openGauss 的 `ai_kb_vector` 也没有 `embedding` 列。
+- **openGauss** 必须设置 `spring.flyway.enabled=false`，用 `DBCOMPATIBILITY 'PG'` 建库，
+  再用 `gsql` 手工迁移。详见[信创国产库适配指南](./docs/信创国产库适配指南.md)。
 
-- 主库在所选方言目录依次执行 `V1__baseline.sql` → `V17__gis_feature_wrap_index`（仅符合条件的 PostgreSQL + PostGIS，Java）→ `V18__dba_perf_indexes.sql` → `V19__tenant_audit_chain.sql` → `V20__gis_feature_digest.sql`。
-- 独立 PostgreSQL 埋点库按 [埋点迁移说明](./mugsun-boot-track/src/main/resources/db/track/migration/README.md) 执行 `T1` → `T4`（Java）→ `T5` → `T6`。Java 迁移按其条件逐条执行等价索引操作，`CONCURRENTLY` 在事务外执行。MySQL 埋点脚本仅供结构对照。
-- 上线前核对 V20 的 `feature_digest` 列、T6 分片表和两处 512 字符对象键，记录执行版本。缺项时先补齐脚本再启用写入。
+### 主库手工迁移顺序
 
+新库在所选方言目录按 **V1 → V18 → V19 → V20 → V21** 逐份执行，确认成功再继续。
+升级库先核对迁移记录，只补未执行的版本。已启用 Flyway 的库由 Flyway 执行，避免手工重复导入。
+
+**PostgreSQL 在 V1 后、V18 前检查 V17**。仅当 PostGIS 和 `gis_feature` 都存在时，
+按 [`V17__gis_feature_wrap_index`](./mugsun-boot-core/src/main/java/db/migration/V17__gis_feature_wrap_index.java)
+这项 Java 迁移的条件，在事务外执行等价的 `CONCURRENTLY` 索引操作。否则跳过 V17。
+
+1. `V1__baseline.sql`
+2. `V18__dba_perf_indexes.sql`
+3. `V19__tenant_audit_chain.sql`
+4. `V20__gis_feature_digest.sql`
+5. `V21__phase4_security_ai_hardening.sql`
+
+上线前核对 V20 的 `gis_layer.feature_digest`
+和 V21 的 `sys_user.session_epoch`、`ai_bill.request_id`。
+已发布迁移由 CI 按 `db/RELEASED-0.2.sha256` 校验，禁止修改原文件。
+
+### 独立埋点库
+
+默认推荐用 `TRACK_JDBC_URL` 连接独立 PostgreSQL 库 `mugsun_track`。当前埋点写入仅支持 PostgreSQL，
+MySQL 埋点脚本仅作结构对照。不要直接复用主库。无需埋点时设置 `mugsun.track.enabled=false`。
+
+手工部署[埋点库](./mugsun-boot-track/src/main/resources/db/track/migration/)时，
+按 **T1 → T4 → T5 → T6 → T7** 执行。T4 是 Java 迁移，等价并发索引操作须在事务外执行。
+上线前核对 T6 分片表、两处 512 字符对象键和 T7 按应用区分的索引。
 
 ---
 

@@ -9,27 +9,22 @@
 
   <h1>mugsun-boot</h1>
 
-  <p><strong>Production-ready modular monolith on JDK 25, Spring Boot 4.1 &amp; Jackson 3 — single-baseline 6-dialect Flyway migrations, SM2/SM3/SM4 cryptography, and pluggable AI / GIS / Analytics modules.</strong></p>
+  <p>A modular Spring Boot 4.1 backend on JDK 25 with optional AI, GIS and analytics.</p>
+
+  <p>
+    <strong><a href="https://start.mugsun.com">Project Configurator</a> ·
+    <a href="https://mugsun.com/en/boot/">Documentation</a></strong> ·
+    <a href="https://mugsun.com/boot/">中文文档</a> ·
+    <a href="#60-second-quick-start">Quick Start</a> ·
+    <a href="https://demo.mugsun.com">Live Demo</a> ·
+    <a href="./README.md">简体中文</a>
+  </p>
 
   <p>
     <a href="https://github.com/mugsun/mugsun-boot/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-boot?style=flat-square&color=1d84ff" alt="Release" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
     <a href="https://github.com/mugsun/mugsun-boot/actions/workflows/quality-gate.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-boot/quality-gate.yml?branch=main&style=flat-square&label=Quality%20Gate" alt="Quality Gate" /></a>
-    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-25%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 25+" /></a>
-    <a href="./pom.xml"><img src="https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.1" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-boot?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
-  </p>
-
-  <p>
-    <a href="./README.md">简体中文</a> · <strong>English</strong>
-    &nbsp;&nbsp;|&nbsp;&nbsp;
-    <a href="https://mugsun.com/en/boot/">Docs</a> ·
-    <a href="https://demo.mugsun.com">Live Demo</a> ·
-    <a href="#60-second-quick-start">Quick Start</a> ·
-    <a href="https://mugsun.com/en/guide/architecture">Architecture</a> ·
-    <a href="https://mugsun.com/en/guide/benchmark">Benchmarks</a> ·
-    <a href="https://gitee.com/mugsun/mugsun-boot">Gitee Mirror</a> ·
-    <a href="./CHANGELOG.md">Changelog</a>
   </p>
 </div>
 
@@ -91,7 +86,8 @@
 
 - **Modern, Clean Java Baseline**: Built on **JDK 25**, **Spring Boot 4.1.4**, and pure **Jackson 3** (`tools.jackson.*`, with Maven Enforcer banning Jackson 2 bridges), powered by MyBatis-Flex, Sa-Token, JetCache, and [mugsun-core](https://github.com/mugsun/mugsun-core) `2.0.0`.
 - **Single-JAR Modular Monolith**: **5 Maven modules** (`1,001` main Java classes, `119` REST controllers, `1,964` test methods). Optional **GIS**, **Analytics**, and **AI** modules can be pruned at build time via Maven profiles or toggled at runtime via env vars.
-- **One Codebase, Six SQL Dialects**: Single-baseline `V1__baseline.sql` migrations for **PostgreSQL 16**, **MySQL 8.4**, **Dameng DM8**, **openGauss 6**, **Oracle 23**, and **SQL Server 2022** (plus **KingbaseES 9** PG-compat), protected by immutable SHA-256 release checks in CI.
+- **Seven databases, six SQL dialects.** Compare
+  [GIS, vector search and migration steps](#database-capabilities-and-migrations).
 - **Defense-in-Depth & Verified Quality**: Native **SM2 / SM3 / SM4-GCM** cryptography, concurrency-bounded **Argon2id**, **SM3+SM2 tamper-evident audit hash-chain**, fail-closed multi-tenancy, and a **3-Stage OIDC Quality Gate** (**100% PITest mutation coverage** across 12 core security classes, jqwik property tests, and Sigstore provenance attestation).
 
 ---
@@ -151,7 +147,7 @@ curl http://localhost:8080/ping
 | `MUGSUN_DB_HOST` `MUGSUN_DB_PORT` `MUGSUN_DB_NAME` | Primary database host, port, and database name |
 | `MUGSUN_DB_USERNAME` `MUGSUN_DB_PASSWORD` `MUGSUN_DB_URL` | Database credentials or full JDBC URL override |
 | `MUGSUN_REDIS_HOST` `MUGSUN_REDIS_PORT` | Redis address (defaults to database index `3`) |
-| `TRACK_JDBC_URL` | Separate `mugsun_track` analytics DB URL (defaults to main DB host) |
+| `TRACK_JDBC_URL` | URL of the dedicated PostgreSQL analytics database `mugsun_track` |
 | `MUGSUN_FRONT_URL` | Admin console origin for CORS & OAuth callbacks (default `http://localhost:3006`) |
 
 > The `prod` profile reads `JDBC_URL`, `REDIS_HOST`, and related production variables — see [Configuration](https://mugsun.com/en/boot/configuration). Without Docker, see `scripts/init-db.sql` for manual DB creation.
@@ -190,7 +186,7 @@ flowchart LR
         AI["ai (optional)<br/>Model Gateway · RAG · Spring AI"]
     end
 
-    PG[("PostgreSQL 16<br/>PostGIS + pgvector<br/>(6 SQL Dialects)")]
+    PG[("PostgreSQL 16 (default)<br/>PostGIS + pgvector")]
     REDIS[("Redis 7<br/>Sessions · Cache · Rate Limit")]
 
     PC -->|"/api"| BOOT
@@ -213,8 +209,8 @@ flowchart LR
 | Messaging & Storage | Hot-reloaded in-app, SMS, and email templates; attachments on local disk, MinIO, or Alibaba Cloud OSS. |
 | Jobs & Audit Logs | Distributed jobs via PowerJob; segregated sign-in, API access, and tamper-evident operation audit logs. |
 | Analytics (Optional) | Ingests [@mugsun/track-web](https://github.com/mugsun/mugsun-track) events into a dedicated `mugsun_track` database for dashboards, issue tracking, Web Vitals, and replay. |
-| GIS Engine (Optional) | 2D/3D layers, spatial queries, and PostGIS `ST_AsMVT` vector tiles (gracefully falls back to Java-side JTS/GeographicLib when PostGIS is absent). |
-| AI Platform (Optional) | Multi-provider LLM gateway, app orchestration, pgvector knowledge bases, OpenAI-compatible chat API, and zero-config `ChatClient.Builder` injection ([Spring AI notes](./docs/Spring-AI接入.md), ZH). |
+| GIS Engine (Optional) | 2D/3D layers and Java spatial queries. PostgreSQL with PostGIS also supports native queries and `ST_AsMVT` vector tiles. |
+| AI Platform (Optional) | Multi-provider LLM gateway, app orchestration, OpenAI-compatible chat and built-in vector search on PostgreSQL with pgvector. Inject `ChatClient.Builder` as described in the [Spring AI notes](./docs/Spring-AI接入.md) (Chinese). |
 
 See [Features](https://mugsun.com/en/boot/features/) and [Behavioral Captcha](https://mugsun.com/en/pc/captcha) for full guides.
 
@@ -269,20 +265,65 @@ Supports `--interactive` guided prompts and `--force` overwrite; generated proje
 
 ---
 
-## 6-Dialect Database Matrix & Single-Baseline Flyway
+## Database capabilities and migrations
 
-Every supported dialect maintains an equivalent single-baseline `V1__baseline.sql` for clean installs. Released scripts are pinned in `db/RELEASED-0.2.sha256` and verified immutable by CI.
+Seven primary databases share six sets of SQL scripts. KingbaseES uses the PostgreSQL
+directory. The table shows which features this project supports.
 
-| Database Dialect | Migration Path & Baseline | Tables | Maven Profile / Driver Setup |
-| --- | --- | ---: | --- |
-| **PostgreSQL 16** (Default) | `db/migration/V1__baseline.sql` (+ `V17` GiST Java migration) | 111 | Built-in driver (PostGIS + pgvector; Track DB `T1__baseline.sql`: 19 tables, incl. 2 default partitions) |
-| **MySQL 8.4** (8.0+) | `db/migration-mysql/V1__baseline.sql` | 109 | `-Pmysql` (90-case live MySQL 8.4 CI smoke gate; Track DB: 17 tables) |
-| **Dameng DM8** | `db/migration-dm/V1__baseline.sql` | 109 | `-Pdameng` (`DmJdbcDriver18` + `db-migration-dameng-flyway`) |
-| **openGauss 6** (5.1 / 6.0) | `db/migration-og/V1__baseline.sql` | 109 | `DBCOMPATIBILITY 'PG'`, initialized via `gsql` (see guide) |
-| **Oracle 23** (19c+) | `db/migration-oracle/V1__baseline.sql` | 109 | `-Poracle` (`ojdbc11` + `flyway-database-oracle`) |
-| **SQL Server 2022** | `db/migration-sqlserver/V1__baseline.sql` | 109 | `-Psqlserver` (`mssql-jdbc` + `flyway-sqlserver`) |
+| Primary database | Migration directory | Profile or setup | Native GIS | Built-in vector search |
+| --- | --- | --- | --- | --- |
+| PostgreSQL 16 (default) | [`db/migration`](./mugsun-boot-core/src/main/resources/db/migration/README.md) | Built-in driver | PostGIS | pgvector |
+| KingbaseES 9 | [`db/migration`](./mugsun-boot-core/src/main/resources/db/migration/README.md) | `-Pkingbase` (PG compatibility) | No | No |
+| MySQL 8.0.13+ / 8.4 | [`db/migration-mysql`](./mugsun-boot-core/src/main/resources/db/migration-mysql/README.md) | `-Pmysql` | No | No |
+| Dameng DM8 | [`db/migration-dm`](./mugsun-boot-core/src/main/resources/db/migration-dm/README.md) | `-Pdameng` | No | No |
+| openGauss 5.1 / 6.0 | [`db/migration-og`](./mugsun-boot-core/src/main/resources/db/migration-og/README.md) | Flyway off, manual `gsql` | No | No |
+| Oracle 23c (19c+) | [`db/migration-oracle`](./mugsun-boot-core/src/main/resources/db/migration-oracle/README.md) | `-Poracle` | No | No |
+| SQL Server 2022 | [`db/migration-sqlserver`](./mugsun-boot-core/src/main/resources/db/migration-sqlserver/README.md) | `-Psqlserver` | No | No |
 
-> **KingbaseES 9**: PostgreSQL-compatible via `-Pkingbase` and `db/migration/V1__baseline.sql`. See the [Domestic Database Guide](./docs/信创国产库适配指南.md) (ZH) and [Migration Notes](./mugsun-boot-core/src/main/resources/db/migration/README.md) (ZH).
+- **Native GIS** requires PostgreSQL with PostGIS. The openGauss, MySQL, Dameng,
+  Oracle and SQL Server scripts omit `gis_feature`. Spatial queries can run in Java.
+  V20 updates `gis_layer` on every dialect.
+- **Built-in AI vector search** requires PostgreSQL with pgvector. Install pgvector
+  and enable the `vector` extension **before V1**. Without it, V1 creates `ai_kb_vector`
+  without `embedding`. Installing the extension later does not add the column.
+  The openGauss schema also omits `embedding`.
+- **openGauss** requires `spring.flyway.enabled=false`. Create the database with
+  `DBCOMPATIBILITY 'PG'` and run the scripts manually with `gsql`.
+  See the [deployment guide](./docs/信创国产库适配指南.md) (Chinese).
+
+### Primary database migration order
+
+For a new database, run the SQL files from one directory in this order
+**V1 → V18 → V19 → V20 → V21**. Check each result before continuing. For upgrades,
+apply only pending versions. Let Flyway run the migrations where it is enabled.
+
+**PostgreSQL only** — Between V1 and V18, check the Java migration
+[`V17__gis_feature_wrap_index`](./mugsun-boot-core/src/main/java/db/migration/V17__gis_feature_wrap_index.java).
+If both PostGIS and `gis_feature` are present, perform the equivalent index operations
+outside a transaction (`CONCURRENTLY`). Otherwise skip V17.
+
+1. `V1__baseline.sql`
+2. `V18__dba_perf_indexes.sql`
+3. `V19__tenant_audit_chain.sql`
+4. `V20__gis_feature_digest.sql`
+5. `V21__phase4_security_ai_hardening.sql`
+
+Before enabling writes, check `gis_layer.feature_digest` (V20),
+`sys_user.session_epoch` and `ai_bill.request_id` (V21). Never edit released
+migrations. CI verifies their checksums against `db/RELEASED-0.2.sha256`.
+
+### Separate analytics database
+
+Set `TRACK_JDBC_URL` to a dedicated PostgreSQL database named `mugsun_track`.
+Only PostgreSQL supports analytics writes. The MySQL scripts are for schema
+comparison only. Do not reuse the primary database. Set `mugsun.track.enabled=false`
+to disable analytics.
+
+For manual setup, run the
+[analytics migrations](./mugsun-boot-track/src/main/resources/db/track/migration/)
+in **T1 → T4 → T5 → T6 → T7** order. T4 is a Java migration. Run the equivalent
+concurrent index operations outside a transaction. Verify the T6 replay block table,
+both 512-character storage keys and the T7 application-scoped indexes.
 
 ---
 

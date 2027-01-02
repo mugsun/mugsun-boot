@@ -1,15 +1,17 @@
 # openGauss 的迁移脚本
 
-这个目录是主库迁移脚本的 openGauss-lite 5.1 版本，版本号和 [`../migration/`](../migration/README.md) 里的 PostgreSQL 脚本相同。
+本目录用于 openGauss 5.1 / 6.0 主库，版本号与 [PostgreSQL 脚本](../migration/README.md)一致。
+下方示例使用 openGauss-lite 5.1。
 
-新库按同目录 V1 → V18 → V19 → V20 逐份执行，升级库只补尚未执行的脚本。V17 是 PostgreSQL 的 PostGIS Java 迁移，openGauss 跳过。上线前核验 V20 新列。独立 PostgreSQL 埋点库另按 T1 → T4（Java，事务外）→ T5 → T6 部署。
+新库按 **V1 → V18 → V19 → V20 → V21** 手工执行下方五份 SQL，跳过 PostgreSQL 的 V17 Java 迁移。
+升级时根据部署记录只补未执行的版本。每份脚本执行成功后记录版本，切勿重跑基线。
 
 各段最初由 `scripts/pg_to_opengauss.py` 按 5.1 的 SQL 参考从 PostgreSQL 脚本改写而来。
 
 不要为了适配 openGauss 去改 PostgreSQL 的原脚本。
 
 > [!WARNING]
-> openGauss 不能用 Flyway 迁移，只能用 gsql 手工执行这里的脚本。
+> 必须设置 `spring.flyway.enabled=false`，用 `DBCOMPATIBILITY 'PG'` 建库，再用 `gsql` 手工迁移。
 
 ## 为什么不能用 Flyway
 
@@ -21,11 +23,7 @@ Invalid username/password, set role denied
 
 结果是 `flyway_schema_history` 建不出来，一个迁移都不会执行。
 
-所以要这样做：
-
-- 在应用里关掉 `spring.flyway`，或者不要把 `locations` 指向 `classpath:db/migration-og`。
-- 不用给 openGauss 补 `flyway_schema_history` 的记录。金仓社区版手工执行脚本时也是这样处理的。
-- 用镜像自带的 gsql 执行这个目录里的基线。以后新增的脚本，在基线之后按版本号从小到大执行。
+只修改 `spring.flyway.locations` 无法禁用 Flyway。关闭后无需手工写入 `flyway_schema_history`。
 
 ## 执行脚本
 
@@ -49,13 +47,15 @@ gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V1__baseline.sql -1 -v ON
 gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V18__dba_perf_indexes.sql -1 -v ON_ERROR_STOP=1
 gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V19__tenant_audit_chain.sql -1 -v ON_ERROR_STOP=1
 gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V20__gis_feature_digest.sql -1 -v ON_ERROR_STOP=1
+gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V21__phase4_security_ai_hardening.sql -1 -v ON_ERROR_STOP=1
 ```
 
 `-1 -v ON_ERROR_STOP=1` 两个参数都要带。
 
 `-1` 让整个文件在一个事务里执行，`ON_ERROR_STOP=1` 让 gsql 遇到错误就停下。
 
-以后新增的脚本也用这两个参数，每个文件执行一次。
+上线前核对 V20 的 `gis_layer.source_digest`、`gis_layer.feature_digest`，
+以及 V21 的 `sys_user.session_epoch`、`ai_bill.request_id` 等字段。
 
 > [!NOTE]
 > 合并之前各个脚本是分开执行的，每个文件一个事务。合并以后整个基线在一个事务里执行，这种执行方式还没有在 openGauss 上实测过。目前只核对过各段和原来的脚本逐字相同。
@@ -64,7 +64,7 @@ gsql -d mugsun -U gaussdb -h 127.0.0.1 -p 15432 -f $OG/V20__gis_feature_digest.s
 
 openGauss 不记迁移历史。合并之前按版本号执行完全部脚本的库，执行过的语句和基线相同，不用重建，也不要再执行基线。
 
-没有执行完的库，重建以后执行基线。
+旧脚本执行不完整时，先备份并核对结构。需要重建的库按上面的完整顺序迁移。
 
 ### 原 V8 那一段
 
@@ -79,19 +79,10 @@ openGauss-lite 5.1 不支持 `ADD COLUMN IF NOT EXISTS`。
 - 已发布的基线与迁移脚本不可修改，后续改库统一新增同号 `Vn__*.sql`。
 - 脚本里不能出现 `ADD COLUMN IF NOT EXISTS`。
 
-PostgreSQL 的基线改了以后，这里要手工同步。
+新版本可用 `scripts/pg_to_opengauss.py` 辅助转换，人工复核后保留独立的增量文件。
+见[迁移维护规则](../migration/README.md#迁移维护规则)。
 
-新增的内容可以先在 PostgreSQL 目录写成 `V18__说明.sql`，用转换器转出这里的版本，人工检查以后再并进基线：
-
-```bash
-DB=mugsun-boot-core/src/main/resources/db
-
-python3 scripts/pg_to_opengauss.py $DB/migration/V18__说明.sql $DB/migration-og/V18__说明.sql
-```
-
-完整的规则和合并的命令见 [`../migration/README.md`](../migration/README.md)。
-
-第三条由下面几处保证：
+以下检查用于避免不兼容的加列语法。
 
 - 从 PostgreSQL 脚本重新转换时，转换器会把这种语法改成 DO 块。
 - `scripts/ci/test_og_migration_ban.py` 会扫描这个目录里的脚本。
@@ -105,11 +96,14 @@ openGauss 不走 Flyway，版本号仍然和 PostgreSQL、达梦的保持一致�
 
 版本号只增不补。中间跳号是正常的，不要回填空号。
 
-### 占位的段
+### GIS、AI 与埋点
 
-`gis-feature-wraps-antimeridian` 和 `gis-feature-wrap-index` 在 PostgreSQL 上给 `gis_feature` 加列和索引。
-
-这里没有 PostGIS，也不建 `gis_feature` 表，所以基线里这两段只有一句 `SELECT 1`，是占位用的。
+- 原生空间表 `gis_feature` 仅用于 PostgreSQL + PostGIS。openGauss 不建该表，空间查询走应用层。
+  V20 更新 `gis_layer`，仍须执行。
+- openGauss 的 `ai_kb_vector` 没有 `embedding` 列。要用内置向量检索，
+  请在 PostgreSQL 上先安装并启用 pgvector，再运行 V1。
+- 不能复用 openGauss 主库写入埋点。将 `TRACK_JDBC_URL` 指向独立 PostgreSQL 库 `mugsun_track`，
+  或设置 `mugsun.track.enabled=false` 关闭埋点。
 
 ## 为什么目录和 migration 并列
 
@@ -125,7 +119,7 @@ Flyway 默认会递归扫描 `db/migration/**`，放在里面会被当成 Postgr
 | `ADD COLUMN IF NOT EXISTS` | 列已经在 `CREATE TABLE` 里时，删掉整句。否则改成查 `information_schema` 的 DO 块 |
 | 带 `WHERE` 的部分索引 | 去掉 `WHERE`。带 `IS NOT NULL` 条件的唯一索引降为普通索引 |
 | `WHERE is_deleted = 0` 的部分唯一索引 | 写成表达式唯一索引（基线里原 V7 那一段），见下文 |
-| PostGIS 和 pgvector | lite 版没有这两个扩展。不建 `gis_feature` 表，向量表也没有 embedding 列 |
+| PostGIS 和 pgvector | 不创建 `gis_feature` 表或 `ai_kb_vector.embedding` 列 |
 
 ### 唯一索引
 

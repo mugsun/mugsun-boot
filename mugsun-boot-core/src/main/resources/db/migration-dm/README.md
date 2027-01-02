@@ -2,9 +2,19 @@
 
 这个目录是主库迁移脚本的达梦版本，用达梦的 Oracle 语法编写。版本号和含义与 [`../migration/`](../migration/README.md) 里的 PostgreSQL 脚本一一对应。
 
-目录里只有一个单基线 `V1__baseline.sql`，全新安装只执行这一个文件；各逻辑段前标有 `-- section: <名称>`。
+新库的 SQL 顺序为 **V1 → V18 → V19 → V20 → V21**。手工部署时按此清单核对，
+由下方的 Flyway 达梦适配器执行，勿用 disql 逐条导入。升级库只补未执行的版本。
+达梦跳过 PostgreSQL 的 V17 Java 迁移。
 
-各段最初由 `scripts/pg_to_dm.py` 从 PostgreSQL 脚本转换，再在达梦实例上校验。
+| SQL 文件 | 作用 |
+| --- | --- |
+| `V1__baseline.sql` | 创建基线表并写入初始数据 |
+| `V18__dba_perf_indexes.sql` | 补充高频查询索引 |
+| `V19__tenant_audit_chain.sql` | 按租户维护操作日志审计链 |
+| `V20__gis_feature_digest.sql` | 为 `gis_layer` 增加 `source_digest` 和 `feature_digest` |
+| `V21__phase4_security_ai_hardening.sql` | 增加会话版本、通知租约和 AI 请求幂等约束，调整计费精度 |
+
+基线各段以 `-- section: <名称>` 标记，最初由 `scripts/pg_to_dm.py` 转换后在达梦实例上分段校验。
 
 > [!NOTE]
 > 合并成一个文件以后，基线还没有在达梦实例上整体执行过。目前只核对过各段和原来的脚本逐字相同。
@@ -40,11 +50,8 @@ mvn -Pfull,dameng package -DskipTests
 - 已发布的基线与迁移脚本不可修改，后续改库统一新增同号 `Vn__*.sql`。
 - 手工改过的脚本要保留 `-- pg2dm: manual` 这一行。带这个标记的文件，`pg_to_dm.py` 再运行时不会覆盖。
 
-基线带 `pg2dm: manual` 标记，所以转换器不会改动它。PostgreSQL 的基线改了以后，这里要手工同步。
-
-新增的内容可以先在 PostgreSQL 目录写成 `V18__说明.sql`，运行 `pg_to_dm.py` 转出达梦版本，人工检查以后再并进基线。
-
-完整的规则和合并的命令见 [`../migration/README.md`](../migration/README.md)，发布清单是仓库根目录的 `db/RELEASED-0.2.sha256`。
+只对新增版本使用转换器，人工复核后保留独立的增量文件。详见[迁移维护规则](../migration/README.md#迁移维护规则)
+和仓库根目录的 `db/RELEASED-0.2.sha256`。
 
 ### 版本号
 
@@ -58,11 +65,14 @@ mvn -Pfull,dameng package -DskipTests
 
 用合并之前的脚本建的库，迁移历史和现在的基线对不上，Flyway 校验会失败。这些库不能原地升级，要重建。
 
-### 占位的段
+### GIS、AI 与埋点
 
-`gis-feature-wraps-antimeridian` 和 `gis-feature-wrap-index` 在 PostgreSQL 上给 `gis_feature` 加列和索引。
-
-达梦没有 PostGIS，也不建 `gis_feature` 表，所以基线里这两段只有一句 `SELECT 1 FROM DUAL`，是占位用的。
+- 原生空间表 `gis_feature` 仅用于 PostgreSQL + PostGIS。达梦不建该表，空间查询走应用层。
+  V20 更新 `gis_layer`，仍须执行。
+- `ai_kb_vector` 没有 `embedding` 列。要用内置向量检索，
+  请在 PostgreSQL 上先安装并启用 pgvector，再运行 V1。
+- 不能复用达梦主库写入埋点。将 `TRACK_JDBC_URL` 指向独立 PostgreSQL 库 `mugsun_track`，
+  或设置 `mugsun.track.enabled=false` 关闭埋点。
 
 ## 为什么目录和 migration 并列
 
